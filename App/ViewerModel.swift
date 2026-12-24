@@ -26,11 +26,13 @@ final class ViewerModel {
     private(set) var image: ImageModel?
     /// The selected HDU as a spectrum or a light curve, if it is one.
     private(set) var spectrum: SpectrumModel?
+    /// The selected HDU as a table, if it is one and is not shown as a spectrum.
+    private(set) var table: TableModel?
     /// Whether it is not known yet what the selected HDU is.
     private(set) var isLoading = false
-    /// Whether to show the image, when it is a spectrum too.
-    var showsImage = false {
-        didSet { if showsImage { openImage() } }
+    /// Whether to show the image or the table, when it is a spectrum too.
+    var showsData = false {
+        didSet { if showsData { openData() } }
     }
     @ObservationIgnored private var display = DisplaySettings()
     /// The view of the image, for the menu commands to act on.
@@ -92,7 +94,8 @@ final class ViewerModel {
         if let image { display = image.display }
         image = nil
         spectrum = nil
-        showsImage = false
+        table = nil
+        showsData = false
         isLoading = false
         guard let hdu = selected, hdu.hasData else { return }
         isLoading = true
@@ -101,13 +104,17 @@ final class ViewerModel {
             let plot = try? await reader.read { $0.plot(for: hdu) }
             guard hdu.index == selected?.index else { return }
             isLoading = false
-            if let plot { spectrum = SpectrumModel(plot) } else { openImage() }
+            if let plot { spectrum = SpectrumModel(plot) } else { openData() }
         }
     }
 
-    private func openImage() {
-        guard image == nil, let hdu = selected, hdu.isImage else { return }
-        image = ImageModel(hdu: hdu, reader: reader, display: display)
+    private func openData() {
+        guard image == nil, table == nil, let hdu = selected, hdu.hasData else { return }
+        if hdu.isImage {
+            image = ImageModel(hdu: hdu, reader: reader, display: display)
+        } else if case .table(let rows, let columns) = hdu.content {
+            table = TableModel(hdu: hdu, rowCount: rows, columns: columns, reader: reader)
+        }
     }
 }
 
@@ -117,6 +124,8 @@ extension FITSHDU {
         if case .image(let axes, _) = content { return axes.count >= 2 && hasData }
         return false
     }
+
+    var isTable: Bool { if case .table = content { return true } else { return false } }
 
     var summary: String {
         switch content {

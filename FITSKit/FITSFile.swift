@@ -204,6 +204,15 @@ public final class FITSFile {
         return values
     }
 
+    /// The first elements of the cells as they are, with undefined ones as nil.
+    func readIntegers(_ column: FITSColumn, of hdu: FITSHDU, count: Int) throws -> [Int64?] {
+        guard count > 0 else { return [] }
+        try select(hdu)
+        var values = [Int64](repeating: 0, count: count), flags = [CChar](repeating: 0, count: count)
+        try check { ffgcfjj(fptr, Int32(column.index), 1, 1, Int64(count), &values, &flags, &anyNull, &$0) }
+        return zip(values, flags).map { $1 == 0 ? $0 : nil }
+    }
+
     /// Number of elements in a given cell, for variable-length columns too.
     func cellLength(_ column: FITSColumn, of hdu: FITSHDU, row: Int) throws -> Int {
         guard column.isVariableLength else { return column.repeatCount }
@@ -221,12 +230,19 @@ public final class FITSFile {
             return "[\(length)]"
         }
         guard (try? select(hdu)) != nil else { return "" }
-        var status: Int32 = 0
-        let capacity = max(Int(FLEN_VALUE), isText ? column.repeatCount : 0) + 1
+        return elementText(column, row: row, element: 0)
+    }
+
+    /// An element of a cell as text, the HDU being selected already.
+    func elementText(_ column: FITSColumn, row: Int, element: Int) -> String {
+        let isText = abs(column.typeCode) == TSTRING
+        var status: Int32 = 0, length: Int64 = 0, offset: Int64 = 0
+        if isText, column.isVariableLength { ffgdesll(fptr, Int32(column.index), Int64(row + 1), &length, &offset, &status) }
+        let capacity = max(Int(FLEN_VALUE), isText ? max(column.repeatCount, Int(length)) : 0) + 1
         let text = cString(capacity) { buffer in
             var pointer: UnsafeMutablePointer<CChar>? = buffer
             var null: [CChar] = [45, 0]  // "-"
-            ffgcvs(fptr, Int32(column.index), Int64(row + 1), 1, 1, &null, &pointer, &anyNull, &status)
+            ffgcvs(fptr, Int32(column.index), Int64(row + 1), Int64(element + 1), 1, &null, &pointer, &anyNull, &status)
         }
         if status != 0 {
             ffcmsg()

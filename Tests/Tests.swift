@@ -352,6 +352,52 @@ final class Tests: XCTestCase {
         XCTAssertEqual(SpectralLines.all.map(\.lines.count), [19, 17, 27, 19, 11])
     }
 
+    // MARK: Tables
+
+    func testTableText() throws {
+        // Next to each other, and too long for floating point
+        let ids: [Int64] = [4_611_686_018_427_387_905, 4_611_686_018_427_387_904, -7, 4_611_686_018_427_387_906]
+        let url = try write { fptr, status in
+            self.table(fptr, [("ID", "K", "", []), ("NAME", "8A", "", []), ("MAG", "E", "mag", [12.3, .nan, 1e-5, 7]), ("RA", "D", "deg", [10.123456789, 1, 2, 3]),
+                              ("N", "I", "", [5, 3, 5, 4]), ("VEC", "5D", "", (0..<20).map { Double($0) + 0.5 }), ("PAIR", "2J", "", (0..<8).map(Double.init)),
+                              ("LONG", "PA(200)", "", [])],
+                       rows: 4, &status)
+            var ids = ids
+            ffpcljj(fptr, 1, 1, 1, 4, &ids, &status)
+            for (i, name) in ["Vega", "", "Altair", "Deneb"].enumerated() {
+                name.withCString { text in
+                    var pointer: UnsafeMutablePointer<CChar>? = UnsafeMutablePointer(mutating: text)
+                    _ = ffpcls(fptr, 2, Int64(i + 1), 1, 1, &pointer, &status)
+                }
+                String(repeating: "x", count: 150 + i).withCString { text in
+                    var pointer: UnsafeMutablePointer<CChar>? = UnsafeMutablePointer(mutating: text)
+                    _ = ffpcls(fptr, 8, Int64(i + 1), 1, 1, &pointer, &status)
+                }
+            }
+        }
+        let file = try FITSFile(url: url), hdu = try XCTUnwrap(file.hdus.last)
+        guard case .table(4, let columns) = hdu.content else { return XCTFail("not a table") }
+        let text = try file.readText(hdu, columns: columns, rows: [3, 0, 1, 2])
+        XCTAssertEqual(text[0], ["4611686018427387906", "4611686018427387905", "4611686018427387904", "-7"])
+        XCTAssertEqual(text[1], ["Deneb", "Vega", "", "Altair"])
+        XCTAssertEqual(text[2], ["7.0", "12.3", "nan", "1e-05"])
+        XCTAssertEqual(text[3], ["3.0", "10.123456789", "1.0", "2.0"])
+        XCTAssertEqual(text[4], ["4", "5", "3", "5"])
+        XCTAssertEqual(text[5][1], "0.5, 1.5, 2.5, … [5]")
+        XCTAssertEqual(text[6][1], "0, 1")
+        XCTAssertEqual(text[7].map(\.count), [153, 150, 151, 152])
+        XCTAssertEqual(columns.map(\.isScalar), [true, true, true, true, true, false, false, false])
+
+        func order(_ column: Int, _ ascending: Bool) throws -> [Int] { try file.order(of: hdu, by: columns[column], ascending: ascending) }
+        XCTAssertEqual(try order(0, true), [2, 1, 0, 3])
+        // Undefined ones are the last both ways, and equal ones keep their places
+        XCTAssertEqual(try order(1, true), [2, 3, 0, 1])
+        XCTAssertEqual(try order(2, true), [2, 3, 0, 1])
+        XCTAssertEqual(try order(2, false), [0, 3, 2, 1])
+        XCTAssertEqual(try order(4, true), [1, 3, 0, 2])
+        XCTAssertEqual(try order(4, false), [0, 2, 3, 1])
+    }
+
     // MARK: Line fits
 
     /// The same noise every time, of about a unit scatter.

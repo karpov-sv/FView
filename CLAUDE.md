@@ -2,7 +2,7 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-FView is a fast native viewer of FITS files for macOS 14+, in Swift: AppKit windows, SwiftUI panels, Metal for images. It shows images, spectra and light curves; other tables only show their header for now.
+FView is a fast native viewer of FITS files for macOS 14+, in Swift: AppKit windows, SwiftUI panels, Metal for images. It shows images, spectra, light curves and tables.
 
 It is fully separate from `../QLFits`, the QuickLook extensions: some of its code was copied here, and nothing is shared.
 
@@ -24,7 +24,7 @@ xcodebuild -project FView.xcodeproj -scheme FView -derivedDataPath build/Derived
 
 - `Vendor/cfitsio`: unmodified CFITSIO sources, built as a static library. Swift mostly sees the short function names (`ffgpxvll`, not `fits_read_pixll`), the long ones being macros. Always pass a real `anynul` pointer: CFITSIO crashes on NaN pixels without it.
 - `FITSKit`: reading and mathematics, with no interface code; this is what the tests cover, with synthetic files.
-- `App`: the interface. `Document` opens the file, `ViewerModel` has the selected HDU, `ImageModel` the plane, cuts and readout of an image, `SpectrumModel` a spectrum or a light curve.
+- `App`: the interface. `Document` opens the file, `ViewerModel` has the selected HDU, `ImageModel` the plane, cuts and readout of an image, `SpectrumModel` a spectrum or a light curve, `TableModel` the rows of a table.
 
 `FITSFile` is not thread safe. Once a document is open, it is used only through `FileReader`, which has a serial queue.
 
@@ -39,7 +39,9 @@ How an image gets to the screen:
 
 `PlotView` knows nothing about what it shows, being used for images and spectra alike. Its axes and the thinning of points are in `FITSKit/PlotAxis.swift`; what it shows for a line or a circle over the image (`ImageModel.cut`) comes from `readProfile` and `readRadialProfile` by way of `ImageModel.profile`. For spectra it also passes on the range selected to fit a line in (`FITSKit/LineFit.swift`). An `Aperture` keeps the point as clicked; the centre found is in the `RadialProfile`.
 
-`FITSFile.plot` (`FITSKit/Plot.swift`) decides whether an HDU is a spectrum or a light curve, by the names of its columns or the axes of its image; anything else is nil. An image that is a spectrum too becomes an `ImageModel` only when the user asks for it.
+`FITSFile.plot` (`FITSKit/Plot.swift`) decides whether an HDU is a spectrum or a light curve, by the names of its columns or the axes of its image; anything else is nil. An image or a table that is a spectrum too becomes an `ImageModel` or a `TableModel` only when the user asks for it.
+
+`TableModel` reads the text of the cells in blocks as the `NSTableView` asks for them, whatever the number of rows; sorting makes a permutation of the rows. Integers never go through floating point, for the long identifiers of catalogues to stay exact.
 
 The shader is compiled from a string at launch, because Xcode needs a separately downloaded toolchain for `.metal` files. Its `Uniforms` and `stretch` numbers have to match the Swift struct and the order of `DisplayStretch`.
 

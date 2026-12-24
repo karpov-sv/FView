@@ -139,7 +139,7 @@ struct SpectrumPane: View {
         VStack(spacing: 0) {
             VStack(spacing: 6) {
                 HStack {
-                    PlotOrImagePicker(viewer: viewer)
+                    PlotOrDataPicker(viewer: viewer)
                     Picker("Tool", selection: $viewer.plotTool) {
                         ForEach(PlotTool.allCases, id: \.self) { Label($0.title, systemImage: $0.symbol).help($0.title) }
                     }
@@ -250,15 +250,15 @@ private struct ShiftControls: View {
     }
 }
 
-/// For images that are spectra as well.
-struct PlotOrImagePicker: View {
+/// For images and tables that are spectra as well.
+struct PlotOrDataPicker: View {
     @Bindable var viewer: ViewerModel
 
     var body: some View {
-        if viewer.spectrum != nil, viewer.selected?.isImage == true {
-            Picker("Show as", selection: $viewer.showsImage) {
+        if viewer.spectrum != nil, let hdu = viewer.selected, hdu.isImage || hdu.isTable {
+            Picker("Show as", selection: $viewer.showsData) {
                 Text("Plot").tag(false)
-                Text("Image").tag(true)
+                Text(hdu.isTable ? "Table" : "Image").tag(true)
             }
             .pickerStyle(.segmented)
             .labelsHidden()

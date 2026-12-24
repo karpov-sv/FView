@@ -28,15 +28,17 @@ struct ContentView: View {
     let model: ViewerModel
 
     var body: some View {
-        if let spectrum = model.spectrum, !model.showsImage {
+        if let spectrum = model.spectrum, !model.showsData {
             SpectrumPane(viewer: model, model: spectrum).id(model.selection)
         } else if let image = model.image {
             ImagePane(viewer: model, model: image).id(image.hdu.index)
+        } else if let table = model.table {
+            TablePane(viewer: model, model: table).id(table.hdu.index)
         } else if model.isLoading {
             ProgressView()
         } else if let hdu = model.selected {
-            ContentUnavailableView(hdu.hasData ? "Not Shown Yet" : "No Data", systemImage: hdu.symbol,
-                                   description: Text(hdu.hasData ? "Tables are not, unless they have a spectrum or a light curve. \(hdu.summary)" : "This HDU has only a header."))
+            ContentUnavailableView("No Data", systemImage: hdu.symbol,
+                                   description: Text(hdu.hasData ? "Nothing here can be plotted." : hdu.isTable ? "This table is empty." : "This HDU has only a header."))
         }
     }
 }
@@ -96,7 +98,7 @@ struct ImagePane: View {
     private var controls: some View {
         VStack(spacing: 6) {
             HStack {
-                PlotOrImagePicker(viewer: viewer)
+                PlotOrDataPicker(viewer: viewer)
                 Picker("Tool", selection: $viewer.tool) {
                     ForEach(ImageTool.allCases, id: \.self) { Label($0.title, systemImage: $0.symbol).help($0.title) }
                 }
