@@ -23,6 +23,8 @@ final class ViewerModel: Identifiable {
     /// Of the file.
     let name: String
     let hdus: [FITSHDU]
+    /// Whether the file is not a FITS one, and has nothing but tables.
+    let isConverted: Bool
     let problem: String?
     let reader: FileReader
     /// The selected HDU as an image, if it is one and is not shown as a spectrum.
@@ -76,14 +78,28 @@ final class ViewerModel: Identifiable {
 
     var selected: FITSHDU? { selection.map { hdus[$0] } }
 
+    /// Those to choose from.
+    var listed: [FITSHDU] { isConverted ? Array(hdus.dropFirst()) : hdus }
+
+    /// With the number, if it has one in the file.
+    func title(of hdu: FITSHDU) -> String {
+        isConverted ? self.name(of: hdu) : "\(hdu.index)  \(hdu.name ?? (hdu.isTable ? "Table" : ""))"
+    }
+
+    /// The only table of a file is known by the name of the file.
+    func name(of hdu: FITSHDU) -> String {
+        isConverted && listed.count == 1 ? name : hdu.name ?? "HDU \(hdu.index)"
+    }
+
     init(file: FITSFile, name: String) {
         self.name = name
         hdus = file.hdus
+        isConverted = file.isConverted
         problem = file.problem
         reader = FileReader(file)
         // Property observers do not run in an initializer
         guard let first = hdus.firstIndex(where: \.hasData), !hdus[first].isImage else {
-            selection = hdus.firstIndex(where: \.hasData) ?? 0
+            selection = hdus.firstIndex(where: \.hasData) ?? listed.first?.index ?? 0
             select()
             return
         }
@@ -178,7 +194,7 @@ final class ViewerModel: Identifiable {
 
     private func openPlotWindow(_ hdu: FITSHDU, _ content: some View, image: ImageModel? = nil, table: TableModel? = nil,
                                 onClose: @escaping () -> Void) {
-        let controller = PlotWindowController(hdu.name ?? "HDU \(hdu.index)", content) { [weak self] in
+        let controller = PlotWindowController(name(of: hdu), content) { [weak self] in
             // First, for removing the plot not to close the window once more
             self?.plotWindows[hdu.index] = nil
             onClose()
@@ -221,5 +237,13 @@ extension FITSHDU {
         case .image: return isImage ? "photo" : hasData ? "waveform.path.ecg" : "doc.plaintext"
         case .table: return "tablecells"
         }
+    }
+}
+
+extension FITSColumn {
+    /// Of a column in a table that was converted, which has only these.
+    var typeName: String {
+        let name = ["J": "int32", "K": "int64", "E": "float32", "D": "float64", "L": "logical", "A": "text"][format.suffix(1)] ?? format
+        return isText || repeatCount == 1 ? name : "\(name) × \(repeatCount)"
     }
 }

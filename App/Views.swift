@@ -5,16 +5,16 @@ struct SidebarView: View {
     @Bindable var model: ViewerModel
 
     var body: some View {
-        List(model.hdus, id: \.index, selection: $model.selection) { hdu in
+        List(model.listed, id: \.index, selection: $model.selection) { hdu in
             Label {
                 VStack(alignment: .leading) {
-                    Text("\(hdu.index)  \(hdu.name ?? "")").lineLimit(1)
+                    Text(model.title(of: hdu)).lineLimit(1).truncationMode(.middle)
                     Text(hdu.summary).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
             } icon: {
                 Image(systemName: hdu.symbol)
             }
-            .help(hdu.summary)
+            .help("\(model.name(of: hdu))\n\(hdu.summary)")
         }
         .safeAreaInset(edge: .bottom) {
             if let problem = model.problem {
@@ -216,6 +216,47 @@ private struct HistogramView: View {
         case .low: model.setCuts(low: min(start.low + shift, start.high - least), high: start.high)
         case .high: model.setCuts(low: start.low, high: max(start.high + shift, start.low + least))
         case .both: model.setCuts(low: start.low + shift, high: start.high + shift)
+        }
+    }
+}
+
+/// What is on the right: the header, or the columns if there is none in the file.
+struct InspectorView: View {
+    let model: ViewerModel
+
+    var body: some View {
+        if model.isConverted { ColumnsView(model: model) } else { HeaderView(model: model) }
+    }
+}
+
+struct ColumnsView: View {
+    let model: ViewerModel
+    @State private var search = ""
+
+    private struct Row: Identifiable {
+        let id: Int
+        let name, type, unit, comment: String
+    }
+
+    private var rows: [Row] {
+        guard let hdu = model.selected, case .table(_, let columns) = hdu.content else { return [] }
+        return columns.map {
+            Row(id: $0.index, name: $0.name, type: $0.typeName, unit: $0.unit ?? "", comment: hdu.header.string("TCOMM\($0.index)") ?? "")
+        }.filter { row in
+            search.isEmpty || [row.name, row.unit, row.comment].contains { $0.localizedCaseInsensitiveContains(search) }
+        }
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            TextField("Search the columns", text: $search).textFieldStyle(.roundedBorder).padding(8)
+            Table(rows) {
+                TableColumn("Column") { Text($0.name).fontWeight(.medium).textSelection(.enabled).help($0.name) }.width(min: 60, ideal: 100)
+                TableColumn("Type") { Text($0.type).foregroundStyle(.secondary) }.width(min: 40, ideal: 60)
+                TableColumn("Unit") { Text($0.unit).help($0.unit) }.width(min: 30, ideal: 50)
+                TableColumn("Description") { Text($0.comment).foregroundStyle(.secondary).help($0.comment) }
+            }
+            .font(.callout.monospaced())
         }
     }
 }

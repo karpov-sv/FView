@@ -104,7 +104,7 @@ struct VOTable {
                     isDescription = false
                 } else if equals(tag, "TABLE"), !fields.isEmpty {
                     if columns.isEmpty { columns = fields.map { $0.column() } }
-                    tables.append(NewTable(name: name.isEmpty ? "TABLE" : name, columns: columns))
+                    tables.append(NewTable(name: name.isEmpty ? "Table \(tables.count + 1)" : name, columns: columns))
                 }
             case .text(let text, let isLiteral):
                 if isInCell {

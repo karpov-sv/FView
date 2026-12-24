@@ -82,6 +82,8 @@ public final class FITSFile {
     private var anyNull: Int32 = 0
     private var fptr: UnsafeMutablePointer<fitsfile>?
     public let url: URL
+    /// Whether it was of another format: the HDUs and their headers are then made up, the first one being empty.
+    public let isConverted: Bool
     /// The HDUs read, which may be fewer than `hduCount`.
     public private(set) var hdus: [FITSHDU] = []
     public private(set) var hduCount = 0
@@ -92,6 +94,7 @@ public final class FITSFile {
         self.url = url
         var status: Int32 = 0
         let tables = try readOtherFormat(url)
+        isConverted = tables != nil
         if let tables {
             fptr = try makeFITS(tables)
         } else {

@@ -862,6 +862,7 @@ final class Tests: XCTestCase {
         XCTAssertEqual(table.rows[0][5], "123456789012345678901")
         XCTAssertEqual(table.file.hdus[1].name, "some")
         XCTAssertNil(table.file.problem)
+        XCTAssertTrue(table.file.isConverted)
         // And what is done with any other table
         let file = table.file, hdu = file.hdus[1]
         XCTAssertEqual(try file.rows(of: hdu, matching: "mag > 1 && flag"), [true, false, false])
@@ -934,6 +935,7 @@ final class Tests: XCTestCase {
         XCTAssertEqual(lists.columns, ["n 1J", "s 2A", "v 3A"])
         XCTAssertEqual(lists.rows, [["", "ab", "1 2"]].map { [lists.rows[0][0]] + $0.dropFirst() })
         XCTAssertEqual(try lists.file.rows(of: lists.file.hdus[1], matching: "isnull(n)"), [true])
+        XCTAssertEqual(lists.file.hdus[1].name, "Table 1")
         XCTAssertThrowsError(try other("c.vot", file("<BINARY><STREAM encoding='base64'>QAAA</STREAM></BINARY>")))
         XCTAssertThrowsError(try other("d.vot", "<VOTABLE><RESOURCE><INFO name='QUERY_STATUS' value='ERROR'>No</INFO></RESOURCE></VOTABLE>"))
         XCTAssertThrowsError(try other("e.xml", "<html></html>"))

@@ -177,8 +177,8 @@ extension ViewerModel {
 
     func mark(_ hdu: FITSHDU, of viewer: ViewerModel) {
         guard let image else { return }
-        let table = hdu.name ?? "HDU \(hdu.index)"
-        catalogue = CatalogueModel(name: viewer === self ? table : "\(viewer.name) – \(table)", hdu: hdu, reader: viewer.reader, image: image)
+        let table = viewer.name(of: hdu)
+        catalogue = CatalogueModel(name: viewer === self || table == viewer.name ? table : "\(viewer.name) – \(table)", hdu: hdu, reader: viewer.reader, image: image)
     }
 
     /// Takes a catalogue from a file without showing the file itself.
@@ -207,10 +207,6 @@ extension ViewerModel {
     }
 }
 
-extension FITSHDU {
-    var menuTitle: String { "\(index)  \(name ?? "Table")" }
-}
-
 struct CatalogueMenu: View {
     let viewer: ViewerModel
 
@@ -219,7 +215,7 @@ struct CatalogueMenu: View {
             ForEach(viewer.catalogueSources, id: \.viewer.id) { source in
                 Section(source.title) {
                     ForEach(source.viewer.catalogues, id: \.index) { hdu in
-                        Button(hdu.menuTitle) { viewer.mark(hdu, of: source.viewer) }
+                        Button(source.viewer.title(of: hdu)) { viewer.mark(hdu, of: source.viewer) }
                     }
                 }
             }

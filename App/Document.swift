@@ -36,7 +36,7 @@ final class Document: NSDocument {
     }
 }
 
-/// The HDUs on the left, the data in the middle and the header on the right.
+/// The HDUs on the left, the data in the middle and the header, or the columns, on the right.
 @MainActor
 final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSMenuItemValidation {
     private let model: ViewerModel
@@ -56,7 +56,7 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
         sidebar.maximumThickness = 320
         let content = NSSplitViewItem(viewController: controller(ContentView(model: model)))
         content.minimumThickness = 400
-        let inspector = NSSplitViewItem(inspectorWithViewController: controller(HeaderView(model: model)))
+        let inspector = NSSplitViewItem(inspectorWithViewController: controller(InspectorView(model: model)))
         inspector.minimumThickness = 280
         inspector.maximumThickness = 800
         [sidebar, content, inspector].forEach(split.addSplitViewItem)

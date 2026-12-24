@@ -28,7 +28,7 @@ xcodebuild -project FView.xcodeproj -scheme FView -derivedDataPath build/Derived
 
 `FITSFile` is not thread safe. Once a document is open, it is used only through `FileReader`, which has a serial queue.
 
-Tables of other formats (`FITSKit/OtherFormats.swift`: `TextTable`, `VOTable`) become FITS files in the memory of CFITSIO when opened (`NewTable.swift`), so nothing past `FITSFile.init` knows of them. A new format only has to fill `NewColumn`s.
+Tables of other formats (`FITSKit/OtherFormats.swift`: `TextTable`, `VOTable`) become FITS files in the memory of CFITSIO when opened (`NewTable.swift`), so reading them is the same as for any other. The interface hides the made-up HDUs and headers (`FITSFile.isConverted`, `ViewerModel.listed`). A new format only has to fill `NewColumn`s.
 
 How an image gets to the screen:
 

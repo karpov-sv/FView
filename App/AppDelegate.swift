@@ -92,7 +92,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         for source in current?.catalogueSources ?? [] {
             menu.addItem(.sectionHeader(title: source.title))
             for hdu in source.viewer.catalogues {
-                add(hdu.menuTitle, #selector(DocumentWindowController.markCatalogue(_:))).representedObject = { [weak current, weak viewer = source.viewer] in
+                add(source.viewer.title(of: hdu), #selector(DocumentWindowController.markCatalogue(_:))).representedObject = { [weak current, weak viewer = source.viewer] in
                     if let viewer { current?.mark(hdu, of: viewer) }
                 }
             }
