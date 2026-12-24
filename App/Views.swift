@@ -58,9 +58,9 @@ struct ImagePane: View {
                     }
                 }
                 .frame(minHeight: 100)
-            if model.line != nil {
+            if model.cut != nil {
                 Divider().overlay { plotResizer }
-                ProfilePane(model: model).frame(height: plotHeight)
+                ProfilePane(viewer: viewer, model: model).frame(height: plotHeight)
             }
             Divider()
             HStack {

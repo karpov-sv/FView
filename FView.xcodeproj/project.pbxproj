@@ -18,13 +18,13 @@
 		2C132DC6EB373EFD8DC29DB5 /* Document.swift in Sources */ = {isa = PBXBuildFile; fileRef = 65C69310730F5314AF9935FF /* Document.swift */; };
 		308F9087ECC7B71CE69FAE50 /* eval_f.c in Sources */ = {isa = PBXBuildFile; fileRef = A78003E52800BA74D956AFA3 /* eval_f.c */; };
 		32889DFFA38D7A438BDEC954 /* getcoluj.c in Sources */ = {isa = PBXBuildFile; fileRef = 4D82DF6B688BD0AD2D8F21ED /* getcoluj.c */; };
+		329401EB85103F43507D8FF6 /* RadialProfile.swift in Sources */ = {isa = PBXBuildFile; fileRef = 519C391B5E03A9A580DF5E15 /* RadialProfile.swift */; };
 		348A9DC6F4A3E42A9B817152 /* getcolsb.c in Sources */ = {isa = PBXBuildFile; fileRef = 6E20E9DB369842B174BA8C9C /* getcolsb.c */; };
 		35ABF6F798265B677AE5EC5A /* putcolj.c in Sources */ = {isa = PBXBuildFile; fileRef = DCA0F17194BE2F51AFCD137D /* putcolj.c */; };
 		369F5B4820AB05E5A05156DD /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B35F85FAC944118152EC66B /* main.swift */; };
 		3DE4F9220DCD723118D5FD43 /* zcompress.c in Sources */ = {isa = PBXBuildFile; fileRef = 583173D1336DB05F6CE88D3A /* zcompress.c */; };
 		3F0A2F3EA1192B772524AB74 /* getcole.c in Sources */ = {isa = PBXBuildFile; fileRef = DC412803A25BE9EF2FA29C62 /* getcole.c */; };
 		4092F4130DFFFB5C90CECD06 /* swapproc.c in Sources */ = {isa = PBXBuildFile; fileRef = 875CB1EF68F0A7C35E34361D /* swapproc.c */; };
-		431FB8C1DC6FDCD4CB0C98C2 /* LineCut.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DC7C05C199036046E17CBB /* LineCut.swift */; };
 		49091D838E81B34571FE065A /* histo.c in Sources */ = {isa = PBXBuildFile; fileRef = 034B151A7220379358E94A9C /* histo.c */; };
 		4B34FABBB9F9C361674DE5A9 /* getcoll.c in Sources */ = {isa = PBXBuildFile; fileRef = D2F4D0FCC337B1A171C1B01A /* getcoll.c */; };
 		4CC62BFF536AEE158C390303 /* wcsutil.c in Sources */ = {isa = PBXBuildFile; fileRef = 377824A7A8F86656D7D90B87 /* wcsutil.c */; };
@@ -60,6 +60,7 @@
 		9E83448A11A7B87131BE3787 /* ImageScaling.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE5A044F27C1A4DC7C623A25 /* ImageScaling.swift */; };
 		A88F7097DFFF51EEF97EDCC4 /* putcolsb.c in Sources */ = {isa = PBXBuildFile; fileRef = DC965CF03D1B2EAFE8FD5A9A /* putcolsb.c */; };
 		A9D081F6B85A9C4A70250EC3 /* fits_hdecompress.c in Sources */ = {isa = PBXBuildFile; fileRef = E8ED8C223AF289F4C6F3F57D /* fits_hdecompress.c */; };
+		AC91FA9F413BF6A4650D2053 /* Cuts.swift in Sources */ = {isa = PBXBuildFile; fileRef = ADFF8794EA0AF4DEEEAF2BF1 /* Cuts.swift */; };
 		B10026CD71C2F11409F0BE84 /* fits_hcompress.c in Sources */ = {isa = PBXBuildFile; fileRef = E98037E6F146AA2E56695819 /* fits_hcompress.c */; };
 		B4D55A9BE4DA0195220A6298 /* getkey.c in Sources */ = {isa = PBXBuildFile; fileRef = C8B36883B0199A5DFFD545EC /* getkey.c */; };
 		B5D866E7BA076565F4B4818C /* putcolui.c in Sources */ = {isa = PBXBuildFile; fileRef = CCF60E90897615C87E006CEF /* putcolui.c */; };
@@ -141,6 +142,7 @@
 		4D82DF6B688BD0AD2D8F21ED /* getcoluj.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = getcoluj.c; sourceTree = "<group>"; };
 		4DB1590ED3CE4CD2B8EB1DCD /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
 		5043712D3295C8BCAD01BFE4 /* ImageRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImageRenderer.swift; sourceTree = "<group>"; };
+		519C391B5E03A9A580DF5E15 /* RadialProfile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RadialProfile.swift; sourceTree = "<group>"; };
 		52C3DAE692E210CB00892893 /* region.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = region.c; sourceTree = "<group>"; };
 		5332513DC8620189F4B922B2 /* ViewerModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ViewerModel.swift; sourceTree = "<group>"; };
 		5770EB30256FA617F422137F /* ricecomp.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = ricecomp.c; sourceTree = "<group>"; };
@@ -166,13 +168,13 @@
 		A2DD126ADB4E1A13D167A112 /* FITSFile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FITSFile.swift; sourceTree = "<group>"; };
 		A78003E52800BA74D956AFA3 /* eval_f.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = eval_f.c; sourceTree = "<group>"; };
 		AA24A17237F6E4D9D9EAB38B /* drvrmem.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = drvrmem.c; sourceTree = "<group>"; };
+		ADFF8794EA0AF4DEEEAF2BF1 /* Cuts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Cuts.swift; sourceTree = "<group>"; };
 		AEB20DD270DF59107B727360 /* putkey.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = putkey.c; sourceTree = "<group>"; };
 		B10CC9021AEA580633CD42A5 /* editcol.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = editcol.c; sourceTree = "<group>"; };
 		B339D2C1637021A814741A72 /* putcolb.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = putcolb.c; sourceTree = "<group>"; };
 		BA87779F4B898C80268D650C /* FITSHeader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FITSHeader.swift; sourceTree = "<group>"; };
 		BAA4FA0C15938774099E31A0 /* buffers.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = buffers.c; sourceTree = "<group>"; };
 		BD6261DE6BA70D946E646AD7 /* putcols.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = putcols.c; sourceTree = "<group>"; };
-		C0DC7C05C199036046E17CBB /* LineCut.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LineCut.swift; sourceTree = "<group>"; };
 		C8B36883B0199A5DFFD545EC /* getkey.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = getkey.c; sourceTree = "<group>"; };
 		C9F0734CB7D9758440FF612B /* getcolj.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = getcolj.c; sourceTree = "<group>"; };
 		CA9B5A6FED5511E2A50D4C31 /* eval_l.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = eval_l.c; sourceTree = "<group>"; };
@@ -250,6 +252,7 @@
 				FE5A044F27C1A4DC7C623A25 /* ImageScaling.swift */,
 				F308BD87EE639AF0B377DE65 /* PlotAxis.swift */,
 				108CA200B0777B0F92DD05F1 /* Profile.swift */,
+				519C391B5E03A9A580DF5E15 /* RadialProfile.swift */,
 				186D27383E252EBE687762D6 /* SkyCoordinates.swift */,
 			);
 			path = FITSKit;
@@ -271,12 +274,12 @@
 			children = (
 				4DB1590ED3CE4CD2B8EB1DCD /* AppDelegate.swift */,
 				72CB1EE9C4E3081C9EB67F66 /* Colormap.swift */,
+				ADFF8794EA0AF4DEEEAF2BF1 /* Cuts.swift */,
 				65C69310730F5314AF9935FF /* Document.swift */,
 				D231F3904144E10661D22309 /* ImageCanvas.swift */,
 				22C920ED6CE8BA1BB9EF9045 /* ImageModel.swift */,
 				5043712D3295C8BCAD01BFE4 /* ImageRenderer.swift */,
 				EE26E043DE62E5D5A9CC6977 /* Info.plist */,
-				C0DC7C05C199036046E17CBB /* LineCut.swift */,
 				8B35F85FAC944118152EC66B /* main.swift */,
 				13A8651A2E0F4314D4D3631E /* PannerView.swift */,
 				9B9024BDB03D2981715D18C3 /* PlotView.swift */,
@@ -522,11 +525,11 @@
 			files = (
 				FC58B71DB4DBF924B17984CC /* AppDelegate.swift in Sources */,
 				8FE5D46E903623559AA29F73 /* Colormap.swift in Sources */,
+				AC91FA9F413BF6A4650D2053 /* Cuts.swift in Sources */,
 				2C132DC6EB373EFD8DC29DB5 /* Document.swift in Sources */,
 				674DA3DFB05FFD90AC31151B /* ImageCanvas.swift in Sources */,
 				295A0707F0CC9C89C5305100 /* ImageModel.swift in Sources */,
 				9509B1AEABDE123505ADA43B /* ImageRenderer.swift in Sources */,
-				431FB8C1DC6FDCD4CB0C98C2 /* LineCut.swift in Sources */,
 				F61FDD2A2F33BF330CE730F1 /* PannerView.swift in Sources */,
 				8EF78BFA95EB54C6EBA439D9 /* PlotView.swift in Sources */,
 				5F32AE35BEE8C2061594E6B0 /* ViewerModel.swift in Sources */,
@@ -612,6 +615,7 @@
 				9E83448A11A7B87131BE3787 /* ImageScaling.swift in Sources */,
 				1CA96B6122BA5C3B910CD915 /* PlotAxis.swift in Sources */,
 				D43BDAC15EF1950056FBC3E8 /* Profile.swift in Sources */,
+				329401EB85103F43507D8FF6 /* RadialProfile.swift in Sources */,
 				F76816107CF6E2B96D47BD3A /* SkyCoordinates.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

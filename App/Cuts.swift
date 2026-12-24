@@ -1,0 +1,158 @@
+import FITSKit
+import SwiftUI
+
+/// What dragging over the image does.
+enum ImageTool: String, CaseIterable {
+    case pan, line, radial
+
+    var title: String {
+        switch self {
+        case .pan: return "Pan"
+        case .line: return "Line Cut"
+        case .radial: return "Radial Profile"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .pan: return "hand.draw"
+        case .line: return "line.diagonal"
+        case .radial: return "scope"
+        }
+    }
+}
+
+/// A line over an image, in pixels from its corner.
+struct LineCut: Equatable {
+    var from, to: CGPoint
+
+    var length: Double { hypot(to.x - from.x, to.y - from.y) }
+}
+
+/// A circle to have a radial profile in.
+struct Aperture: Equatable {
+    static let radii = 2.0...500.0
+
+    /// As pointed at, and not as centred on the source.
+    var center: CGPoint
+    var radius: Double
+    var isCentering: Bool
+    /// How far from the centre the source may be.
+    var reach: Double
+}
+
+/// What the values under the image are taken along: there is one at a time.
+enum Cut: Equatable {
+    case line(LineCut), radial(Aperture)
+
+    var line: LineCut? { if case .line(let line) = self { return line } else { return nil } }
+    var aperture: Aperture? { if case .radial(let aperture) = self { return aperture } else { return nil } }
+}
+
+/// The values, with the cut as it was when they were read.
+enum CutProfile {
+    case line(LineCut, distances: [Double], values: [Double])
+    case radial(Aperture, RadialProfile)
+
+    /// Where a point of the plot is in the image, and its value.
+    func point(_ index: Int) -> (position: CGPoint, distance: Double, value: Double)? {
+        switch self {
+        case .line(let line, let distances, let values):
+            guard index < values.count else { return nil }
+            let t = line.length > 0 ? distances[index] / line.length : 0
+            return (CGPoint(x: line.from.x + t * (line.to.x - line.from.x), y: line.from.y + t * (line.to.y - line.from.y)),
+                    distances[index], values[index])
+        case .radial(_, let profile):
+            guard index < profile.values.count else { return nil }
+            return (profile.pixels[index], profile.radii[index], profile.values[index])
+        }
+    }
+}
+
+/// The plot under the image.
+struct ProfilePane: View {
+    @Bindable var viewer: ViewerModel
+    let model: ImageModel
+    @AppStorage("logarithmicProfile") private var isLogarithmic = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text(description).textSelection(.enabled).help(description)
+                Spacer()
+                if let aperture = model.cut?.aperture {
+                    Toggle("Centre on source", isOn: Binding(get: { aperture.isCentering }, set: { isOn in
+                        viewer.isCentering = isOn
+                        var new = aperture
+                        new.isCentering = isOn
+                        model.cut = .radial(new)
+                    }))
+                    .help("Option-click the image to take a single point as it is")
+                }
+                Toggle("Log", isOn: $isLogarithmic)
+                Button { model.cut = nil } label: { Image(systemName: "xmark") }
+                    .buttonStyle(.borderless)
+                    .help("Close the plot")
+            }
+            .font(.callout.monospacedDigit())
+            .lineLimit(1)
+            .controlSize(.small)
+            .padding(.horizontal, 8)
+            .frame(height: 24)
+            PlotPane(data: data, isLogarithmic: isLogarithmic) { model.marked = $0 }
+        }
+    }
+
+    private var data: PlotData {
+        var data = PlotData(series: [], xLabel: "Distance, pixels", yLabel: model.unit ?? "Value")
+        switch model.profile {
+        case .line(_, let distances, let values):
+            data.series = [.init(x: distances, y: values)]
+        case .radial(let aperture, let profile):
+            data.xLabel = "Radius, pixels"
+            data.xRange = 0...aperture.radius
+            data.series = [.init(x: profile.radii, y: profile.values, style: .points), .init(x: profile.medianRadii, y: profile.medians)]
+            if let fit = profile.fit {
+                let radii = (0...200).map { Double($0) / 200 * aperture.radius }
+                data.series.append(.init(x: radii, y: radii.map(fit.value)))
+            }
+        case nil: break
+        }
+        return data
+    }
+
+    /// The point under the pointer, or the results.
+    private var description: String {
+        if let i = model.marked, let point = model.profile?.point(i) {
+            return String(format: "%.1f px   ", point.distance) + Self.text(point.position, digits: 1)
+                + "   = " + (point.value.isFinite ? String(format: "%.7g", point.value) : "undefined")
+        }
+        switch model.profile {
+        case .line(let line, _, _):
+            return String(format: "Length %.1f px", line.length)
+                + (model.sky?.separation(from: line.from, to: line.to).map { ", " + Self.text(angle: $0) } ?? "")
+        case .radial(let aperture, let profile):
+            var parts = [Self.text(profile.center, digits: 2)]
+            if aperture.isCentering, !profile.isCentered { parts.append("no source found, centred as clicked") }
+            if let fit = profile.fit {
+                let scale = model.pixelScale(at: profile.center)
+                parts.append(String(format: "FWHM %.2f px", fit.fwhm) + (scale.map { ", " + Self.text(angle: $0 * fit.fwhm) } ?? ""))
+                parts.append(String(format: "peak %.5g", fit.amplitude))
+                parts.append(String(format: "background %.5g", fit.background))
+            } else {
+                parts.append("no fit")
+            }
+            return parts.joined(separator: "   ")
+        case nil: return ""
+        }
+    }
+
+    /// FITS has the centre of the first pixel at 1.
+    private static func text(_ position: CGPoint, digits: Int) -> String {
+        String(format: "x %.\(digits)f  y %.\(digits)f", position.x + 0.5, position.y + 0.5)
+    }
+
+    private static func text(angle: Double) -> String {
+        angle < 1 / 60 ? String(format: "%.2f″", angle * 3600) : angle < 1 ? String(format: "%.2f′", angle * 60) : String(format: "%.3f°", angle)
+    }
+}

@@ -28,6 +28,13 @@ final class ViewerModel {
     @ObservationIgnored weak var canvas: ImageCanvas?
 
     var tool = ImageTool.pan
+    /// Of the next circle: the last one used.
+    @ObservationIgnored var apertureRadius = 20.0
+    /// Whether new circles are to be centred on the source.
+    @ObservationIgnored var isCentering = UserDefaults.standard.object(forKey: "centersOnSource") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(isCentering, forKey: "centersOnSource") }
+    }
+
     /// Remembered for the windows opened later.
     var showsPanner = UserDefaults.standard.object(forKey: "showsPanner") as? Bool ?? true {
         didSet { UserDefaults.standard.set(showsPanner, forKey: "showsPanner") }

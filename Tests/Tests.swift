@@ -199,6 +199,105 @@ final class Tests: XCTestCase {
         XCTAssertEqual(try file.readProfile(file.hdus[0], plane: 0, from: CGPoint(x: 0.5, y: 0.5), to: CGPoint(x: 0.5, y: 0.5)).values, [0, 0])
     }
 
+    // MARK: Radial profiles
+
+    /// Round stars over a noisy background, at positions from the corner of the image.
+    private func field(_ stars: [(x: Double, y: Double, peak: Double, sigma: Double)], undefined: Set<Int> = [],
+                       isResampled: Bool = false) throws -> FITSFile {
+        var seed: UInt64 = 1
+        func noise() -> Double {
+            // The sum of twelve uniform numbers is close enough to normal
+            (0..<12).reduce(-6.0) { sum, _ in
+                seed = seed &* 6364136223846793005 &+ 1442695040888963407
+                return sum + Double(seed >> 32) / 4294967296
+            }
+        }
+        var background = (0..<100 * 100).map { _ in 2 * noise() }
+        if isResampled {
+            // Each pixel shares its noise with the neighbours
+            background = background.indices.map { i in
+                [0, 1, 100, 101].reduce(0) { $0 + background[(i + $1) % background.count] } / 2
+            }
+        }
+        let pixels = (0..<100 * 100).map { i -> Double in
+            let value = stars.reduce(100 + background[i]) { sum, star in
+                let dx = Double(i % 100) + 0.5 - star.x, dy = Double(i / 100) + 0.5 - star.y
+                return sum + star.peak * exp(-(dx * dx + dy * dy) / (2 * star.sigma * star.sigma))
+            }
+            return undefined.contains(i) ? .nan : value
+        }
+        return try FITSFile(url: write(UUID().uuidString) { self.image($0, [100, 100], pixels, [], &$1) })
+    }
+
+    private func radial(_ file: FITSFile, _ x: Double, _ y: Double, radius: Double = 15, reach: Double? = 7.5) throws -> RadialProfile {
+        try file.readRadialProfile(file.hdus[0], plane: 0, around: CGPoint(x: x, y: y), radius: radius, reach: reach)
+    }
+
+    private func check(_ profile: RadialProfile, at x: Double, _ y: Double, accuracy: Double = 0.03, line: UInt = #line) {
+        XCTAssertTrue(profile.isCentered, line: line)
+        XCTAssertEqual(Double(profile.center.x), x, accuracy: accuracy, line: line)
+        XCTAssertEqual(Double(profile.center.y), y, accuracy: accuracy, line: line)
+    }
+
+    func testRadialProfile() throws {
+        let file = try field([(40.3, 55.8, 1000, 1.8)])
+        let profile = try radial(file, 44, 53)
+        check(profile, at: 40.3, 55.8)
+        let fit = try XCTUnwrap(profile.fit)
+        XCTAssertEqual(fit.fwhm, 2.3548 * 1.8, accuracy: 0.03)
+        XCTAssertEqual(fit.amplitude, 1000, accuracy: 10)
+        XCTAssertEqual(fit.background, 100, accuracy: 0.5)
+        XCTAssertEqual(profile.medians[0], 1000, accuracy: 150)
+        XCTAssertEqual(try XCTUnwrap(profile.medians.last), 100, accuracy: 2)
+        XCTAssertEqual(Double(profile.values.count), .pi * 225, accuracy: 20)
+        for (pixel, radius) in zip(profile.pixels, profile.radii) {
+            XCTAssertEqual(hypot(Double(pixel.x - profile.center.x), Double(pixel.y - profile.center.y)), radius, accuracy: 1e-9)
+        }
+
+        // Sharp and wide ones
+        for sigma in [0.9, 5.0] {
+            let profile = try radial(field([(50.6, 50.2, 500, sigma)]), 52, 49, radius: 20)
+            check(profile, at: 50.6, 50.2, accuracy: 0.06)
+            XCTAssertEqual(try XCTUnwrap(profile.fit).sigma, sigma, accuracy: 0.05 * sigma)
+        }
+    }
+
+    func testCentringWithNeighbour() throws {
+        // The faint one is taken when pointed at, in spite of the bright one, and is not pulled towards it
+        let file = try field([(50.2, 50.7, 200, 1.5), (59.5, 50.5, 5000, 1.5)])
+        check(try radial(file, 51.5, 50), at: 50.2, 50.7, accuracy: 0.1)
+        check(try radial(file, 58, 51.5), at: 59.5, 50.5)
+    }
+
+    func testCentringWithoutSource() throws {
+        let file = try field([(20, 20, 1000, 1.5)])
+        let empty = try radial(file, 70, 70)
+        XCTAssertFalse(empty.isCentered)
+        XCTAssertEqual(empty.center, CGPoint(x: 70, y: 70))
+        XCTAssertNil(empty.fit)
+        // Asked not to, or too far from the star
+        XCTAssertEqual(try radial(file, 21, 21, reach: nil).center, CGPoint(x: 21, y: 21))
+        XCTAssertFalse(try radial(file, 31, 20).isCentered)
+
+        for isResampled in [false, true] {
+            let file = try field([], isResampled: isResampled)
+            for i in 0..<25 {
+                let profile = try radial(file, 18 + 16 * Double(i % 5), 18 + 16 * Double(i / 5), radius: 10, reach: 10)
+                XCTAssertFalse(profile.isCentered, "\(i) \(isResampled)")
+            }
+        }
+    }
+
+    func testRadialProfileAtEdges() throws {
+        // In the corner, and with undefined pixels at the side of the star
+        check(try radial(field([(3.4, 2.6, 2000, 1.5)]), 4, 4), at: 3.4, 2.6)
+        let file = try field([(50.5, 50.5, 1000, 2)], undefined: Set((0..<100).map { $0 * 100 + 56 }))
+        let profile = try radial(file, 49, 51)
+        check(profile, at: 50.5, 50.5, accuracy: 0.1)
+        XCTAssertTrue(profile.values.allSatisfy(\.isFinite))
+        XCTAssertThrowsError(try radial(file, -100, 50))
+    }
+
     func testSeparation() throws {
         let url = try write {
             self.image($0, [4, 4], (0..<16).map(Double.init), ["CTYPE1  = 'RA---ARC'", "CTYPE2  = 'DEC--ARC'", "CRVAL1  = 359.9", "CRVAL2  = 60.0", "CRPIX1  = 1.0", "CRPIX2  = 1.0", "CDELT1  = -0.1", "CDELT2  = 0.1"], &$1)

@@ -67,11 +67,11 @@ final class ImageModel {
         }
     }
 
-    /// The line to have a profile along.
-    var line: LineCut? {
-        didSet { if line != oldValue { readProfile() } }
+    /// What to have a profile of.
+    var cut: Cut? {
+        didSet { if cut != oldValue { readProfile() } }
     }
-    private(set) var profile: LineProfile?
+    private(set) var profile: CutProfile?
     /// The point of the profile under the pointer.
     var marked: Int?
     var unit: String? { hdu.header.string("BUNIT") }
@@ -160,9 +160,9 @@ final class ImageModel {
 
     // MARK: Profile
 
-    /// As the line moves, only its last position waits to be read.
+    /// As the cut moves, only its last position waits to be read.
     private func readProfile() {
-        guard line != nil else {
+        guard cut != nil else {
             profile = nil
             marked = nil
             return
@@ -170,15 +170,38 @@ final class ImageModel {
         guard !isReadingProfile else { return }
         isReadingProfile = true
         Task {
-            while let wanted = line {
+            while let wanted = cut {
                 let plane = plane
-                let result = try? await reader.read { [hdu] in try $0.readProfile(hdu, plane: plane, from: wanted.from, to: wanted.to) }
-                guard line != nil else { break }
-                profile = result.map { LineProfile(line: wanted, distances: $0.distances, values: $0.values) }
-                if line == wanted, self.plane == plane { break }
+                let result = try? await reader.read { [hdu] file -> CutProfile in
+                    switch wanted {
+                    case .line(let line):
+                        let (distances, values) = try file.readProfile(hdu, plane: plane, from: line.from, to: line.to)
+                        return .line(line, distances: distances, values: values)
+                    case .radial(let aperture):
+                        return .radial(aperture, try file.readRadialProfile(hdu, plane: plane, around: aperture.center, radius: aperture.radius,
+                                                                            reach: aperture.isCentering ? aperture.reach : nil))
+                    }
+                }
+                guard cut != nil else { break }
+                profile = result
+                if cut == wanted, self.plane == plane { break }
             }
             isReadingProfile = false
         }
+    }
+
+    /// The circle as it is to be drawn: around the source, once that is found.
+    var centeredAperture: Aperture? {
+        guard var aperture = cut?.aperture else { return nil }
+        if case .radial(aperture, let profile)? = profile { aperture.center = profile.center }
+        return aperture
+    }
+
+    /// Degrees in a pixel, by its area.
+    func pixelScale(at point: CGPoint) -> Double? {
+        guard let sky, let x = sky.separation(from: point, to: CGPoint(x: point.x + 1, y: point.y)),
+              let y = sky.separation(from: point, to: CGPoint(x: point.x, y: point.y + 1)) else { return nil }
+        return (x * y).squareRoot()
     }
 
     // MARK: Readout

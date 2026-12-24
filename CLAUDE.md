@@ -37,7 +37,7 @@ How an image gets to the screen:
 - Lines over the image and marks are `CAShapeLayer`s of the canvas, not drawn by the shader.
 - The readout is always from the file, as the pixels on the screen may be averaged.
 
-`PlotView` knows nothing about images, for spectra and light curves to use it later. Its axes and the thinning of points are in `FITSKit/PlotAxis.swift`; what it shows for a line cut comes from `readProfile` by way of `ImageModel.profile`.
+`PlotView` knows nothing about images, for spectra and light curves to use it later. Its axes and the thinning of points are in `FITSKit/PlotAxis.swift`; what it shows for a line or a circle over the image (`ImageModel.cut`) comes from `readProfile` and `readRadialProfile` by way of `ImageModel.profile`. An `Aperture` keeps the point as clicked; the centre found is in the `RadialProfile`.
 
 The shader is compiled from a string at launch, because Xcode needs a separately downloaded toolchain for `.metal` files. Its `Uniforms` and `stretch` numbers have to match the Swift struct and the order of `DisplayStretch`.
 

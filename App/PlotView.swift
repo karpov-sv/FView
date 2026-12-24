@@ -15,6 +15,8 @@ struct PlotData {
     }
 
     var series: [Series]
+    /// Nil for that of the data.
+    var xRange: ClosedRange<Double>?
     var xLabel: String
     var yLabel: String
 }
@@ -67,7 +69,7 @@ final class PlotView: NSView {
         self.isLogarithmic = isLogarithmic
         let xs = new.series.lazy.flatMap(\.x).filter(\.isFinite)
         let low = xs.min() ?? 0, high = xs.max() ?? 1
-        let full = low < high ? low...high : (low - 0.5)...(low + 0.5)
+        let full = new.xRange ?? (low < high ? low...high : (low - 0.5)...(low + 0.5))
         let tolerance = (full.upperBound - full.lowerBound) * 1e-6
         let isSame = abs(full.lowerBound - fullX.lowerBound) < tolerance && abs(full.upperBound - fullX.upperBound) < tolerance
         fullX = full

@@ -7,7 +7,7 @@ struct ImageCanvasView: NSViewRepresentable {
     let model: ImageModel
 
     func makeNSView(context: Context) -> ImageCanvas {
-        let canvas = ImageCanvas(model: model)
+        let canvas = ImageCanvas(viewer: viewer, model: model)
         viewer.canvas = canvas
         return canvas
     }
@@ -15,9 +15,8 @@ struct ImageCanvasView: NSViewRepresentable {
     func updateNSView(_ canvas: ImageCanvas, context: Context) {
         // Reading them here is what makes SwiftUI call this when they change
         canvas.update(overview: model.overview, cuts: model.cuts, display: model.display, showsPanner: viewer.showsPanner)
-        canvas.update(tool: viewer.tool, line: model.line, marked: model.marked.flatMap { i in
-            model.profile.flatMap { i < $0.values.count ? $0.point(i) : nil }
-        })
+        canvas.update(tool: viewer.tool, line: model.cut?.line, aperture: model.centeredAperture,
+                      marked: model.marked.flatMap { model.profile?.point($0)?.position })
     }
 }
 
@@ -34,6 +33,7 @@ final class ImageCanvas: MTKView {
     /// Of a megabyte each.
     private static let tilesKept = 256
 
+    private let viewer: ViewerModel
     private let model: ImageModel
     private let renderer = ImageRenderer.shared
     private var cuts: (low: Double, high: Double) = (0, 1)
@@ -44,10 +44,12 @@ final class ImageCanvas: MTKView {
     }
 
     private var tool = ImageTool.pan
-    /// The line as drawn: the one of the model, or one being drawn for the first time.
+    /// The cuts as drawn: those of the model, or one being drawn for the first time.
     private var line: LineCut?
+    private var aperture: Aperture?
     private var marked: CGPoint?
     private var lineDrag: LineDrag?
+    private var circleDrag: CircleDrag?
     private let lineLayer = CAShapeLayer(), markLayer = CAShapeLayer()
 
     private enum LineDrag {
@@ -55,6 +57,24 @@ final class ImageCanvas: MTKView {
         case new, from, to
         /// From where the line and the pointer were.
         case whole(LineCut, CGPoint)
+    }
+
+    private struct CircleDrag {
+        enum Part {
+            /// Around the point pressed, as far as the drag goes.
+            case new
+            case radius(Aperture)
+            /// From where the circle was.
+            case whole(Aperture)
+        }
+
+        let part: Part
+        /// Where the pointer was, in the image.
+        let start: CGPoint
+        /// Whether to leave the centre where it is pointed at.
+        let isExact: Bool
+        /// Without it this is a click, which always makes a new circle.
+        var hasMoved = false
     }
 
     private var overview: MTLTexture?
@@ -76,7 +96,8 @@ final class ImageCanvas: MTKView {
     /// Whether to keep the whole image visible when the size changes.
     private var isFitted = true
 
-    init(model: ImageModel) {
+    init(viewer: ViewerModel, model: ImageModel) {
+        self.viewer = viewer
         self.model = model
         center = CGPoint(x: Double(model.width) / 2, y: Double(model.height) / 2)
         super.init(frame: .zero, device: renderer?.device)
@@ -128,23 +149,24 @@ final class ImageCanvas: MTKView {
         needsDisplay = true
     }
 
-    func update(tool: ImageTool, line: LineCut?, marked: CGPoint?) {
+    func update(tool: ImageTool, line: LineCut?, aperture: Aperture?, marked: CGPoint?) {
         if tool != self.tool {
             self.tool = tool
             window?.invalidateCursorRects(for: self)
         }
         if lineDrag == nil { self.line = line }
+        if circleDrag == nil { self.aperture = aperture }
         self.marked = marked
-        placeLine()
+        placeCuts()
     }
 
-    // MARK: Line
+    // MARK: Cuts
 
     private func viewPoint(_ point: CGPoint) -> CGPoint {
         CGPoint(x: bounds.midX + (point.x - center.x) * scale, y: bounds.midY + (point.y - center.y) * scale)
     }
 
-    private func placeLine() {
+    private func placeCuts() {
         let path = CGMutablePath(), mark = CGMutablePath()
         if let line {
             let from = viewPoint(line.from), to = viewPoint(line.to), radius = 4.0
@@ -165,7 +187,18 @@ final class ImageCanvas: MTKView {
                 }
             }
         }
-        if line != nil, let marked {
+        if let aperture {
+            let center = viewPoint(aperture.center), radius = aperture.radius * scale
+            path.addEllipse(in: CGRect(x: center.x - radius, y: center.y - radius, width: 2 * radius, height: 2 * radius))
+            // The centre, unless there is no room for it
+            if radius > 12 {
+                for (dx, dy) in [(4.0, 0.0), (0.0, 4.0)] {
+                    path.move(to: CGPoint(x: center.x - dx, y: center.y - dy))
+                    path.addLine(to: CGPoint(x: center.x + dx, y: center.y + dy))
+                }
+            }
+        }
+        if let marked {
             let at = viewPoint(marked)
             mark.addEllipse(in: CGRect(x: at.x - 5, y: at.y - 5, width: 10, height: 10))
         }
@@ -218,24 +251,89 @@ final class ImageCanvas: MTKView {
             let dy = min(max(at.y - start.y, -min(old.from.y, old.to.y)), height - max(old.from.y, old.to.y))
             line = LineCut(from: CGPoint(x: old.from.x + dx, y: old.from.y + dy), to: CGPoint(x: old.to.x + dx, y: old.to.y + dy))
         }
-        placeLine()
+        placeCuts()
         // The first line appears in the model only when done, as the plot then takes a part of this view
-        if model.line != nil { model.line = line }
+        if model.cut != nil { model.cut = line.map(Cut.line) }
+    }
+
+    private func beginCircleDrag(_ event: NSEvent) {
+        let at = location(event)
+        var part = CircleDrag.Part.new
+        if let aperture {
+            let center = viewPoint(aperture.center), distance = hypot(at.x - center.x, at.y - center.y), radius = aperture.radius * scale
+            if abs(distance - radius) < min(7, max(3, radius / 2)) {
+                part = .radius(aperture)
+            } else if distance < radius {
+                part = .whole(aperture)
+            }
+        }
+        circleDrag = CircleDrag(part: part, start: imagePoint(at), isExact: event.modifierFlags.contains(.option))
+    }
+
+    private func continueCircleDrag(_ event: NSEvent) {
+        guard var drag = circleDrag else { return }
+        let at = imagePoint(location(event)), dx = at.x - drag.start.x, dy = at.y - drag.start.y
+        if !drag.hasMoved, hypot(dx, dy) * scale < 3 { return }
+        drag.hasMoved = true
+        circleDrag = drag
+        func limited(_ radius: Double) -> Double { min(max(radius, Aperture.radii.lowerBound), Aperture.radii.upperBound) }
+        var new: Aperture
+        switch drag.part {
+        case .new:
+            guard isInside(drag.start) else { return }
+            new = newAperture(at: drag.start, isExact: drag.isExact, radius: limited(hypot(dx, dy)))
+        case .radius(let old):
+            new = old
+            new.radius = limited(hypot(at.x - old.center.x, at.y - old.center.y))
+        case .whole(let old):
+            new = old
+            new.center = CGPoint(x: min(max(old.center.x + dx, 0), CGFloat(model.width) - 0.001),
+                                 y: min(max(old.center.y + dy, 0), CGFloat(model.height) - 0.001))
+        }
+        new.reach = reach(new.radius)
+        viewer.apertureRadius = new.radius
+        aperture = new
+        placeCuts()
+        if model.cut != nil { model.cut = .radial(new) }
+    }
+
+    private func endCircleDrag() {
+        guard let drag = circleDrag else { return }
+        circleDrag = nil
+        if !drag.hasMoved, isInside(drag.start) {
+            aperture = newAperture(at: drag.start, isExact: drag.isExact, radius: viewer.apertureRadius)
+        }
+        if let aperture { model.cut = .radial(aperture) }
+        // The model may have it centred already
+        aperture = model.centeredAperture
+        placeCuts()
+    }
+
+    private func newAperture(at point: CGPoint, isExact: Bool, radius: Double) -> Aperture {
+        Aperture(center: point, radius: radius, isCentering: viewer.isCentering && !isExact, reach: reach(radius))
+    }
+
+    /// Far enough for a source to be found when pointing at it is not precise, the image being reduced.
+    private func reach(_ radius: Double) -> Double { min(max(min(radius / 2, 10), 6 / scale), 100) }
+
+    private func isInside(_ point: CGPoint) -> Bool {
+        point.x >= 0 && point.y >= 0 && point.x < CGFloat(model.width) && point.y < CGFloat(model.height)
     }
 
     override func mouseUp(with event: NSEvent) {
+        endCircleDrag()
         guard lineDrag != nil else { return }
         lineDrag = nil
-        model.line = line
+        if let line { model.cut = .line(line) }
     }
 
     override func keyDown(with event: NSEvent) {
         // Escape and both kinds of Delete
-        if [53, 51, 117].contains(event.keyCode), model.line != nil { model.line = nil } else { super.keyDown(with: event) }
+        if [53, 51, 117].contains(event.keyCode), model.cut != nil { model.cut = nil } else { super.keyDown(with: event) }
     }
 
     override func resetCursorRects() {
-        if tool == .line { addCursorRect(bounds, cursor: .crosshair) }
+        if tool != .pan { addCursorRect(bounds, cursor: .crosshair) }
     }
 
     // MARK: Geometry
@@ -263,7 +361,7 @@ final class ImageCanvas: MTKView {
         let zoom = Double(scale * backing)
         if model.zoom != zoom { model.zoom = zoom }
         placePanner()
-        placeLine()
+        placeCuts()
         needsDisplay = true
     }
 
@@ -342,13 +440,18 @@ final class ImageCanvas: MTKView {
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
         if event.clickCount == 2 { zoomToFit() }
-        if tool == .line { beginLineDrag(location(event)) } else { grabbed = imagePoint(location(event)) }
+        switch tool {
+        case .pan: grabbed = imagePoint(location(event))
+        case .line: beginLineDrag(location(event))
+        case .radial: beginCircleDrag(event)
+        }
     }
 
     /// Keeps the grabbed point under the pointer.
     override func mouseDragged(with event: NSEvent) {
-        if lineDrag != nil {
+        if lineDrag != nil || circleDrag != nil {
             continueLineDrag(event)
+            continueCircleDrag(event)
             point(event)
             return
         }
