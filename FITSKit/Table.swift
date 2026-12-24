@@ -5,6 +5,8 @@ extension FITSColumn {
     public var isText: Bool { abs(typeCode) == TSTRING }
     /// Whether a cell has a single value, for the rows to be ordered by it.
     public var isScalar: Bool { !isVariableLength && (isText || repeatCount == 1) }
+    /// Whether the values are not whole numbers, which are more often identifiers and flags.
+    public var isReal: Bool { [TFLOAT, TDOUBLE].contains(typeCode) }
     /// Whether the values look best aligned to the right.
     public var isNumber: Bool { isNumeric && isScalar }
 }
@@ -66,5 +68,42 @@ extension FITSFile {
             try select(hdu)
             return sorted((0..<count).map { cellText(column, of: hdu, row: $0) }, isDefined: { !$0.isEmpty })
         }
+    }
+
+    /// Which of the rows satisfy an expression in the syntax of CFITSIO: MAG < 18 && DEC > 0. Undefined values satisfy nothing.
+    public func rows(of hdu: FITSHDU, matching expression: String) throws -> [Bool] {
+        guard case .table(let count, let columns) = hdu.content, count > 0 else { return [] }
+        if let rows = try rowsByInteger(hdu, count: count, columns: columns, expression) { return rows }
+        return try evaluate(expression, on: hdu, count: count)
+    }
+
+    /// CFITSIO compares integers of 64 bits as floating point, and would find the neighbours of a long identifier too.
+    private func rowsByInteger(_ hdu: FITSHDU, count: Int, columns: [FITSColumn], _ expression: String) throws -> [Bool]? {
+        // Not the digits of a name, of a fraction or of a string
+        let bare = expression.replacing(#/'[^']*'|"[^"]*"/#, with: "")
+        let isLong = bare.matches(of: #/(?:^|[^\w.])(\d{16,})(?![\w.])/#).contains { (Double($0.1) ?? 0) > 9_007_199_254_740_992 }
+        guard isLong else { return nil }
+        guard let match = expression.wholeMatch(of: #/\s*\$?([^\s$=<>!]+)\$?\s*(==|=|!=|<=|>=|<|>)\s*(-?\d+)\s*/#),
+              let column = columns.first(where: { $0.name.caseInsensitiveCompare(String(match.1)) == .orderedSame }),
+              column.typeCode == TLONGLONG, column.isScalar, let number = Int64(match.3) else {
+            throw FITSError("Integers this long can only be compared alone, as in SOURCE_ID == 4611686018427387905")
+        }
+        return try readIntegers(column, of: hdu, count: count).map { value in
+            guard let value else { return false }
+            switch match.2 {
+            case "!=": return value != number
+            case "<": return value < number
+            case "<=": return value <= number
+            case ">": return value > number
+            case ">=": return value >= number
+            default: return value == number
+            }
+        }
+    }
+
+    /// All the values of a column with one in a cell.
+    public func readValues(_ column: FITSColumn, of hdu: FITSHDU) throws -> [Double] {
+        guard case .table(let count, _) = hdu.content else { return [] }
+        return try readColumn(column, of: hdu, count: count)
     }
 }

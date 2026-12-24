@@ -34,6 +34,11 @@ public struct Plot: Sendable {
 
     public var pointCount: Int { series.reduce(0) { $0 + $1.x.count } }
 
+    /// Of points, whatever they are.
+    public static func points(x: [Double], y: [Double], xLabel: String, yLabel: String) -> Plot {
+        Plot(kind: "Points", series: [Series(x: x, y: y)], style: .points, xLabel: xLabel, yLabel: yLabel)
+    }
+
     // MARK: Range
 
     /// The values to show at first, if some are so far from the others that these would be lost next to them.

@@ -25,6 +25,7 @@
 		369F5B4820AB05E5A05156DD /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B35F85FAC944118152EC66B /* main.swift */; };
 		3DE4F9220DCD723118D5FD43 /* zcompress.c in Sources */ = {isa = PBXBuildFile; fileRef = 583173D1336DB05F6CE88D3A /* zcompress.c */; };
 		3F0A2F3EA1192B772524AB74 /* getcole.c in Sources */ = {isa = PBXBuildFile; fileRef = DC412803A25BE9EF2FA29C62 /* getcole.c */; };
+		3FE17F6DC9B36748111C1A50 /* ColumnPlot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B0326AB9C9E89F1BA56736F /* ColumnPlot.swift */; };
 		4092F4130DFFFB5C90CECD06 /* swapproc.c in Sources */ = {isa = PBXBuildFile; fileRef = 875CB1EF68F0A7C35E34361D /* swapproc.c */; };
 		49091D838E81B34571FE065A /* histo.c in Sources */ = {isa = PBXBuildFile; fileRef = 034B151A7220379358E94A9C /* histo.c */; };
 		4B34FABBB9F9C361674DE5A9 /* getcoll.c in Sources */ = {isa = PBXBuildFile; fileRef = D2F4D0FCC337B1A171C1B01A /* getcoll.c */; };
@@ -177,6 +178,7 @@
 		8CE8F117EE9924C929655AB8 /* pliocomp.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = pliocomp.c; sourceTree = "<group>"; };
 		9006C6F72B9527C8985E5784 /* eval_y.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = eval_y.c; sourceTree = "<group>"; };
 		975C8E7A364CC3E12083863F /* SpectrumPane.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpectrumPane.swift; sourceTree = "<group>"; };
+		9B0326AB9C9E89F1BA56736F /* ColumnPlot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ColumnPlot.swift; sourceTree = "<group>"; };
 		9B9024BDB03D2981715D18C3 /* PlotView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlotView.swift; sourceTree = "<group>"; };
 		A2DD126ADB4E1A13D167A112 /* FITSFile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FITSFile.swift; sourceTree = "<group>"; };
 		A78003E52800BA74D956AFA3 /* eval_f.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = eval_f.c; sourceTree = "<group>"; };
@@ -293,6 +295,7 @@
 			children = (
 				4DB1590ED3CE4CD2B8EB1DCD /* AppDelegate.swift */,
 				72CB1EE9C4E3081C9EB67F66 /* Colormap.swift */,
+				9B0326AB9C9E89F1BA56736F /* ColumnPlot.swift */,
 				ADFF8794EA0AF4DEEEAF2BF1 /* Cuts.swift */,
 				65C69310730F5314AF9935FF /* Document.swift */,
 				D231F3904144E10661D22309 /* ImageCanvas.swift */,
@@ -546,6 +549,7 @@
 			files = (
 				FC58B71DB4DBF924B17984CC /* AppDelegate.swift in Sources */,
 				8FE5D46E903623559AA29F73 /* Colormap.swift in Sources */,
+				3FE17F6DC9B36748111C1A50 /* ColumnPlot.swift in Sources */,
 				AC91FA9F413BF6A4650D2053 /* Cuts.swift in Sources */,
 				2C132DC6EB373EFD8DC29DB5 /* Document.swift in Sources */,
 				674DA3DFB05FFD90AC31151B /* ImageCanvas.swift in Sources */,

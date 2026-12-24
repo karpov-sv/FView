@@ -398,6 +398,45 @@ final class Tests: XCTestCase {
         XCTAssertEqual(try order(4, false), [0, 2, 3, 1])
     }
 
+    func testTableFilter() throws {
+        let ids: [Int64] = [4_611_686_018_427_387_904, 4_611_686_018_427_387_905, 4_611_686_018_427_387_906, 12]
+        let url = try write { fptr, status in
+            self.table(fptr, [("SOURCE_ID", "K", "", []), ("MAG", "E", "mag", [12, .nan, 18, 20]), ("DEC", "D", "deg", [-5, 5, 10, 20]),
+                              ("NAME", "8A", "", []), ("B-V", "D", "", [0, 1, 2, 3])], rows: 4, &status)
+            var ids = ids
+            ffpcljj(fptr, 1, 1, 1, 4, &ids, &status)
+            "Vega".withCString { text in
+                var pointer: UnsafeMutablePointer<CChar>? = UnsafeMutablePointer(mutating: text)
+                _ = ffpcls(fptr, 4, 3, 1, 1, &pointer, &status)
+            }
+        }
+        let file = try FITSFile(url: url), hdu = try XCTUnwrap(file.hdus.last)
+        func rows(_ expression: String) throws -> [Int] {
+            let good = try file.rows(of: hdu, matching: expression)
+            return good.indices.filter { good[$0] }
+        }
+        XCTAssertEqual(try rows("MAG < 19"), [0, 2])
+        XCTAssertEqual(try rows("mag > 0 && (DEC > 15 || DEC < 0)"), [0, 3])
+        XCTAssertEqual(try rows("isnull(MAG)"), [1])
+        XCTAssertEqual(try rows("NAME == 'Vega'"), [2])
+        XCTAssertEqual(try rows("$B-V$ >= 2"), [2, 3])
+        XCTAssertEqual(try rows("SOURCE_ID == 12"), [3])
+        XCTAssertEqual(try rows("1 == 2"), [])
+        // Only the row itself, and not those next to it
+        XCTAssertEqual(try rows("SOURCE_ID == 4611686018427387905"), [1])
+        XCTAssertEqual(try rows(" source_id > 4611686018427387904 "), [1, 2])
+        XCTAssertEqual(try rows("SOURCE_ID != 4611686018427387905"), [0, 2, 3])
+        XCTAssertThrowsError(try rows("SOURCE_ID == 4611686018427387905 && MAG < 19"))
+        // Digits of these are not of long integers
+        XCTAssertEqual(try rows("DEC > 9.50000000000000000000 && NAME != '4611686018427387905'"), [2, 3])
+        for wrong in ["MAG <", "NOTHING > 1", "MAG + 1", "NAME > "] {
+            XCTAssertThrowsError(try rows(wrong)) { XCTAssertFalse($0.localizedDescription.isEmpty) }
+        }
+        // And still works after those
+        XCTAssertEqual(try rows("DEC > 0"), [1, 2, 3])
+        XCTAssertEqual(try file.readValues(XCTUnwrap(hdu.content.columns.last), of: hdu), [0, 1, 2, 3])
+    }
+
     // MARK: Line fits
 
     /// The same noise every time, of about a unit scatter.
@@ -715,4 +754,8 @@ final class Tests: XCTestCase {
         XCTAssertEqual(runs[1].last, points[999])
         XCTAssertLessThan(runs.joined().count, 45)
     }
+}
+
+private extension FITSHDU.Content {
+    var columns: [FITSColumn] { if case .table(_, let columns) = self { return columns } else { return [] } }
 }

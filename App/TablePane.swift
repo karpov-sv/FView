@@ -20,14 +20,31 @@ final class TableModel {
     /// Of the first rows, in characters. Nil until they are read.
     private(set) var widths: [Int]?
     private(set) var isSorting = false
+    private(set) var isFiltering = false
+    /// How many rows satisfy the filter.
+    private(set) var shownCount: Int
+    /// The filter as applied. Empty for none.
+    private(set) var filter = ""
+    /// The plot under the table, if there is one.
+    private(set) var plot: ColumnPlotModel?
     private(set) var message = ""
 
     /// Called with the rows that have changed.
     @ObservationIgnored var onChange: ((Range<Int>) -> Void)?
-    /// Rows of the file as shown. Nil for as they are.
-    @ObservationIgnored private var order: [Int]?
-    /// Changes with the order, for what was asked before to be dropped.
+    /// Called when there are other rows, or in another order.
+    @ObservationIgnored var onRearrange: (() -> Void)?
+    /// Called with the row to show and select.
+    @ObservationIgnored var onSelect: ((Int) -> Void)?
+    /// All the rows of the file as sorted. Nil for as they are.
+    @ObservationIgnored private var sorted: [Int]?
+    /// Whether the rows of the file satisfy the filter. Nil without it.
+    @ObservationIgnored private var passing: [Bool]?
+    /// Rows of the file as shown: both sorted and filtered.
+    @ObservationIgnored private(set) var order: [Int]?
+    /// They change with what is asked, for the answers to what was asked before to be dropped.
     @ObservationIgnored private var generation = 0
+    @ObservationIgnored private var sortGeneration = 0
+    @ObservationIgnored private var filterGeneration = 0
     @ObservationIgnored private var blocks: [Block: [String]] = [:]
     @ObservationIgnored private var wanted: [Block] = []
     @ObservationIgnored private var isReading = false
@@ -36,6 +53,7 @@ final class TableModel {
     init(hdu: FITSHDU, rowCount: Int, columns: [FITSColumn], reader: FileReader) {
         self.hdu = hdu
         self.rowCount = rowCount
+        shownCount = rowCount
         self.columns = columns
         self.reader = reader
         Task {
@@ -68,7 +86,7 @@ final class TableModel {
             let indices = wanted.filter { $0.number == number }.map(\.column).sorted()
             wanted.removeAll { $0.number == number }
             if wanted.count > 500 { wanted.removeFirst(wanted.count - 500) }
-            let shown = number * Self.blockSize..<min((number + 1) * Self.blockSize, rowCount)
+            let shown = number * Self.blockSize..<min((number + 1) * Self.blockSize, shownCount)
             let hdu = hdu, columns = indices.map { self.columns[$0] }, rows = shown.map(fileRow), asked = generation
             let texts = try? await reader.read { try $0.readText(hdu, columns: columns, rows: rows) }
             guard asked == generation else { continue }
@@ -83,8 +101,8 @@ final class TableModel {
 
     /// Orders the rows by a column, or as in the file, from the first or from the last.
     func sort(by column: FITSColumn?, ascending: Bool) {
-        generation += 1
-        let asked = generation, hdu = hdu, count = rowCount
+        sortGeneration += 1
+        let asked = sortGeneration, hdu = hdu, count = rowCount
         isSorting = true
         Task {
             var new: [Int]?, problem = ""
@@ -96,16 +114,55 @@ final class TableModel {
             } catch {
                 problem = "The column cannot be read"
             }
-            guard asked == generation else { return }
+            guard asked == sortGeneration else { return }
             isSorting = false
             message = problem
-            // Again, for what was asked while sorting
-            generation += 1
-            order = new
-            blocks = [:]
-            wanted = []
-            onChange?(0..<rowCount)
+            sorted = new
+            rearrange()
         }
+    }
+
+    /// Leaves the rows satisfying an expression, or all of them if it is empty.
+    func filter(_ expression: String) {
+        let expression = expression.trimmingCharacters(in: .whitespaces)
+        guard expression != filter || isFiltering else { return }
+        filterGeneration += 1
+        let asked = filterGeneration, hdu = hdu
+        isFiltering = true
+        Task {
+            var new: [Bool]?, problem: String?
+            do {
+                if !expression.isEmpty { new = try await reader.read { try $0.rows(of: hdu, matching: expression) } }
+            } catch {
+                problem = error.localizedDescription
+            }
+            guard asked == filterGeneration else { return }
+            isFiltering = false
+            // With a mistake in it, what was shown before stays
+            message = problem ?? ""
+            guard problem == nil else { return }
+            filter = expression
+            passing = new
+            rearrange()
+        }
+    }
+
+    private func rearrange() {
+        if let passing { order = (sorted ?? Array(0..<rowCount)).filter { passing[$0] } } else { order = sorted }
+        shownCount = order?.count ?? rowCount
+        generation += 1
+        blocks = [:]
+        wanted = []
+        onRearrange?()
+        plot?.arrange()
+    }
+
+    // MARK: Plot
+
+    var plottable: [FITSColumn] { columns.filter(\.isNumber) }
+
+    func togglePlot() {
+        plot = plot == nil ? ColumnPlotModel(table: self, reader: reader) : nil
     }
 
     /// Puts rows on the pasteboard, with the names of the columns, separated by tabs.
@@ -129,29 +186,59 @@ final class TableModel {
 struct TablePane: View {
     @Bindable var viewer: ViewerModel
     let model: TableModel
+    @State private var filter = ""
+
+    private static let filterHelp = """
+        An expression that the rows to show satisfy, applied on Return:
+        MAG < 18 && (DEC > 0 || FLAG)
+        NAME == 'Vega'
+        abs(PMRA) > 10 && !isnull(MAG)
+        near(RA, 180, 0.5)
+        PSF[3] > 0
+        Names with spaces or signs in them go between dollars: $B-V$ > 1
+        """
 
     var body: some View {
         VStack(spacing: 0) {
-            if viewer.spectrum != nil {
-                HStack {
-                    PlotOrDataPicker(viewer: viewer)
-                    Spacer()
+            HStack {
+                PlotOrDataPicker(viewer: viewer)
+                TextField("Filter, as MAG < 18 && DEC > 0", text: $filter)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.callout.monospaced())
+                    .onSubmit { model.filter(filter) }
+                    .help(Self.filterHelp)
+                if !filter.isEmpty || !model.filter.isEmpty {
+                    Button {
+                        filter = ""
+                        model.filter("")
+                    } label: { Image(systemName: "xmark.circle.fill") }
+                    .buttonStyle(.borderless)
+                    .help("Show all the rows")
                 }
-                .controlSize(.small)
-                .padding(8)
-                Divider()
+                Toggle("Plot", systemImage: "chart.dots.scatter", isOn: Binding(get: { model.plot != nil }, set: { _ in model.togglePlot() }))
+                    .toggleStyle(.button)
+                    .disabled(model.plottable.isEmpty)
+                    .help("Plot one column against another")
             }
+            .controlSize(.small)
+            .padding(8)
+            Divider()
             if let widths = model.widths {
-                DataTable(model: model, widths: widths)
+                VSplitView {
+                    DataTable(model: model, widths: widths).frame(minHeight: 80, maxHeight: .infinity)
+                    if let plot = model.plot {
+                        ColumnPlotPane(model: plot).frame(minHeight: 280, maxHeight: .infinity)
+                    }
+                }
             } else {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             Divider()
             HStack {
-                Text(model.hdu.summary)
+                Text(model.filter.isEmpty ? model.hdu.summary : "\(model.shownCount) of \(model.hdu.summary)")
                 Spacer()
-                if model.isSorting { ProgressView().controlSize(.small) }
-                Text(model.isSorting ? "Sorting" : model.message)
+                if model.isSorting || model.isFiltering { ProgressView().controlSize(.small) }
+                Text(model.isSorting ? "Sorting" : model.isFiltering ? "Filtering" : model.message).help(model.message)
             }
             .font(.callout.monospacedDigit())
             .lineLimit(1)
@@ -212,6 +299,17 @@ private struct DataTable: NSViewRepresentable {
                 }
             }
         }
+        model.onRearrange = { [weak table, weak model] in
+            guard let table, let model else { return }
+            // The selection is by place, and would be of other rows
+            table.deselectAll(nil)
+            table.noteNumberOfRowsChanged()
+            model.onChange?(0..<model.shownCount)
+        }
+        model.onSelect = { [weak table] row in
+            table?.selectRowIndexes([row], byExtendingSelection: false)
+            table?.scrollRowToVisible(row)
+        }
         return scroll
     }
 
@@ -224,7 +322,7 @@ private struct DataTable: NSViewRepresentable {
 
         init(_ model: TableModel) { self.model = model }
 
-        func numberOfRows(in tableView: NSTableView) -> Int { model.rowCount }
+        func numberOfRows(in tableView: NSTableView) -> Int { model.shownCount }
 
         func tableView(_ table: NSTableView, viewFor column: NSTableColumn?, row: Int) -> NSView? {
             guard let column else { return nil }
@@ -254,8 +352,6 @@ private struct DataTable: NSViewRepresentable {
 
         func tableView(_ table: NSTableView, sortDescriptorsDidChange old: [NSSortDescriptor]) {
             guard let order = table.sortDescriptors.first, let key = order.key else { return }
-            // The selection is by place, and would be of other rows
-            table.deselectAll(nil)
             model.sort(by: Int(key).map { model.columns[$0] }, ascending: order.ascending)
         }
     }

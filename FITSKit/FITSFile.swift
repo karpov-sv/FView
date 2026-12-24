@@ -213,6 +213,21 @@ public final class FITSFile {
         return zip(values, flags).map { $1 == 0 ? $0 : nil }
     }
 
+    /// Whether the rows satisfy an expression, in the syntax of CFITSIO.
+    func evaluate(_ expression: String, on hdu: FITSHDU, count: Int) throws -> [Bool] {
+        try select(hdu)
+        ffcmsg()
+        var good = 0, results = [CChar](repeating: 0, count: count), status: Int32 = 0
+        _ = expression.withCString { fffrow(fptr, UnsafeMutablePointer(mutating: $0), 1, count, &good, &results, &status) }
+        guard status == 0 else {
+            // The first message says what is wrong, better than the status does
+            var found: Int32 = 0
+            let text = cString(Int(FLEN_ERRMSG)) { found = ffgmsg($0) }
+            throw found != 0 && !text.isEmpty ? FITSError(text) : FITSError(status: status)
+        }
+        return results.map { $0 == 1 }
+    }
+
     /// Number of elements in a given cell, for variable-length columns too.
     func cellLength(_ column: FITSColumn, of hdu: FITSHDU, row: Int) throws -> Int {
         guard column.isVariableLength else { return column.repeatCount }

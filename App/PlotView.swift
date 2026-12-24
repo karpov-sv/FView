@@ -32,6 +32,9 @@ struct PlotData {
     /// Of what is shown at first, on a linear scale. Nil for that of the data.
     var yRange: ClosedRange<Double>?
     var isInverted = false
+    /// The same for the horizontal axis, and whether it is logarithmic.
+    var isFlippedX = false
+    var isLogarithmicX = false
     var markers: [Marker] = []
     var xLabel: String
     var yLabel: String
@@ -70,6 +73,8 @@ struct PlotPane: NSViewRepresentable {
     var tool = PlotTool.zoom
     /// Takes the range selected for a fit.
     var onSelect: ((ClosedRange<Double>) -> Void)?
+    /// Takes the point clicked.
+    var onClick: ((PlotPoint) -> Void)?
     /// Takes the point under the pointer.
     let onHover: (PlotPoint?) -> Void
 
@@ -78,6 +83,7 @@ struct PlotPane: NSViewRepresentable {
     func updateNSView(_ view: PlotView, context: Context) {
         view.onHover = onHover
         view.onSelect = onSelect
+        view.onClick = onClick
         view.tool = tool
         view.showsGrid = showsGrid
         view.update(data, isLogarithmic: isLogarithmic)
@@ -88,6 +94,7 @@ struct PlotPane: NSViewRepresentable {
 final class PlotView: NSView {
     var onHover: ((PlotPoint?) -> Void)?
     var onSelect: ((ClosedRange<Double>) -> Void)?
+    var onClick: ((PlotPoint) -> Void)?
     var tool = PlotTool.zoom
     var showsGrid = true
 
@@ -104,6 +111,8 @@ final class PlotView: NSView {
     /// Apart from the rest, for moving the pointer not to draw it all again.
     private let cursorLayer = CAShapeLayer(), dotLayer = CAShapeLayer()
     private var selection: (start: CGPoint, end: CGPoint)?
+    /// Where the button was pressed.
+    private var pressed = CGPoint.zero
     /// Where the pointer and the axes were when the plot was grabbed.
     private var grabbed: (point: CGPoint, x: PlotAxis, y: PlotAxis)?
 
@@ -128,7 +137,9 @@ final class PlotView: NSView {
         data = new
         self.isLogarithmic = isLogarithmic
         let xs = new.series.lazy.flatMap(\.x).filter(\.isFinite)
-        let low = xs.min() ?? 0, high = xs.max() ?? 1
+        let high = xs.max() ?? 1
+        // Only the positive ones have a place on a logarithmic axis
+        let low = (new.isLogarithmicX && high > 0 ? xs.filter { $0 > 0 }.min() : xs.min()) ?? 0
         let full = new.xRange ?? (low < high ? low...high : (low - 0.5)...(low + 0.5))
         let tolerance = (full.upperBound - full.lowerBound) * 1e-6
         let isSame = abs(full.lowerBound - fullX.lowerBound) < tolerance && abs(full.upperBound - fullX.upperBound) < tolerance
@@ -138,13 +149,16 @@ final class PlotView: NSView {
             zoomX = nil
             zoomY = nil
         }
+        // Panned past zero on a linear scale
+        if new.isLogarithmicX, let zoomed = zoomX, zoomed.lowerBound <= 0 { zoomX = nil }
+        if isLogarithmic, let zoomed = zoomY, zoomed.lowerBound <= 0 { zoomY = nil }
         if let hovered, hovered.series >= new.series.count || hovered.index >= new.series[hovered.series].x.count { self.hovered = nil }
         layoutAxes()
     }
 
     private func layoutAxes() {
         let x = zoomX ?? fullX
-        xAxis = PlotAxis(x)
+        xAxis = PlotAxis(x, isLogarithmic: data.isLogarithmicX)
         if let zoomY {
             yAxis = PlotAxis(zoomY, isLogarithmic: isLogarithmic)
         } else if zoomX == nil, !isLogarithmic, let yRange = data.yRange {
@@ -176,8 +190,13 @@ final class PlotView: NSView {
 
     private func place(_ x: Double, _ y: Double) -> CGPoint {
         let area = plotArea
-        return CGPoint(x: area.minX + xAxis.position(x) * area.width, y: area.minY + height(y) * area.height)
+        return CGPoint(x: area.minX + across(x) * area.width, y: area.minY + height(y) * area.height)
     }
+
+    /// From 0 at the left to 1 at the right.
+    private func across(_ x: Double) -> Double { data.isFlippedX ? 1 - xAxis.position(x) : xAxis.position(x) }
+
+    private func value(across position: Double) -> Double { xAxis.value(at: data.isFlippedX ? 1 - position : position) }
 
     /// From 0 at the bottom to 1 at the top.
     private func height(_ y: Double) -> Double { data.isInverted ? 1 - yAxis.position(y) : yAxis.position(y) }
@@ -209,7 +228,7 @@ final class PlotView: NSView {
                     let at = place(series.x[i], series.y[i]), distance = hypot(at.x - point.x, at.y - point.y)
                     if distance < least { (best, least) = (PlotPoint(series: number, index: i), distance) }
                 }
-            } else if let i = nearestIndex(series.x, to: xAxis.value(at: (point.x - plotArea.minX) / plotArea.width)) {
+            } else if let i = nearestIndex(series.x, to: value(across: (point.x - plotArea.minX) / plotArea.width)) {
                 let at = place(series.x[i], series.y[i])
                 // Along a curve what matters is the position along the axis, and the height only to choose between curves
                 let distance = abs(at.x - point.x) + (readable.count > 1 ? (at.y.isFinite ? abs(at.y - point.y) : 1e4) * 0.05 : 0)
@@ -260,6 +279,7 @@ final class PlotView: NSView {
             layoutAxes()
         }
         let point = location(event)
+        pressed = point
         if tool == .pan { grabbed = (point, xAxis, yAxis) } else { selection = (point, point) }
     }
 
@@ -277,7 +297,7 @@ final class PlotView: NSView {
         func moved(_ axis: PlotAxis, by shift: Double) -> ClosedRange<Double> { axis.value(at: -shift)...axis.value(at: 1 - shift) }
         // The middle stays inside of the data
         let low = grabbed.x.position(fullX.lowerBound), high = grabbed.x.position(fullX.upperBound)
-        zoomX = moved(grabbed.x, by: min(max((point.x - grabbed.point.x) / area.width, 0.5 - high), 0.5 - low))
+        zoomX = moved(grabbed.x, by: min(max((point.x - grabbed.point.x) / area.width * (data.isFlippedX ? -1 : 1), 0.5 - high), 0.5 - low))
         zoomY = moved(grabbed.y, by: (point.y - grabbed.point.y) / area.height * (data.isInverted ? -1 : 1))
         layoutAxes()
     }
@@ -288,11 +308,18 @@ final class PlotView: NSView {
             selection = nil
             needsDisplay = true
         }
+        let point = location(event)
+        if event.clickCount == 1, hypot(point.x - pressed.x, point.y - pressed.y) < 3, let onClick, let nearest = nearest(to: point) {
+            let series = data.series[nearest.series], at = place(series.x[nearest.index], series.y[nearest.index])
+            if hypot(at.x - point.x, at.y - point.y) < 10 { onClick(nearest) }
+            return
+        }
         guard let area = selectedArea, area.width > 4 else { return }
         let frame = plotArea
-        let x = xAxis.value(at: (area.minX - frame.minX) / frame.width)...xAxis.value(at: (area.maxX - frame.minX) / frame.width)
+        let sides = [area.minX, area.maxX].map { value(across: ($0 - frame.minX) / frame.width) }
+        let x = min(sides[0], sides[1])...max(sides[0], sides[1]), full = PlotAxis(fullX, isLogarithmic: data.isLogarithmicX)
         // Not closer than the points can be told apart
-        guard x.upperBound - x.lowerBound > (fullX.upperBound - fullX.lowerBound) * 1e-6 else { return }
+        guard full.position(x.upperBound) - full.position(x.lowerBound) > 1e-6 else { return }
         if tool == .fit {
             onSelect?(x)
             return
@@ -412,7 +439,7 @@ final class PlotView: NSView {
     private func drawMarkers(_ area: CGRect, _ context: CGContext) {
         var last = -CGFloat.infinity
         for marker in data.markers.sorted(by: { $0.x < $1.x }) {
-            let x = area.minX + xAxis.position(marker.x) * area.width
+            let x = area.minX + across(marker.x) * area.width
             guard x >= area.minX, x <= area.maxX else { continue }
             let colour = marker.isDimmed ? NSColor.secondaryLabelColor : NSColor.systemRed
             context.setStrokeColor(colour.withAlphaComponent(0.6).cgColor)
@@ -437,7 +464,7 @@ final class PlotView: NSView {
         context.setLineWidth(0.5)
         context.setStrokeColor(NSColor.labelColor.withAlphaComponent(showsGrid ? 0.12 : 0.5).cgColor)
         for tick in xAxis.ticks(count: max(2, Int(area.width / 90))) {
-            let x = area.minX + xAxis.position(tick.value) * area.width
+            let x = area.minX + across(tick.value) * area.width
             context.strokeLineSegments(between: [CGPoint(x: x, y: area.minY), CGPoint(x: x, y: showsGrid ? area.maxY : area.minY + 5)])
             let size = (tick.label as NSString).size(withAttributes: attributes)
             (tick.label as NSString).draw(at: CGPoint(x: min(x - size.width / 2, bounds.maxX - size.width - 2), y: area.minY - size.height - 2),

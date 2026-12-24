@@ -41,7 +41,7 @@ How an image gets to the screen:
 
 `FITSFile.plot` (`FITSKit/Plot.swift`) decides whether an HDU is a spectrum or a light curve, by the names of its columns or the axes of its image; anything else is nil. An image or a table that is a spectrum too becomes an `ImageModel` or a `TableModel` only when the user asks for it.
 
-`TableModel` reads the text of the cells in blocks as the `NSTableView` asks for them, whatever the number of rows; sorting makes a permutation of the rows. Integers never go through floating point, for the long identifiers of catalogues to stay exact.
+`TableModel` reads the text of the cells in blocks as the `NSTableView` asks for them, whatever the number of rows; sorting and filtering make a list of the rows to show, which `ColumnPlotModel` plots too. Filters are expressions for the parser of CFITSIO, which takes 64-bit integers as floating point: `FITSFile.rows` does those by itself. Integers never go through floating point, for the long identifiers of catalogues to stay exact.
 
 The shader is compiled from a string at launch, because Xcode needs a separately downloaded toolchain for `.metal` files. Its `Uniforms` and `stretch` numbers have to match the Swift struct and the order of `DisplayStretch`.
 
