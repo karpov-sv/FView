@@ -201,7 +201,7 @@ struct TablePane: View {
         _filter = State(initialValue: model.filter)
     }
 
-    private static let filterHelp = """
+    static let filterHelp = """
         An expression that the rows to show satisfy, applied on Return:
         MAG < 18 && (DEC > 0 || FLAG)
         NAME == 'Vega'

@@ -3,9 +3,9 @@ import Foundation
 /// Celestial coordinates of an image, as its header gives them.
 ///
 /// Covers the zenithal projections, which is what images of the sky use, with SIP and TPV distortions.
-public struct SkyCoordinates {
+public struct SkyCoordinates: Sendable {
     /// Of a polynomial: `c * x^i * y^j * r^k`.
-    struct Term {
+    struct Term: Sendable {
         let i, j: Int
         var k = 0
         let c: Double
@@ -14,6 +14,8 @@ public struct SkyCoordinates {
     let projection: String
     /// Whether the coordinates are equatorial, to be written in hours.
     public let equatorial: Bool
+    /// Whether they are of the old equinox, more than half a degree away from those of today.
+    public let isB1950: Bool
     /// Of the reference point: longitude and latitude, in degrees, and then its pixels.
     let center: [Double]
     let pixel: [Double]
@@ -48,6 +50,8 @@ public struct SkyCoordinates {
         else { return nil }
         projection = code == "TPV" ? "TAN" : code
         equatorial = types[first - 1].hasPrefix("RA")
+        let system = (header.string("RADESYS") ?? header.string("RADECSYS") ?? "").uppercased()
+        isB1950 = equatorial && (system.hasPrefix("FK4") || system.isEmpty && (header.double("EQUINOX") ?? header.double("EPOCH") ?? 2000) < 1984)
         center = [longitude, latitude]
         pixel = [x, y]
 
@@ -97,17 +101,92 @@ public struct SkyCoordinates {
         if code == "ZPN", !radial.contains(where: { $0 != 0 }) { return nil }
     }
 
+    private static func sum(_ terms: [Term], _ x: Double, _ y: Double, _ r: Double = 0) -> Double {
+        func power(_ value: Double, _ n: Int) -> Double {
+            var result = 1.0
+            for _ in 0..<n { result *= value }
+            return result
+        }
+        return terms.reduce(0) { $0 + $1.c * power(x, $1.i) * power(y, $1.j) * power(r, $1.k) }
+    }
+
+    /// Of the pixels, by SIP.
+    private func distorted(_ u: Double, _ v: Double) -> (Double, Double) { (u + Self.sum(a, u, v), v + Self.sum(b, u, v)) }
+
+    /// Of the plane, by TPV.
+    private func replaced(_ x: Double, _ y: Double) -> (Double, Double) {
+        let r = hypot(x, y)
+        return (Self.sum(xi, x, y, r), Self.sum(eta, x, y, r))
+    }
+
+    /// The pixel, counted from 1, of a position in degrees. Nil if it is out of an image of this size.
+    public func pixel(longitude: Double, latitude: Double, width: Int, height: Int) -> (x: Double, y: Double)? {
+        let degree = Double.pi / 180, d0 = center[1] * degree, l = latitude * degree, dl = (longitude - center[0]) * degree
+        // The direction from the reference point, and how far it is
+        let sx = cos(l) * sin(dl), sy = sin(l) * cos(d0) - cos(l) * cos(dl) * sin(d0), c = sin(l) * sin(d0) + cos(l) * cos(dl) * cos(d0)
+        let s = hypot(sx, sy), d = atan2(s, c)
+        var r: Double
+        switch projection {
+        case "TAN": r = c > 0 ? s / c : .nan
+        case "SIN": r = c >= 0 ? s : .nan
+        case "STG": r = 2 * tan(d / 2)
+        case "ZEA": r = 2 * sin(d / 2)
+        case "ZPN":
+            // Past where it stops growing the polynomial means nothing
+            let slope = (1...9).reduce(0) { $0 + Double($1) * radial[$1] * pow(d, Double($1 - 1)) }
+            r = slope > 0 ? (0...9).reduce(0) { $0 + radial[$1] * pow(d, Double($1)) } : .nan
+        default: r = d  // ARC
+        }
+        r /= degree
+        let x = s > 0 ? r * sx / s : 0, y = s > 0 ? r * sy / s : 0
+        guard x.isFinite, y.isFinite else { return nil }
+
+        let determinant = matrix[0] * matrix[3] - matrix[1] * matrix[2]
+        func linear(_ x: Double, _ y: Double) -> (Double, Double) {
+            ((matrix[3] * x - matrix[1] * y) / determinant, (matrix[0] * y - matrix[2] * x) / determinant)
+        }
+        func isWithin(_ at: (Double, Double), margin: Double) -> Bool {
+            let x = at.0 + pixel[0], y = at.1 + pixel[1]
+            return x >= 0.5 - margin && y >= 0.5 - margin && x <= Double(width) + 0.5 + margin && y <= Double(height) + 0.5 + margin
+        }
+        var at = linear(x, y)
+        // Far from the image the distortions are not defined, and may bring there what does not belong to it
+        guard isWithin(at, margin: Double(max(width, height)) / 2) else { return nil }
+        let size = abs(determinant).squareRoot()
+        if !xi.isEmpty {
+            guard let plane = Self.solve(replaced, (x, y), step: size) else { return nil }
+            at = linear(plane.0, plane.1)
+        }
+        if !a.isEmpty || !b.isEmpty {
+            guard let pixels = Self.solve(distorted, at, step: 1) else { return nil }
+            at = pixels
+        }
+        return isWithin(at, margin: 0) ? (at.0 + pixel[0], at.1 + pixel[1]) : nil
+    }
+
+    /// Where a function has the given value, not far from there, by the method of Newton. The step is the size of a pixel.
+    private static func solve(_ f: (Double, Double) -> (Double, Double), _ value: (Double, Double), step: Double) -> (Double, Double)? {
+        var (x, y) = value
+        for _ in 0..<20 {
+            let now = f(x, y), dx = value.0 - now.0, dy = value.1 - now.1
+            if abs(dx) + abs(dy) < step * 1e-6 { return (x, y) }
+            let right = f(x + step, y), up = f(x, y + step)
+            let a = (right.0 - now.0) / step, b = (up.0 - now.0) / step, c = (right.1 - now.1) / step, d = (up.1 - now.1) / step
+            let determinant = a * d - b * c
+            guard determinant != 0, determinant.isFinite else { return nil }
+            x += (d * dx - b * dy) / determinant
+            y += (a * dy - c * dx) / determinant
+        }
+        return nil
+    }
+
     /// Longitude and latitude in degrees, for a pixel counted from 1 as FITS does; nil outside of the projection.
     public func position(x px: Double, y py: Double) -> (longitude: Double, latitude: Double)? {
-        func sum(_ terms: [Term], _ x: Double, _ y: Double, _ r: Double = 0) -> Double {
-            terms.reduce(0) { $0 + $1.c * pow(x, Double($1.i)) * pow(y, Double($1.j)) * pow(r, Double($1.k)) }
-        }
         var u = px - pixel[0], v = py - pixel[1]
-        (u, v) = (u + sum(a, u, v), v + sum(b, u, v))
+        (u, v) = distorted(u, v)
         var x = matrix[0] * u + matrix[1] * v, y = matrix[2] * u + matrix[3] * v
         if !xi.isEmpty {
-            let r = hypot(x, y)
-            (x, y) = (sum(xi, x, y, r), sum(eta, x, y, r))
+            (x, y) = replaced(x, y)
         }
         let degree = Double.pi / 180
         x *= degree

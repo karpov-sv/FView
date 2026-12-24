@@ -49,6 +49,24 @@
 				</array>
 			</dict>
 		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>net.ivoa.votable</string>
+			<key>UTTypeDescription</key>
+			<string>VOTable</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.xml</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>vot</string>
+					<string>votable</string>
+				</array>
+			</dict>
+		</dict>
 	</array>
 	<key>UTExportedTypeDeclarations</key>
 	<array>
@@ -84,6 +102,28 @@
 				</array>
 			</dict>
 		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>io.github.karpov-sv.fview.text-table</string>
+			<key>UTTypeDescription</key>
+			<string>Table of text</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.plain-text</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>ecsv</string>
+					<string>dat</string>
+					<string>cat</string>
+					<string>asc</string>
+					<string>ascii</string>
+					<string>tab</string>
+				</array>
+			</dict>
+		</dict>
 	</array>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
@@ -116,7 +156,7 @@
 		</dict>
 		<dict>
 			<key>CFBundleTypeName</key>
-			<string>Compressed FITS file</string>
+			<string>Compressed file</string>
 			<key>CFBundleTypeRole</key>
 			<string>Viewer</string>
 			<key>LSHandlerRank</key>
@@ -126,6 +166,38 @@
 			<key>LSItemContentTypes</key>
 			<array>
 				<string>org.gnu.gnu-zip-archive</string>
+			</array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>VOTable</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Default</string>
+			<key>NSDocumentClass</key>
+			<string>Document</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>net.ivoa.votable</string>
+			</array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>Table of text</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>NSDocumentClass</key>
+			<string>Document</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>public.comma-separated-values-text</string>
+				<string>public.tab-separated-values-text</string>
+				<string>io.github.karpov-sv.fview.text-table</string>
+				<string>public.plain-text</string>
+				<string>public.xml</string>
 			</array>
 		</dict>
 	</array>

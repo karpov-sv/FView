@@ -2,7 +2,7 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-FView is a fast native viewer of FITS files for macOS 14+, in Swift: AppKit windows, SwiftUI panels, Metal for images. It shows images, spectra, light curves and tables.
+FView is a fast native viewer of FITS files for macOS 14+, in Swift: AppKit windows, SwiftUI panels, Metal for images. It shows images, spectra, light curves and tables, the latter also from VOTables and files of text.
 
 It is fully separate from `../QLFits`, the QuickLook extensions: some of its code was copied here, and nothing is shared.
 
@@ -28,13 +28,16 @@ xcodebuild -project FView.xcodeproj -scheme FView -derivedDataPath build/Derived
 
 `FITSFile` is not thread safe. Once a document is open, it is used only through `FileReader`, which has a serial queue.
 
+Tables of other formats (`FITSKit/OtherFormats.swift`: `TextTable`, `VOTable`) become FITS files in the memory of CFITSIO when opened (`NewTable.swift`), so nothing past `FITSFile.init` knows of them. A new format only has to fill `NewColumn`s.
+
 How an image gets to the screen:
 
 - `FITSFile.readPlane` makes an overview of at most 2048 pixels a side, which is always drawn, and gives the automatic cuts and the histogram.
 - When the zoom needs more, `ImageCanvas` asks `readTile` for 512 pixel tiles, binned by a power of two, and draws them over the overview. They are read one at a time, for the pixel readout to get in between.
 - Textures have the values themselves (`r32Float`). The shader in `ImageRenderer` applies the cuts, stretch and colours, so changing those reads nothing.
 - `PannerView`, over a corner of the canvas, draws the same overview texture whenever a part of the image is out of sight.
-- Lines over the image and marks are `CAShapeLayer`s of the canvas, not drawn by the shader.
+- Lines over the image and the mark of the pointer are `CAShapeLayer`s of the canvas. The rings of a catalogue, which may be a million, are drawn by the shader.
+- `CatalogueModel` belongs to `ViewerModel`, not to the image, for the marks to stay when going from one image to another. Its table may be of another file. `CatalogueMarks` in `FITSKit` finds the positions in the image.
 - The readout is always from the file, as the pixels on the screen may be averaged.
 
 A plot of a table or of an image profile can move to a window of its own (`PlotWindowController`); `ViewerModel` then keeps the model it is of when another HDU is selected. The zoom is in `PlotZoom`, for it to stay as the view is made anew.

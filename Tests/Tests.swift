@@ -776,6 +776,184 @@ final class Tests: XCTestCase {
         let apart = (0..<20_000).map { (Double($0 % 200) / 20, Double($0 / 200) / 10) }
         XCTAssertFalse(PointDensity(x: apart.map(\.0), y: apart.map(\.1), xAxis: axis, yAxis: axis, columns: 400, rows: 200).isCrowded)
     }
+
+    // MARK: Catalogues
+
+    func testPixelsOfPositions() throws {
+        func sky(_ code: String, _ cards: [String] = []) throws -> SkyCoordinates {
+            let url = try write(UUID().uuidString) {
+                self.image($0, [4, 4], (0..<16).map(Double.init), ["CTYPE1  = 'RA---\(code)'", "CTYPE2  = 'DEC--\(code)'", "CRVAL1  = 359.9", "CRVAL2  = 60.0", "CRPIX1  = 400.0", "CRPIX2  = 600.0", "CD1_1   = -0.0009", "CD1_2   = 0.0003", "CD2_1   = 0.0002", "CD2_2   = 0.001"] + cards, &$1)
+            }
+            return try XCTUnwrap(SkyCoordinates(try FITSFile(url: url).hdus[0].header))
+        }
+        let sip = ["A_ORDER = 3", "B_ORDER = 3", "A_2_0   = 2.0E-5", "A_0_3   = 1.0E-8", "B_1_1   = -3.0E-5", "B_0_2   = 1.0E-5"]
+        let tpv = ["PV1_0   = 0.001", "PV1_1   = 1.01", "PV1_4   = 0.02", "PV1_7   = 0.03", "PV2_1   = 0.99", "PV2_5   = -0.02", "PV2_11  = 0.01"]
+        for (code, cards) in [("TAN", []), ("SIN", []), ("ARC", []), ("STG", []), ("ZEA", []), ("ZPN", ["PV2_1   = 1.0", "PV2_3   = 42.0"]),
+                              ("TAN-SIP", sip), ("TPV", tpv)] {
+            let sky = try sky(code, cards)
+            for (x, y) in [(1.0, 1.0), (400, 600), (400, 601), (950, 20), (0.6, 1000.4), (1000, 1000)] {
+                let at = try XCTUnwrap(sky.position(x: x, y: y))
+                let back = try XCTUnwrap(sky.pixel(longitude: at.longitude, latitude: at.latitude, width: 1000, height: 1000), "\(code) \(x) \(y)")
+                XCTAssertEqual(back.x, x, accuracy: 1e-4, code)
+                XCTAssertEqual(back.y, y, accuracy: 1e-4, code)
+            }
+            let outside = try XCTUnwrap(sky.position(x: 1010, y: 500))
+            XCTAssertNil(sky.pixel(longitude: outside.longitude, latitude: outside.latitude, width: 1000, height: 1000), code)
+            // The other side of the sky, and all over it
+            XCTAssertNil(sky.pixel(longitude: 179.9, latitude: -60, width: 1000, height: 1000), code)
+            for longitude in stride(from: 10.0, to: 350, by: 10) {
+                for latitude in stride(from: -90.0, through: 90, by: 10) {
+                    XCTAssertNil(sky.pixel(longitude: longitude, latitude: latitude, width: 1000, height: 1000), code)
+                }
+            }
+        }
+        XCTAssertFalse(try sky("TAN").isB1950)
+        XCTAssertTrue(try sky("TAN", ["EQUINOX = 1950.0"]).isB1950)
+        XCTAssertFalse(try sky("TAN", ["EQUINOX = 1950.0", "RADESYS = 'ICRS'"]).isB1950)
+    }
+
+    func testCatalogueMarks() throws {
+        let url = try write { fptr, status in
+            self.image(fptr, [100, 50], [Double](repeating: 0, count: 5000), ["CTYPE1  = 'RA---TAN'", "CTYPE2  = 'DEC--TAN'", "CRVAL1  = 30.0", "CRVAL2  = 0.0", "CRPIX1  = 1.0", "CRPIX2  = 1.0", "CDELT1  = -0.001", "CDELT2  = 0.001"], &status)
+            self.table(fptr, [("ID", "J", "", [1, 2]), ("_RAJ2000", "D", "deg", [1, 2]), ("_DEJ2000", "D", "deg", [1, 2]), ("x", "D", "", [1, 2]), ("y", "D", "", [1, 2])], rows: 2, &status)
+        }
+        let file = try FITSFile(url: url), columns = try XCTUnwrap(file.hdus.last).content.columns
+        func names(_ kind: PositionKind, isEquatorial: Bool = true) -> [String]? {
+            kind.columns(in: columns, isEquatorial: isEquatorial).map { [columns[$0.x].name, columns[$0.y].name] }
+        }
+        XCTAssertEqual(names(.sky), ["_RAJ2000", "_DEJ2000"])
+        XCTAssertEqual(names(.pixels), ["x", "y"])
+        XCTAssertNil(names(.sky, isEquatorial: false))
+
+        let sky = SkyCoordinates(file.hdus[0].header)
+        func marks(_ x: [Double], _ y: [Double], _ kind: PositionKind, units: (String?, String?) = (nil, nil), passing: [Bool]? = nil) -> CatalogueMarks {
+            CatalogueMarks(x: x, y: y, units: units, kind: kind, passing: passing, sky: sky, width: 100, height: 50)
+        }
+        // The centre of the first pixel is at a half from the corner
+        XCTAssertEqual(marks([1, 100.5, 101, .nan, 50], [1, 50.5, 1, 1, 10], .pixels).points, [[0.5, 0.5], [100, 50], [49.5, 9.5]])
+        XCTAssertEqual(marks([0], [0], .pixelsFromZero).points, [[0.5, 0.5]])
+        let some = marks([1, 2, 3], [1, 2, 3], .pixels, passing: [false, true, true])
+        XCTAssertEqual(some.rows, [1, 2])
+        XCTAssertEqual(some.nearest(to: CGPoint(x: 2.4, y: 2.6), within: 1), 1)
+        XCTAssertNil(some.nearest(to: CGPoint(x: 10, y: 10), within: 1))
+        XCTAssertEqual(marks([30, 31], [0, 0], .sky).points, [[0.5, 0.5]])
+        XCTAssertEqual(marks([2], [0], .sky, units: ("h", "deg")).points, [[0.5, 0.5]])
+        XCTAssertEqual(marks([Double.pi / 6], [0], .sky, units: ("rad", "rad")).points.count, 1)
+    }
+
+    // MARK: Other formats
+
+    /// The names of the columns with their formats, and the cells as they are shown.
+    private func other(_ name: String, _ content: String) throws -> (columns: [String], rows: [[String]], file: FITSFile) {
+        let url = directory.appendingPathComponent(name)
+        try Data(content.utf8).write(to: url)
+        let file = try FITSFile(url: url), hdu = try XCTUnwrap(file.hdus.last)
+        guard case .table(let count, let columns) = hdu.content else { throw XCTSkip("Not a table") }
+        let cells = try file.readText(hdu, columns: columns, rows: Array(0..<count))
+        return (columns.map { "\($0.name) \($0.format)" + ($0.unit.map { " \($0)" } ?? "") }, (0..<count).map { row in cells.map { $0[row] } }, file)
+    }
+
+    func testCommaSeparated() throws {
+        let table = try other("some.csv", "\u{feff}SOURCE_ID,ra,name,mag,flag,long\r\n4611686018427387905,10.50,\"Vega, \"\"A\"\"\",1.5,True,123456789012345678901\r\n2,1e1,é,,False,1\r\n\r\n3,-3,\"two\nlines\",nan,,2")
+        XCTAssertEqual(table.columns, ["SOURCE_ID 1K", "ra 1D", "name 9A", "mag 1D", "flag 1L", "long 21A"])
+        XCTAssertEqual(table.rows.map { $0[0] }, ["4611686018427387905", "2", "3"])
+        XCTAssertEqual(table.rows.map { $0[1] }, ["10.5", "10.0", "-3.0"])
+        XCTAssertEqual(table.rows.map { $0[2] }, ["Vega, \"A\"", "é", "two\nlines"])
+        XCTAssertEqual(table.rows[0][5], "123456789012345678901")
+        XCTAssertEqual(table.file.hdus[1].name, "some")
+        XCTAssertNil(table.file.problem)
+        // And what is done with any other table
+        let file = table.file, hdu = file.hdus[1]
+        XCTAssertEqual(try file.rows(of: hdu, matching: "mag > 1 && flag"), [true, false, false])
+        XCTAssertEqual(try file.rows(of: hdu, matching: "SOURCE_ID == 4611686018427387905"), [true, false, false])
+        XCTAssertEqual(try file.rows(of: hdu, matching: "isnull(mag)"), [false, true, true])
+
+        // Undefined integers
+        let some = try other("null.csv", "a;b\n1;x\n;y\nNULL;z\n4;-")
+        XCTAssertEqual(some.columns, ["a 1J", "b 1A"])
+        XCTAssertTrue(try some.file.readValues(some.file.hdus[1].content.columns[0], of: some.file.hdus[1])[1].isNaN)
+        XCTAssertEqual(some.rows.map { $0[1] }, ["x", "y", "z", "-"])
+        // A line that is too short, and one that is too long
+        let odd = try other("odd.csv", "a,b\n1,2\n3\n4,5,6\n7,8,\n" + String(repeating: "1,1\n", count: 10))
+        XCTAssertEqual(odd.file.problem, "2 lines do not have 2 values")
+        XCTAssertEqual(odd.rows[3], ["7", "8"])
+        XCTAssertThrowsError(try other("empty.csv", "\n\n"))
+    }
+
+    func testTextTables() throws {
+        // With no names at all, in a comment, and in a line of their own
+        XCTAssertEqual(try other("a.txt", "  1  2.5  Vega\n 10 -3.0  Deneb\n").columns, ["col1 1J", "col2 1D", "col3 5A"])
+        XCTAssertEqual(try other("b.txt", "# made by hand\n# x y\n1 2\n3 4\n# end\n").columns, ["x 1J", "y 1J"])
+        let quoted = try other("c.dat", "name\t mag\n\"a b\"\t1\nc\t2\n")
+        XCTAssertEqual(quoted.columns, ["name 3A", "mag 1J"])
+        XCTAssertEqual(quoted.rows, [["a b", "1"], ["c", "2"]])
+
+        let sextractor = try other("d.cat", "#   1 NUMBER                 Running object number\n#   2 FLUX_APER              Flux vector within apertures      [count]\n#   4 ALPHA_J2000            Right ascension (J2000)      [deg]\n  1  10.5 20.5 150.1\n  2  11.5 21.5 150.2\n")
+        XCTAssertEqual(sextractor.columns, ["NUMBER 1J", "FLUX_APER 1D count", "FLUX_APER_1 1D count", "ALPHA_J2000 1D deg"])
+
+        let vizier = try other("e.tsv", "#Name: II/246\nRAJ2000\tDEJ2000\t2MASS\ndeg\tdeg\t \n----------\t----------\t----------------\n10.5\t-1.5\t00420000-0130000\n11.5\t \t00460000-0130000\n")
+        XCTAssertEqual(vizier.columns, ["RAJ2000 1D deg", "DEJ2000 1D deg", "2MASS 16A"])
+        XCTAssertEqual(vizier.rows.count, 2)
+        XCTAssertEqual(vizier.rows[0][2], "00420000-0130000")
+
+        let ecsv = try other("f.ecsv", "# %ECSV 1.0\n# ---\n# datatype:\n# - {name: ra, unit: deg, datatype: float64}\n# - {name: id, datatype: string}\n# - {name: 'pm x', unit: mas / yr, datatype: float32}\n# schema: astropy-2.0\nra id \"pm x\"\n1.0 007 \"\"\n2.0 008 1.5\n")
+        XCTAssertEqual(ecsv.columns, ["ra 1D deg", "id 3A", "pm x 1D mas / yr"])
+        XCTAssertEqual(ecsv.rows.map { $0[1] }, ["007", "008"])
+    }
+
+    func testVOTables() throws {
+        // As astropy writes the same table
+        func file(_ data: String) -> String {
+            """
+            <?xml version="1.0"?><!-- <TABLE> --><VOTABLE xmlns:v="x"><RESOURCE><TABLE name="a &gt; b">
+            <FIELD datatype="long" name="SOURCE_ID"><DESCRIPTION>An  identifier</DESCRIPTION></FIELD><FIELD datatype="double" name="ra" unit="deg"/>
+            <FIELD datatype="double" name="dec" unit='deg'/><FIELD arraysize="6" datatype="unicodeChar" name="name"/>
+            <FIELD datatype="float" name="mag"/><FIELD datatype="bit" name="flag"/><FIELD arraysize="2" datatype="double" name="arr"/>
+            <DATA>\(data)</DATA></TABLE></RESOURCE></VOTABLE>
+            """
+        }
+        let binary = "QAAAAAAAAAFAJQAAAAAAAL/4AAAAAAAAAFYAZQBnAGEAIABBP8AAAAgAAAAAAAAAAD/wAAAAAAAAAAAAAAAAAAJAJgAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAf8AAAABAAAAAAAAAAEAIAAAAAAAAAAAAAAAAAANAKIAAAAAAAEAIAAAAAAAAAHgALAAiAHkAIgAAQEAAAAhAEAAAAAAAAEAUAAAAAAAA"
+        let binary2 = "AEAAAAAAAAABQCUAAAAAAAC/+AAAAAAAAABWAGUAZwBhACAAQT/AAAAIAAAAAAAAAAA/8AAAAAAAAAgAAAAAAAAAAkAmAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAABAAAAAAEAAAAAAAAAAQAgAAAAAAAAAAAAAAAAAAANAKIAAAAAAAEAIAAAAAAAAAHgALAAiAHkAIgAAQEAAAAhAEAAAAAAAAEAUAAAAAAAA"
+        let text = "<TABLEDATA><TR><TD>4611686018427387905</TD><TD> 10.5 </TD><TD>-1.5</TD><TD>Vega A</TD><TD>1.5</TD><TD>1</TD><TD>0 1</TD></TR><v:TR><v:TD>2</v:TD><TD>11</TD><TD>2</TD><TD/><TD></TD><TD>0</TD><TD>2 3</TD></v:TR><TR><TD>3</TD><TD>12.25</TD><TD>3</TD><TD>x,&quot;<![CDATA[y\"]]></TD><TD>3</TD><TD>1</TD><TD>4 5</TD></TR></TABLEDATA>"
+        for (kind, data) in [("text", text), ("binary", "<BINARY><STREAM encoding=\"base64\">\(binary)</STREAM></BINARY>"),
+                             ("binary2", "<BINARY2><STREAM encoding='base64'>\n\(binary2)\n</STREAM></BINARY2>")] {
+            let table = try other("a.vot", file(data))
+            XCTAssertEqual(table.columns, ["SOURCE_ID 1K", "ra 1D deg", "dec 1D deg", "name 6A", "mag 1E", "flag 1L", "arr 2D"], kind)
+            XCTAssertEqual(table.rows.map { $0[0] }, ["4611686018427387905", "2", "3"], kind)
+            XCTAssertEqual(table.rows.map { $0[2] }, ["-1.5", "2.0", "3.0"], kind)
+            XCTAssertEqual(table.rows.map { $0[3] }, ["Vega A", "-", "x,\"y\""], kind)
+            XCTAssertEqual(table.rows.map { $0[5] }, ["T", "F", "T"], kind)
+            XCTAssertEqual(table.rows.map { $0[6] }, ["0.0, 1.0", "2.0, 3.0", "4.0, 5.0"], kind)
+            let hdu = table.file.hdus[1]
+            XCTAssertEqual(try table.file.rows(of: hdu, matching: "isnull(mag)"), [false, true, false], kind)
+            XCTAssertEqual(hdu.name, "a > b")
+            XCTAssertEqual(hdu.header.string("TCOMM1"), "An identifier")
+        }
+        // Values of any length, and undefined integers with a number for them
+        let lists = try other("b.xml", "<VOTABLE><TABLE><FIELD name='n' datatype='int'><VALUES null='-1'/></FIELD><FIELD name='s' datatype='char' arraysize='*'/><FIELD name='v' datatype='short' arraysize='*'/><DATA><BINARY><STREAM encoding='base64'>/////wAAAAJhYgAAAAIAAQAC</STREAM></BINARY></DATA></TABLE></VOTABLE>")
+        XCTAssertEqual(lists.columns, ["n 1J", "s 2A", "v 3A"])
+        XCTAssertEqual(lists.rows, [["", "ab", "1 2"]].map { [lists.rows[0][0]] + $0.dropFirst() })
+        XCTAssertEqual(try lists.file.rows(of: lists.file.hdus[1], matching: "isnull(n)"), [true])
+        XCTAssertThrowsError(try other("c.vot", file("<BINARY><STREAM encoding='base64'>QAAA</STREAM></BINARY>")))
+        XCTAssertThrowsError(try other("d.vot", "<VOTABLE><RESOURCE><INFO name='QUERY_STATUS' value='ERROR'>No</INFO></RESOURCE></VOTABLE>"))
+        XCTAssertThrowsError(try other("e.xml", "<html></html>"))
+    }
+
+    func testCompressedText() throws {
+        // By gzip, with the name of the file in it
+        let url = directory.appendingPathComponent("a.csv.gz")
+        let data = try XCTUnwrap(Data(base64Encoded: "H4sICF+GLWsAA2EuY3N2ACtK1ElJTeYy1DPVMeIy1jHhAgCFWbabEQAAAA=="))
+        try data.write(to: url)
+        let file = try FITSFile(url: url)
+        XCTAssertEqual(file.hdus.last?.name, "a")
+        XCTAssertEqual(file.hdus.last?.content.columns.map(\.name), ["ra", "dec"])
+        // Of two parts, the second with a header too
+        try (data + data).write(to: url)
+        guard case .table(let rows, _)? = try FITSFile(url: url).hdus.last?.content else { return XCTFail("Not a table") }
+        XCTAssertEqual(rows, 5)
+        try data.prefix(data.count - 12).write(to: url)
+        XCTAssertThrowsError(try FITSFile(url: url))
+    }
 }
 
 private extension FITSHDU.Content {

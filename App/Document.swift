@@ -5,8 +5,12 @@ import SwiftUI
 @objc(Document)
 final class Document: NSDocument {
     private var file: FITSFile?
+    private var viewer: ViewerModel?
 
     override class var autosavesInPlace: Bool { false }
+
+    /// Tables of text may take seconds.
+    override class func canConcurrentlyReadDocuments(ofType typeName: String) -> Bool { true }
 
     override func read(from url: URL, ofType typeName: String) throws {
         file = try FITSFile(url: url)
@@ -14,7 +18,9 @@ final class Document: NSDocument {
 
     override func makeWindowControllers() {
         guard let file else { return }
-        let model = ViewerModel(file: file), main = DocumentWindowController(model: model)
+        let model = ViewerModel(file: file, name: displayName), main = DocumentWindowController(model: model)
+        viewer = model
+        OpenFiles.shared.viewers.append(model)
         // And the windows of the plots with it
         main.shouldCloseDocument = true
         addWindowController(main)
@@ -23,12 +29,18 @@ final class Document: NSDocument {
             controller.showWindow(nil)
         }
     }
+
+    override func close() {
+        OpenFiles.shared.viewers.removeAll { $0 === viewer }
+        super.close()
+    }
 }
 
 /// The HDUs on the left, the data in the middle and the header on the right.
 @MainActor
 final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSMenuItemValidation {
     private let model: ViewerModel
+    var viewer: ViewerModel { model }
 
     init(model: ViewerModel) {
         self.model = model
@@ -89,7 +101,14 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
 
     @objc func togglePanner(_ sender: Any?) { model.showsPanner.toggle() }
 
+    // MARK: Catalogues
+
+    @objc func markCatalogue(_ sender: NSMenuItem) { (sender.representedObject as? () -> Void)?() }
+    @objc func markCatalogueFromFile(_ sender: Any?) { model.markFromFile() }
+    @objc func removeCatalogue(_ sender: Any?) { model.catalogue = nil }
+
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(removeCatalogue(_:)), model.catalogue == nil { return false }
         if item.action == #selector(togglePanner(_:)) { item.state = model.showsPanner ? .on : .off }
         return model.canvas != nil
     }

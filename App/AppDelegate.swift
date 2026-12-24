@@ -1,7 +1,7 @@
 import AppKit
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationWillFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = makeMenu()
     }
@@ -55,12 +55,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             item("Paste", #selector(NSText.paste(_:)), "v"),
             item("Select All", #selector(NSText.selectAll(_:)), "a"),
         ])
+        let catalogues = item("Mark Catalogue", nil)
+        catalogues.submenu = NSMenu(title: "Mark Catalogue")
+        catalogues.submenu?.delegate = self
         add("View", [
             item("Zoom In", #selector(DocumentWindowController.zoomImageIn(_:)), "+"),
             item("Zoom Out", #selector(DocumentWindowController.zoomImageOut(_:)), "-"),
             item("Zoom to Fit", #selector(DocumentWindowController.zoomImageToFit(_:)), "0"),
             item("Actual Pixels", #selector(DocumentWindowController.zoomImageToActualPixels(_:)), "1"),
             item("Show Panner", #selector(DocumentWindowController.togglePanner(_:)), "p", [.command, .option]),
+            catalogues,
             .separator(),
             item("Toggle Sidebar", #selector(NSSplitViewController.toggleSidebar(_:)), "s", [.command, .control]),
             item("Toggle Header", #selector(NSSplitViewController.toggleInspector(_:)), "i", [.command, .option]),
@@ -71,5 +75,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             item("Zoom", #selector(NSWindow.performZoom(_:))),
         ])
         return main
+    }
+
+    /// Fills the menu of the catalogues with those of the files that are open now.
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        // The window in front may be of a plot
+        let document = (NSApp.mainWindow ?? NSApp.orderedWindows.first)?.windowController?.document as? NSDocument
+        let controller = document?.windowControllers.lazy.compactMap { $0 as? DocumentWindowController }.first
+        let current = controller?.viewer
+        func add(_ title: String, _ action: Selector) -> NSMenuItem {
+            let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
+            item.target = controller
+            return item
+        }
+        for source in current?.catalogueSources ?? [] {
+            menu.addItem(.sectionHeader(title: source.title))
+            for hdu in source.viewer.catalogues {
+                add(hdu.menuTitle, #selector(DocumentWindowController.markCatalogue(_:))).representedObject = { [weak current, weak viewer = source.viewer] in
+                    if let viewer { current?.mark(hdu, of: viewer) }
+                }
+            }
+        }
+        if !menu.items.isEmpty { menu.addItem(.separator()) }
+        _ = add("Other File…", #selector(DocumentWindowController.markCatalogueFromFile(_:)))
+        _ = add("Remove", #selector(DocumentWindowController.removeCatalogue(_:)))
     }
 }

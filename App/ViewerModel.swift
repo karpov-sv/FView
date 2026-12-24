@@ -19,12 +19,18 @@ final class FileReader: @unchecked Sendable {
 
 /// What a window shows.
 @MainActor @Observable
-final class ViewerModel {
+final class ViewerModel: Identifiable {
+    /// Of the file.
+    let name: String
     let hdus: [FITSHDU]
     let problem: String?
-    private let reader: FileReader
+    let reader: FileReader
     /// The selected HDU as an image, if it is one and is not shown as a spectrum.
-    private(set) var image: ImageModel?
+    private(set) var image: ImageModel? {
+        didSet { if let image { catalogue?.show(on: image) } }
+    }
+    /// Marked over the images. Stays when going from one to another.
+    var catalogue: CatalogueModel?
     /// The selected HDU as a spectrum or a light curve, if it is one.
     private(set) var spectrum: SpectrumModel?
     /// The selected HDU as a table, if it is one and is not shown as a spectrum.
@@ -70,7 +76,8 @@ final class ViewerModel {
 
     var selected: FITSHDU? { selection.map { hdus[$0] } }
 
-    init(file: FITSFile) {
+    init(file: FITSFile, name: String) {
+        self.name = name
         hdus = file.hdus
         problem = file.problem
         reader = FileReader(file)

@@ -91,8 +91,13 @@ public final class FITSFile {
     public init(url: URL, maxHDUs: Int = .max) throws {
         self.url = url
         var status: Int32 = 0
-        // Unlike ffopen, this takes the path literally, with no [filter] syntax in it
-        ffdkopn(&fptr, url.path, READONLY, &status)
+        let tables = try readOtherFormat(url)
+        if let tables {
+            fptr = try makeFITS(tables)
+        } else {
+            // Unlike ffopen, this takes the path literally, with no [filter] syntax in it
+            ffdkopn(&fptr, url.path, READONLY, &status)
+        }
         guard status == 0 else { throw FITSError(status: status) }
 
         var total: Int32 = 0
@@ -114,6 +119,7 @@ public final class FITSFile {
                 break
             }
         }
+        problem = problem ?? tables?.lazy.compactMap(\.problem).first
     }
 
     deinit { close() }

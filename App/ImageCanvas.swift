@@ -15,6 +15,7 @@ struct ImageCanvasView: NSViewRepresentable {
     func updateNSView(_ canvas: ImageCanvas, context: Context) {
         // Reading them here is what makes SwiftUI call this when they change
         canvas.update(overview: model.overview, cuts: model.cuts, display: model.display, showsPanner: viewer.showsPanner)
+        canvas.update(marks: viewer.catalogue?.marks)
         canvas.update(tool: viewer.tool, line: model.cut?.line, aperture: model.centeredAperture,
                       marked: model.marked.flatMap { model.profile?.point($0)?.position })
     }
@@ -48,6 +49,10 @@ final class ImageCanvas: MTKView {
     private var line: LineCut?
     private var aperture: Aperture?
     private var marked: CGPoint?
+    /// Of the catalogue, and how far apart they are on average, in pixels.
+    private var marks: (id: UUID, buffer: MTLBuffer, count: Int, spacing: Double)?
+    /// The mark under the pointer.
+    private var hoveredMark: CGPoint?
     private var lineDrag: LineDrag?
     private var circleDrag: CircleDrag?
     /// The box to zoom into, in the view.
@@ -162,6 +167,20 @@ final class ImageCanvas: MTKView {
         placeCuts()
     }
 
+    func update(marks new: CatalogueMarks?) {
+        guard new?.id != marks?.id else { return }
+        marks = new.flatMap { new in
+            guard let buffer = renderer?.buffer(new.points) else { return nil }
+            return (new.id, buffer, new.points.count, (Double(model.width) * Double(model.height) / Double(new.points.count)).squareRoot())
+        }
+        hoveredMark = nil
+        placeCuts()
+        needsDisplay = true
+    }
+
+    /// Smaller where there would be no place for them.
+    private var markRadius: CGFloat { min(6, max(1.5, 0.35 * scale * (marks?.spacing ?? 0))) }
+
     // MARK: Cuts
 
     private func viewPoint(_ point: CGPoint) -> CGPoint {
@@ -212,6 +231,10 @@ final class ImageCanvas: MTKView {
         if let marked {
             let at = viewPoint(marked)
             mark.addEllipse(in: CGRect(x: at.x - 5, y: at.y - 5, width: 10, height: 10))
+        }
+        if let hoveredMark {
+            let at = viewPoint(hoveredMark), radius = markRadius + 3
+            mark.addEllipse(in: CGRect(x: at.x - radius, y: at.y - radius, width: 2 * radius, height: 2 * radius))
         }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -513,11 +536,22 @@ final class ImageCanvas: MTKView {
     }
 
     override func mouseMoved(with event: NSEvent) { point(event) }
-    override func mouseExited(with event: NSEvent) { model.point(at: nil) }
+    override func mouseExited(with event: NSEvent) {
+        model.point(at: nil)
+        hoverMark(at: nil)
+    }
+
+    private func hoverMark(at point: CGPoint?) {
+        let new = viewer.catalogue?.hover(at: point, within: (markRadius + 3) / scale)
+        guard new != hoveredMark else { return }
+        hoveredMark = new
+        placeCuts()
+    }
 
     private func point(_ event: NSEvent) {
         let at = isOverPanner(event) ? panner.imagePoint(panner.convert(event.locationInWindow, from: nil)) : imagePoint(location(event))
         model.point(at: (Double(at.x), Double(at.y)))
+        hoverMark(at: isOverPanner(event) ? nil : at)
     }
 
     // MARK: Drawing
@@ -538,7 +572,13 @@ final class ImageCanvas: MTKView {
                 }
             }
         }
-        renderer.draw(quads, cuts: cuts, display: settings, backdrop: Backdrop(for: self), pass: pass, drawable: drawable)
+        let drawn = marks.map {
+            ImageRenderer.Marks(buffer: $0.buffer, count: $0.count, center: [Float(center.x), Float(center.y)],
+                                scale: [Float(scale / bounds.width * 2), Float(scale / bounds.height * 2)],
+                                pixel: [Float(2 / (bounds.width * backing)), Float(2 / (bounds.height * backing))],
+                                radius: Float(markRadius * backing), width: Float(min(1.25, markRadius * 0.6) * backing))
+        }
+        renderer.draw(quads, marks: drawn, cuts: cuts, display: settings, backdrop: Backdrop(for: self), pass: pass, drawable: drawable)
     }
 
     private func quad(_ texture: MTLTexture, x: Int, y: Int, binning: Int) -> ImageRenderer.Quad {

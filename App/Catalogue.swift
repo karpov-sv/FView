@@ -1,0 +1,298 @@
+import AppKit
+import FITSKit
+import Observation
+import SwiftUI
+
+/// The files that are open, to take catalogues from.
+@MainActor @Observable
+final class OpenFiles {
+    static let shared = OpenFiles()
+    var viewers: [ViewerModel] = []
+}
+
+/// Positions from a table, marked over an image.
+@MainActor @Observable
+final class CatalogueModel {
+    let name: String
+    let hdu: FITSHDU
+    let columns: [FITSColumn]
+    let rowCount: Int
+    var kind: PositionKind {
+        didSet {
+            guard kind != oldValue else { return }
+            if let found = kind.columns(in: columns, isEquatorial: isEquatorial) {
+                // Each would read them by itself
+                generation += 1
+                (x, y) = (found.x, found.y)
+            }
+            load()
+        }
+    }
+    /// Indices in `columns`. Nil until chosen, if there are none with the usual names.
+    var x: Int? { didSet { if x != oldValue { load() } } }
+    var y: Int? { didSet { if y != oldValue { load() } } }
+    /// The filter as applied. Empty for none.
+    private(set) var filter = ""
+    private(set) var marks: CatalogueMarks?
+    private(set) var isLoading = false
+    private(set) var problem: String?
+    /// What is in the row of the mark under the pointer.
+    private(set) var readout = ""
+
+    @ObservationIgnored private let reader: FileReader
+    /// Of the image they are over.
+    @ObservationIgnored private var sky: SkyCoordinates?
+    @ObservationIgnored private var size = (width: 0, height: 0)
+    @ObservationIgnored private var values: [Int: [Double]] = [:]
+    @ObservationIgnored private var passing: [Bool]?
+    @ObservationIgnored private var generation = 0
+    @ObservationIgnored private var hoveredRow: Int?
+
+    private var isEquatorial: Bool { sky?.equatorial ?? true }
+
+    init?(name: String, hdu: FITSHDU, reader: FileReader, image: ImageModel) {
+        guard case .table(let rows, let columns) = hdu.content else { return nil }
+        self.name = name
+        self.hdu = hdu
+        self.reader = reader
+        self.columns = columns
+        rowCount = rows
+        sky = image.sky
+        size = (image.width, image.height)
+        let isEquatorial = image.sky?.equatorial ?? true
+        let kinds = PositionKind.allCases.filter { ($0 != .sky || image.sky != nil) && $0.columns(in: columns, isEquatorial: isEquatorial) != nil }
+        kind = kinds.first ?? (image.sky != nil ? .sky : .pixels)
+        let found = kinds.first?.columns(in: columns, isEquatorial: isEquatorial)
+        x = found?.x
+        y = found?.y
+        load()
+    }
+
+    func show(on image: ImageModel) {
+        sky = image.sky
+        size = (image.width, image.height)
+        load()
+    }
+
+    /// Leaves the rows satisfying an expression, or all of them if it is empty.
+    func filter(_ expression: String) {
+        load(filter: expression.trimmingCharacters(in: .whitespaces))
+    }
+
+    private func load(filter new: String? = nil) {
+        generation += 1
+        hover(at: nil, within: 0)
+        guard let x, let y else {
+            marks = nil
+            problem = "Choose the columns with the positions"
+            return
+        }
+        guard kind != .sky || sky != nil else {
+            marks = nil
+            problem = "The image has no coordinates on the sky"
+            return
+        }
+        let asked = generation, hdu = hdu, kind = kind, sky = sky, size = size, units = (columns[x].unit, columns[y].unit)
+        isLoading = true
+        Task {
+            var failure: String?
+            do {
+                if let new, new != filter {
+                    let rows = new.isEmpty ? nil : try await reader.read { try $0.rows(of: hdu, matching: new) }
+                    guard asked == generation else { return }
+                    passing = rows
+                    filter = new
+                }
+            } catch {
+                // With a mistake in it, what was shown before stays
+                failure = error.localizedDescription
+            }
+            do {
+                values = values.filter { $0.key == x || $0.key == y }
+                for i in Set([x, y]) where values[i] == nil {
+                    let column = columns[i]
+                    let read = try await reader.read { try $0.readValues(column, of: hdu) }
+                    guard asked == generation else { return }
+                    values[i] = read
+                }
+            } catch {
+                failure = "The positions cannot be read"
+            }
+            guard asked == generation else { return }
+            var found: CatalogueMarks?
+            if let xs = values[x], let ys = values[y] {
+                let passing = passing
+                found = await Task.detached {
+                    CatalogueMarks(x: xs, y: ys, units: units, kind: kind, passing: passing, sky: sky, width: size.width, height: size.height)
+                }.value
+                guard asked == generation else { return }
+            }
+            isLoading = false
+            marks = found
+            problem = failure ?? (kind == .sky && sky?.isB1950 == true ? "The image is in B1950: positions in J2000 are shifted" : nil)
+        }
+    }
+
+    /// Finds the mark at a point of the image, and gives where it is.
+    @discardableResult
+    func hover(at point: CGPoint?, within reach: Double) -> CGPoint? {
+        guard let marks, let point, let i = marks.nearest(to: point, within: reach) else {
+            hoveredRow = nil
+            if !readout.isEmpty { readout = "" }
+            return nil
+        }
+        let row = marks.rows[i]
+        if row != hoveredRow {
+            hoveredRow = row
+            readout = "row \(row + 1)"
+            describe(row)
+        }
+        return CGPoint(x: Double(marks.points[i].x), y: Double(marks.points[i].y))
+    }
+
+    private func describe(_ row: Int) {
+        // The positions are seen as they are
+        let shown = Array(columns.enumerated().filter { $0.offset != x && $0.offset != y && $0.element.isScalar }.map(\.element).prefix(8)), hdu = hdu
+        Task {
+            // Passing over many of them, only the last one is worth reading
+            try? await Task.sleep(for: .milliseconds(50))
+            guard row == hoveredRow, let texts = try? await reader.read({ try $0.readText(hdu, columns: shown, rows: [row]) }), row == hoveredRow else { return }
+            readout = (["row \(row + 1)"] + zip(shown, texts).filter { !$1[0].isEmpty }.map { "\($0.name) = \($1[0])" }).joined(separator: "   ")
+        }
+    }
+}
+
+extension ViewerModel {
+    private struct NoTable: LocalizedError {
+        let errorDescription: String? = "There are no tables in this file."
+    }
+
+    var catalogues: [FITSHDU] { hdus.filter { $0.isTable && $0.hasData } }
+
+    /// The open files with tables, this one first.
+    var catalogueSources: [(title: String, viewer: ViewerModel)] {
+        ([self] + OpenFiles.shared.viewers.filter { $0 !== self }).filter { !$0.catalogues.isEmpty }
+            .map { ($0 === self ? "This File" : $0.name, $0) }
+    }
+
+    func mark(_ hdu: FITSHDU, of viewer: ViewerModel) {
+        guard let image else { return }
+        let table = hdu.name ?? "HDU \(hdu.index)"
+        catalogue = CatalogueModel(name: viewer === self ? table : "\(viewer.name) – \(table)", hdu: hdu, reader: viewer.reader, image: image)
+    }
+
+    /// Takes a catalogue from a file without showing the file itself.
+    func markFromFile() {
+        let panel = NSOpenPanel()
+        panel.message = "Choose a file with a table of positions"
+        panel.begin { [weak self] response in
+            guard response == .OK, let url = panel.url else { return }
+            Task {
+                do {
+                    let (reader, hdus) = try await Task.detached {
+                        let file = try FITSFile(url: url)
+                        return (FileReader(file), file.hdus)
+                    }.value
+                    guard let self, let image = self.image else { return }
+                    let tables = hdus.filter { $0.isTable && $0.hasData }.compactMap {
+                        CatalogueModel(name: url.lastPathComponent, hdu: $0, reader: reader, image: image)
+                    }
+                    guard let first = tables.first(where: { $0.x != nil }) ?? tables.first else { throw NoTable() }
+                    self.catalogue = first
+                } catch {
+                    NSApp.presentError(error)
+                }
+            }
+        }
+    }
+}
+
+extension FITSHDU {
+    var menuTitle: String { "\(index)  \(name ?? "Table")" }
+}
+
+struct CatalogueMenu: View {
+    let viewer: ViewerModel
+
+    var body: some View {
+        Menu {
+            ForEach(viewer.catalogueSources, id: \.viewer.id) { source in
+                Section(source.title) {
+                    ForEach(source.viewer.catalogues, id: \.index) { hdu in
+                        Button(hdu.menuTitle) { viewer.mark(hdu, of: source.viewer) }
+                    }
+                }
+            }
+            Divider()
+            Button("Other File…") { viewer.markFromFile() }
+        } label: {
+            Label("Mark a Catalogue", systemImage: "mappin.and.ellipse").labelStyle(.iconOnly)
+        }
+        .fixedSize()
+        .help("Mark the positions from a table over the image")
+    }
+}
+
+struct CatalogueBar: View {
+    let viewer: ViewerModel
+    @Bindable var model: CatalogueModel
+    @State private var filter: String
+
+    init(viewer: ViewerModel, model: CatalogueModel) {
+        self.viewer = viewer
+        self.model = model
+        // It may have been over another image before
+        _filter = State(initialValue: model.filter)
+    }
+
+    var body: some View {
+        HStack {
+            Image(systemName: "circle").foregroundStyle(.cyan).fontWeight(.bold)
+            Text(model.name).lineLimit(1).truncationMode(.middle).help(model.name).frame(minWidth: 40, maxWidth: 160, alignment: .leading).fixedSize(horizontal: true, vertical: false)
+            Picker("Positions", selection: $model.kind) {
+                Text("Sky").tag(PositionKind.sky)
+                Text("Pixels").tag(PositionKind.pixels)
+                Text("Pixels from 0").tag(PositionKind.pixelsFromZero)
+            }
+            .labelsHidden()
+            .fixedSize()
+            .help("What the positions are. Pixels count from 1 in FITS, and from 0 in Python")
+            column("X", $model.x)
+            column("Y", $model.y)
+            TextField("Filter", text: $filter)
+                .textFieldStyle(.roundedBorder)
+                .monospaced()
+                .onSubmit { model.filter(filter) }
+                .help(TablePane.filterHelp)
+                .frame(minWidth: 60)
+            if model.isLoading { ProgressView().controlSize(.mini) }
+            if let problem = model.problem {
+                Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange)
+                Text(problem).lineLimit(1).help(problem)
+            } else if let marks = model.marks {
+                Text(verbatim: "\(marks.rows.count) of \(model.rowCount)").monospacedDigit().foregroundStyle(.secondary).lineLimit(1).fixedSize()
+                    .help("Rows with positions in the image, of all in the table")
+            }
+            Button { viewer.catalogue = nil } label: { Image(systemName: "xmark") }
+                .buttonStyle(.borderless)
+                .help("Remove the marks")
+                .accessibilityLabel("Remove Catalogue")
+        }
+        .font(.callout)
+    }
+
+    private func column(_ title: String, _ selection: Binding<Int?>) -> some View {
+        Picker(title, selection: selection) {
+            if selection.wrappedValue == nil { Text("–").tag(Int?.none) }
+            ForEach(model.columns.indices.filter { model.columns[$0].isNumber }, id: \.self) { Text(model.columns[$0].name).tag(Int?.some($0)) }
+        }
+        .frame(minWidth: 60, maxWidth: 140)
+    }
+}
+
+/// By itself, for moving the pointer not to update the rest.
+struct CatalogueReadout: View {
+    let model: CatalogueModel
+
+    var body: some View { Text(model.readout).help(model.readout).truncationMode(.tail) }
+}

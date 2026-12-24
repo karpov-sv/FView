@@ -18,6 +18,8 @@ settings:
     DEAD_CODE_STRIPPING: YES
     # By path, as with -lz a LIBRARY_PATH set for MacPorts or Homebrew would bring in theirs
     OTHER_LDFLAGS: $(SDKROOT)/usr/lib/libz.tbd
+    # And its module asks for -lz by itself
+    OTHER_SWIFT_FLAGS: $(inherited) -Xfrontend -disable-autolink-library -Xfrontend z
 targets:
   cfitsio:
     type: library.static

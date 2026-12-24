@@ -70,7 +70,8 @@ struct ImagePane: View {
             }
             Divider()
             HStack {
-                Text(model.readout).textSelection(.enabled)
+                Text(model.readout).textSelection(.enabled).layoutPriority(1)
+                if let catalogue = viewer.catalogue { CatalogueReadout(model: catalogue).padding(.leading, 8) }
                 Spacer()
                 if model.overview != nil, let problem = model.problem {
                     Label(problem, systemImage: "exclamationmark.triangle")
@@ -119,6 +120,7 @@ struct ImagePane: View {
                     ForEach(Colormap.allCases, id: \.self) { Text($0.rawValue.capitalized) }
                 }
                 Toggle("Invert", isOn: $model.display.isInverted)
+                CatalogueMenu(viewer: viewer)
                 Spacer(minLength: 0)
             }
             .fixedSize(horizontal: false, vertical: true)
@@ -127,6 +129,7 @@ struct ImagePane: View {
                 HistogramView(model: model)
                 CutField(value: model.cuts.high) { model.setCuts(low: model.cuts.low, high: $0) }
             }
+            if let catalogue = viewer.catalogue { CatalogueBar(viewer: viewer, model: catalogue).id(ObjectIdentifier(catalogue)) }
             if model.planeCount > 1 {
                 HStack {
                     Slider(value: Binding(get: { Double(model.plane) }, set: { model.plane = Int($0.rounded()) }),
