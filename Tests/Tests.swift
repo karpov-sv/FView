@@ -189,6 +189,35 @@ final class Tests: XCTestCase {
         XCTAssertTrue(edge[1].isNaN)
     }
 
+    func testWideProfile() throws {
+        // Squares across the line, whose mean over offsets of -2...2 is 2, in a frame with an undefined pixel
+        let pixels = (0..<100 * 100).map { i -> Double in i == 5030 ? .nan : pow(Double(i / 100) - 50, 2) + Double(i % 100) * 10 }
+        let url = try write { self.image($0, [100, 100], pixels, [], &$1) }
+        let file = try FITSFile(url: url), hdu = file.hdus[0]
+        func values(_ x1: Double, _ y1: Double, _ x2: Double, _ y2: Double, _ width: Int) throws -> [Double] {
+            try file.readProfile(hdu, plane: 0, from: CGPoint(x: x1, y: y1), to: CGPoint(x: x2, y: y2), width: width).values
+        }
+        let wide = try values(10.5, 50.5, 90.5, 50.5, 5)
+        XCTAssertEqual(wide.count, 81)
+        XCTAssertEqual(wide[0], 102, accuracy: 1e-9)
+        XCTAssertEqual(wide[80], 902, accuracy: 1e-9)
+        // Without the undefined one, which has the lowest value
+        XCTAssertEqual(wide[20], 302.5, accuracy: 1e-9)
+        // The same backwards, and an even width: offsets of half a pixel, each interpolated between 0 and 1
+        XCTAssertEqual(try values(90.5, 50.5, 10.5, 50.5, 5).last!, 102, accuracy: 1e-9)
+        XCTAssertEqual(try values(10.5, 50.5, 20.5, 50.5, 2)[0], 100.5, accuracy: 1e-9)
+        // Partly outside of the image: only the rows inside count
+        XCTAssertEqual(try values(10.5, 99.5, 20.5, 99.5, 3)[0], 100 + (49 * 49 + 48 * 48) / 2, accuracy: 1e-9)
+        // Slanted, over many boxes: a plane keeps its values under averaging
+        let slope = try write("slope.fits") { self.image($0, [400, 300], (0..<120_000).map { Double($0 % 400) + 3 * Double($0 / 400) }, [], &$1) }
+        let other = try FITSFile(url: slope)
+        let (distances, slanted) = try other.readProfile(other.hdus[0], plane: 0, from: CGPoint(x: 30.5, y: 30.5), to: CGPoint(x: 330.5, y: 230.5), width: 21)
+        for (distance, value) in zip(distances, slanted) {
+            let t = distance / hypot(300.0, 200.0)
+            XCTAssertEqual(value, 30 + 300 * t + 3 * (30 + 200 * t), accuracy: 1e-6)
+        }
+    }
+
     func testProfileOverUndefinedPixels() throws {
         let url = try write { self.image($0, [5, 3], (0..<15).map { $0 == 7 ? .nan : Double($0) }, [], &$1) }
         let file = try FITSFile(url: url)
@@ -201,8 +230,8 @@ final class Tests: XCTestCase {
 
     // MARK: Radial profiles
 
-    /// Round stars over a noisy background, at positions from the corner of the image.
-    private func field(_ stars: [(x: Double, y: Double, peak: Double, sigma: Double)], undefined: Set<Int> = [],
+    /// Round stars over a noisy background, at positions from the corner of the image. With `beta`, Moffat ones of the same FWHM.
+    private func field(_ stars: [(x: Double, y: Double, peak: Double, sigma: Double)], beta: Double? = nil, undefined: Set<Int> = [],
                        isResampled: Bool = false) throws -> FITSFile {
         var seed: UInt64 = 1
         func noise() -> Double {
@@ -222,7 +251,9 @@ final class Tests: XCTestCase {
         let pixels = (0..<100 * 100).map { i -> Double in
             let value = stars.reduce(100 + background[i]) { sum, star in
                 let dx = Double(i % 100) + 0.5 - star.x, dy = Double(i / 100) + 0.5 - star.y
-                return sum + star.peak * exp(-(dx * dx + dy * dy) / (2 * star.sigma * star.sigma))
+                let square = (dx * dx + dy * dy) / (2 * star.sigma * star.sigma)
+                guard let beta else { return sum + star.peak * exp(-square) }
+                return sum + star.peak * pow(1 + square / log(2.0) * (pow(2, 1 / beta) - 1), -beta)
             }
             return undefined.contains(i) ? .nan : value
         }
@@ -258,8 +289,32 @@ final class Tests: XCTestCase {
         for sigma in [0.9, 5.0] {
             let profile = try radial(field([(50.6, 50.2, 500, sigma)]), 52, 49, radius: 20)
             check(profile, at: 50.6, 50.2, accuracy: 0.06)
-            XCTAssertEqual(try XCTUnwrap(profile.fit).sigma, sigma, accuracy: 0.05 * sigma)
+            XCTAssertEqual(try XCTUnwrap(profile.fit).fwhm, 2.3548 * sigma, accuracy: 0.12 * sigma)
         }
+    }
+
+    func testMoffatFit() throws {
+        // As in stacked images of good seeing, where a Gaussian is far too wide
+        for (beta, sigma) in [(2.5, 3.0), (4.0, 1.5)] {
+            let profile = try radial(field([(50.3, 49.6, 1000, sigma)], beta: beta), 51, 50, radius: 20)
+            check(profile, at: 50.3, 49.6)
+            let fit = try XCTUnwrap(profile.fit)
+            XCTAssertEqual(fit.fwhm, 2.3548 * sigma, accuracy: 0.02 * 2.3548 * sigma)
+            XCTAssertEqual(fit.beta, beta, accuracy: 0.06 * beta)
+            XCTAssertEqual(fit.amplitude, 1000, accuracy: 20)
+            XCTAssertEqual(fit.background, 100, accuracy: 1)
+            XCTAssertEqual(fit.value(at: fit.fwhm / 2), fit.background + fit.amplitude / 2, accuracy: 1e-6)
+        }
+        // A faint one does not tell the shape
+        XCTAssertEqual(try XCTUnwrap(try radial(field([(50, 50, 12, 2)], beta: 3), 50, 50).fit).beta, .infinity)
+    }
+
+    func testLargeCircle() throws {
+        // The core is a tiny part of all the pixels
+        let profile = try radial(field([(50.3, 49.6, 1000, 1.5)]), 50, 50, radius: 45)
+        XCTAssertEqual(try XCTUnwrap(profile.fit).fwhm, 2.3548 * 1.5, accuracy: 0.05)
+        XCTAssertLessThanOrEqual(profile.pixels.count, 46 * 200)
+        XCTAssertGreaterThan(profile.radii.filter { $0 < 3 }.count, 25)
     }
 
     func testCentringWithNeighbour() throws {

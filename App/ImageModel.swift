@@ -175,7 +175,7 @@ final class ImageModel {
                 let result = try? await reader.read { [hdu] file -> CutProfile in
                     switch wanted {
                     case .line(let line):
-                        let (distances, values) = try file.readProfile(hdu, plane: plane, from: line.from, to: line.to)
+                        let (distances, values) = try file.readProfile(hdu, plane: plane, from: line.from, to: line.to, width: line.width)
                         return .line(line, distances: distances, values: values)
                     case .radial(let aperture):
                         return .radial(aperture, try file.readRadialProfile(hdu, plane: plane, around: aperture.center, radius: aperture.radius,

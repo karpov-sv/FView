@@ -28,6 +28,8 @@ final class ViewerModel {
     @ObservationIgnored weak var canvas: ImageCanvas?
 
     var tool = ImageTool.pan
+    /// Of the next line: the last one used.
+    @ObservationIgnored var lineWidth = 1
     /// Of the next circle: the last one used.
     @ObservationIgnored var apertureRadius = 20.0
     /// Whether new circles are to be centred on the source.

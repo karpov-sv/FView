@@ -24,7 +24,11 @@ enum ImageTool: String, CaseIterable {
 
 /// A line over an image, in pixels from its corner.
 struct LineCut: Equatable {
+    static let widths = 1...501
+
     var from, to: CGPoint
+    /// Of the band to average over, in pixels.
+    var width = 1
 
     var length: Double { hypot(to.x - from.x, to.y - from.y) }
 }
@@ -78,8 +82,21 @@ struct ProfilePane: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Text(description).textSelection(.enabled).help(description)
+                Text(description).textSelection(.enabled)
+                    .help(model.cut?.aperture == nil ? description : description + "\n\nβ is that of the Moffat profile: the smaller, the stronger the wings")
                 Spacer()
+                if let line = model.cut?.line {
+                    let width = Binding(get: { line.width }, set: { width in
+                        var new = line
+                        new.width = min(max(width, LineCut.widths.lowerBound), LineCut.widths.upperBound)
+                        viewer.lineWidth = new.width
+                        model.cut = .line(new)
+                    })
+                    Text("Width")
+                    TextField("Width", value: width, format: .number).labelsHidden().frame(width: 40)
+                    Stepper("Width", value: width, in: LineCut.widths).labelsHidden()
+                        .help("Average over a band this many pixels wide")
+                }
                 if let aperture = model.cut?.aperture {
                     Toggle("Centre on source", isOn: Binding(get: { aperture.isCentering }, set: { isOn in
                         viewer.isCentering = isOn
@@ -137,8 +154,9 @@ struct ProfilePane: View {
             if let fit = profile.fit {
                 let scale = model.pixelScale(at: profile.center)
                 parts.append(String(format: "FWHM %.2f px", fit.fwhm) + (scale.map { ", " + Self.text(angle: $0 * fit.fwhm) } ?? ""))
-                parts.append(String(format: "peak %.5g", fit.amplitude))
-                parts.append(String(format: "background %.5g", fit.background))
+                parts.append(fit.beta.isFinite ? String(format: "β %.2f", fit.beta) : "Gaussian")
+                parts.append(String(format: "peak %.4g", fit.amplitude))
+                parts.append(String(format: "bkg %.4g", fit.background))
             } else {
                 parts.append("no fit")
             }

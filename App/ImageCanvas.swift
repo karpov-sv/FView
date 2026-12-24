@@ -179,6 +179,14 @@ final class ImageCanvas: MTKView {
                 let tip = CGPoint(x: to.x - dx * radius, y: to.y - dy * radius)
                 path.move(to: CGPoint(x: from.x + dx * radius, y: from.y + dy * radius))
                 path.addLine(to: tip)
+                // The band averaged over, if it can be told from the line
+                let half = CGFloat(line.width) / 2 * scale
+                if line.width > 1, half > 2 {
+                    for side in [-half, half] {
+                        path.move(to: CGPoint(x: from.x - dy * side, y: from.y + dx * side))
+                        path.addLine(to: CGPoint(x: to.x - dy * side, y: to.y + dx * side))
+                    }
+                }
                 // An arrow, as the profile has a direction
                 if length > 30 {
                     path.move(to: CGPoint(x: tip.x - 9 * dx - 4 * dy, y: tip.y - 9 * dy + 4 * dx))
@@ -241,7 +249,7 @@ final class ImageCanvas: MTKView {
         case .new:
             guard hypot(at.x - grabbed.x, at.y - grabbed.y) * scale > 3 else { return }
             let from = inside(grabbed)
-            line = LineCut(from: from, to: end(from))
+            line = LineCut(from: from, to: end(from), width: viewer.lineWidth)
             self.lineDrag = .to
         case .to: if let from = line?.from { line?.to = end(from) }
         case .from: if let to = line?.to { line?.from = end(to) }
@@ -249,7 +257,8 @@ final class ImageCanvas: MTKView {
             // The whole of it stays in the image
             let dx = min(max(at.x - start.x, -min(old.from.x, old.to.x)), width - max(old.from.x, old.to.x))
             let dy = min(max(at.y - start.y, -min(old.from.y, old.to.y)), height - max(old.from.y, old.to.y))
-            line = LineCut(from: CGPoint(x: old.from.x + dx, y: old.from.y + dy), to: CGPoint(x: old.to.x + dx, y: old.to.y + dy))
+            line = LineCut(from: CGPoint(x: old.from.x + dx, y: old.from.y + dy), to: CGPoint(x: old.to.x + dx, y: old.to.y + dy),
+                           width: old.width)
         }
         placeCuts()
         // The first line appears in the model only when done, as the plot then takes a part of this view

@@ -1,24 +1,31 @@
 import Foundation
 
-/// A round Gaussian over a flat background.
-public struct GaussianFit: Sendable {
-    public let amplitude, sigma, background: Double
+/// A round star over a flat background: a Moffat profile, or a Gaussian one where the data do not tell the difference.
+public struct StarFit: Sendable {
+    public let amplitude, fwhm, background: Double
+    /// Of the Moffat profile: the smaller, the stronger are the wings. Infinite for the Gaussian.
+    public let beta: Double
 
-    public var fwhm: Double { 2 * (2 * log(2.0)).squareRoot() * sigma }
+    public func value(at radius: Double) -> Double {
+        background + amplitude * Self.shape(4 * radius * radius / (fwhm * fwhm), inverseBeta: 1 / beta)
+    }
 
-    public func value(at radius: Double) -> Double { background + amplitude * exp(-radius * radius / (2 * sigma * sigma)) }
+    /// One at the centre and a half where the argument, the square of the radius in units of a half of FWHM, is one.
+    private static func shape(_ square: Double, inverseBeta: Double) -> Double {
+        inverseBeta < 0.001 ? exp(-log(2.0) * square) : pow(1 + square * (pow(2, inverseBeta) - 1), -1 / inverseBeta)
+    }
 
     /// Fits the values at given distances from the centre. Nil if there is nothing to see in them.
     init?(radii: [Double], values: [Double], maxRadius: Double) {
-        guard radii.count > 6 else { return nil }
+        guard radii.count > 7 else { return nil }
         let n = Double(radii.count), mean = values.reduce(0, +) / n
-        let offsets = values.map { $0 - mean }, total = offsets.reduce(0) { $0 + $1 * $1 }
+        let offsets = values.map { $0 - mean }, squares = radii.map { 4 * $0 * $0 }, total = offsets.reduce(0) { $0 + $1 * $1 }
 
-        // For a given width the rest is linear, so that only the width has to be searched for
-        func solve(_ sigma: Double) -> (amplitude: Double, background: Double, residual: Double) {
+        // For a given shape the rest is linear, so that only the shape has to be searched for
+        func solve(_ fwhm: Double, _ inverseBeta: Double) -> (amplitude: Double, background: Double, residual: Double) {
             var g = 0.0, gg = 0.0, gv = 0.0
-            for (r, v) in zip(radii, offsets) {
-                let e = exp(-r * r / (2 * sigma * sigma))
+            for (r, v) in zip(squares, offsets) {
+                let e = Self.shape(r / (fwhm * fwhm), inverseBeta: inverseBeta)
                 g += e; gg += e * e; gv += e * v
             }
             let spread = gg - g * g / n
@@ -27,17 +34,44 @@ public struct GaussianFit: Sendable {
             let amplitude = gv / spread
             return (amplitude, -amplitude * g / n, total - amplitude * gv)
         }
-        let low = log(0.3), high = log(max(maxRadius, 1)), count = 30, step = (high - low) / Double(count)
-        let best = (0...count).min { solve(exp(low + Double($0) * step)).residual < solve(exp(low + Double($1) * step)).residual }!
-        guard best > 0, best < count else { return nil }
-        var a = low + Double(best - 1) * step, b = a + 2 * step
-        let golden = (5.0.squareRoot() - 1) / 2
-        for _ in 0..<25 {
-            let c = b - golden * (b - a), d = a + golden * (b - a)
-            if solve(exp(c)).residual < solve(exp(d)).residual { b = d } else { a = c }
+        /// The minimum between two points, by the golden section.
+        func minimum(_ low: Double, _ high: Double, steps: Int, _ value: (Double) -> Double) -> Double {
+            let golden = (5.0.squareRoot() - 1) / 2
+            var a = low, b = high, c = b - golden * (b - a), d = a + golden * (b - a), atC = value(c), atD = value(d)
+            for _ in 0..<steps {
+                if atC < atD {
+                    (b, d, atD) = (d, c, atC)
+                    c = b - golden * (b - a)
+                    atC = value(c)
+                } else {
+                    (a, c, atC) = (c, d, atD)
+                    d = a + golden * (b - a)
+                    atD = value(d)
+                }
+            }
+            return (a + b) / 2
         }
-        sigma = exp((a + b) / 2)
-        let result = solve(sigma)
+
+        // Logarithms of the width
+        let low = log(0.7), high = log(max(2.4 * maxRadius, 2)), count = 30, step = (high - low) / Double(count)
+        let coarse = (0...count).map { solve(exp(low + Double($0) * step), 0).residual }
+        let best = coarse.indices.min { coarse[$0] < coarse[$1] }!
+        guard best > 0, best < count else { return nil }
+        let start = low + Double(best) * step
+        let gaussian = exp(minimum(start - step, start + step, steps: 20) { solve(exp($0), 0).residual })
+
+        func width(_ inverseBeta: Double) -> Double {
+            exp(minimum(log(gaussian) - 1, log(gaussian) + 0.5, steps: 15) { solve(exp($0), inverseBeta).residual })
+        }
+        let inverseBeta = minimum(0.02, 0.95, steps: 10) { solve(width($0), $0).residual }
+        let moffat = width(inverseBeta)
+
+        var result = solve(gaussian, 0), other = solve(moffat, inverseBeta)
+        // One more parameter always fits somewhat better: ask for four sigmas
+        let isMoffat = result.residual - other.residual > 16 * max(other.residual, 0) / (n - 5)
+        if isMoffat { swap(&result, &other) }
+        fwhm = isMoffat ? moffat : gaussian
+        beta = isMoffat ? 1 / inverseBeta : .infinity
         amplitude = result.amplitude
         background = result.background + mean
         // Five sigmas better than no source at all
@@ -56,10 +90,11 @@ public struct RadialProfile: Sendable {
     public let radii, values: [Double]
     /// Medians over rings.
     public let medianRadii, medians: [Double]
-    public let fit: GaussianFit?
+    public let fit: StarFit?
 
-    private static let maxPixelsShown = 10_000
-    private static let maxPixelsFitted = 20_000
+    /// By ring, for the few pixels of the core to be there however large the circle is.
+    private static let maxPixelsShown = 200
+    private static let maxPixelsFitted = 100
 
     /// - Parameter reach: How far from the point a source may be. Nil to take the point as it is.
     init(_ box: PixelBox, around point: CGPoint, radius: Double, reach: Double?) {
@@ -69,30 +104,31 @@ public struct RadialProfile: Sendable {
 
         var found: [(pixel: CGPoint, radius: Double, value: Double)] = []
         box.forEach(within: radius, of: center) { found.append(($0, $1, $2)) }
-        let step = max(1, (found.count + Self.maxPixelsShown - 1) / Self.maxPixelsShown)
-        let shown = stride(from: 0, to: found.count, by: step).map { found[$0] }
-        pixels = shown.map(\.pixel)
-        radii = shown.map(\.radius)
-        values = shown.map(\.value)
+        func thinned(_ ring: [Int], to count: Int) -> [Int] {
+            ring.count <= count ? ring : (0..<count).map { ring[$0 * ring.count / count] }
+        }
 
         let width = max(1, radius / 50)
         var rings = [[Int]](repeating: [], count: Int(radius / width) + 1)
         for i in found.indices { rings[Int(found[i].radius / width)].append(i) }
-        var medianRadii: [Double] = [], medians: [Double] = [], good: [Int] = []
+        var medianRadii: [Double] = [], medians: [Double] = [], shown: [Int] = [], fitted: [Int] = []
         for ring in rings where !ring.isEmpty {
             let middle = median(ring.map { found[$0].value })
             medianRadii.append(median(ring.map { found[$0].radius }))
             medians.append(middle)
             // The neighbours are not to spoil the fit. Rings of a few pixels are too small to tell
             let scatter = 1.4826 * median(ring.map { abs(found[$0].value - middle) })
-            good += ring.count < 12 || scatter == 0 ? ring : ring.filter { abs(found[$0].value - middle) < 5 * scatter }
+            let good = ring.count < 12 || scatter == 0 ? ring : ring.filter { abs(found[$0].value - middle) < 5 * scatter }
+            fitted += thinned(good, to: Self.maxPixelsFitted)
+            shown += thinned(ring, to: Self.maxPixelsShown)
         }
+        pixels = shown.map { found[$0].pixel }
+        radii = shown.map { found[$0].radius }
+        values = shown.map { found[$0].value }
         self.medianRadii = medianRadii
         self.medians = medians
 
-        let fitStep = max(1, (good.count + Self.maxPixelsFitted - 1) / Self.maxPixelsFitted)
-        let fitted = stride(from: 0, to: good.count, by: fitStep).map { found[good[$0]] }
-        fit = GaussianFit(radii: fitted.map(\.radius), values: fitted.map(\.value), maxRadius: radius)
+        fit = StarFit(radii: fitted.map { found[$0].radius }, values: fitted.map { found[$0].value }, maxRadius: radius)
     }
 }
 
