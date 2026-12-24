@@ -1,7 +1,7 @@
 import AppKit
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = makeMenu()
     }
@@ -43,12 +43,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             item("Quit FView", #selector(NSApplication.terminate(_:)), "q"),
         ])
 
-        let recent = item("Open Recent", nil)
-        recent.submenu = NSMenu(title: "Open Recent")
-        recent.submenu?.delegate = self
+        // AppKit adds Open Recent by itself, after the item with openDocument
         add("File", [
             item("Open…", #selector(NSDocumentController.openDocument(_:)), "o"),
-            recent,
             .separator(),
             item("Close", #selector(NSWindow.performClose(_:)), "w"),
         ])
@@ -73,26 +70,5 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             item("Zoom", #selector(NSWindow.performZoom(_:))),
         ])
         return main
-    }
-
-    func menuNeedsUpdate(_ menu: NSMenu) {
-        menu.removeAllItems()
-        let urls = NSDocumentController.shared.recentDocumentURLs
-        for url in urls {
-            let item = NSMenuItem(title: url.lastPathComponent, action: #selector(openRecent(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = url
-            item.toolTip = url.path
-            menu.addItem(item)
-        }
-        if !urls.isEmpty { menu.addItem(.separator()) }
-        menu.addItem(withTitle: "Clear Menu", action: #selector(NSDocumentController.clearRecentDocuments(_:)), keyEquivalent: "")
-    }
-
-    @objc private func openRecent(_ sender: NSMenuItem) {
-        guard let url = sender.representedObject as? URL else { return }
-        NSDocumentController.shared.openDocument(withContentsOf: url, display: true) { _, _, error in
-            if let error { NSApp.presentError(error) }
-        }
     }
 }
