@@ -12,32 +12,84 @@ struct PlotData {
         /// Not a number where undefined.
         var y: [Double]
         var style = Style.line
+        /// Shown as a band around the line.
+        var error: [Double]?
+        /// Dimmed, and not taken into account for the range.
+        var isFlagged = false
+        /// Whether the pointer finds the points of it.
+        var isReadable = true
+    }
+
+    struct Marker {
+        let x: Double
+        let label: String
+        var isDimmed = false
     }
 
     var series: [Series]
     /// Nil for that of the data.
     var xRange: ClosedRange<Double>?
+    /// Of what is shown at first, on a linear scale. Nil for that of the data.
+    var yRange: ClosedRange<Double>?
+    var isInverted = false
+    var markers: [Marker] = []
     var xLabel: String
     var yLabel: String
+}
+
+/// What dragging over a plot does.
+enum PlotTool: String, CaseIterable {
+    case pan, zoom, fit
+
+    var title: String {
+        switch self {
+        case .pan: return "Pan"
+        case .zoom: return "Zoom"
+        case .fit: return "Fit a Line"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .pan: return "hand.draw"
+        case .zoom: return "plus.magnifyingglass"
+        case .fit: return "waveform.path.ecg"
+        }
+    }
+}
+
+/// A point of the data, by its place in them.
+struct PlotPoint: Equatable {
+    let series, index: Int
 }
 
 struct PlotPane: NSViewRepresentable {
     let data: PlotData
     var isLogarithmic = false
-    /// Takes the index of the point of the first series under the pointer.
-    let onHover: (Int?) -> Void
+    var showsGrid = true
+    var tool = PlotTool.zoom
+    /// Takes the range selected for a fit.
+    var onSelect: ((ClosedRange<Double>) -> Void)?
+    /// Takes the point under the pointer.
+    let onHover: (PlotPoint?) -> Void
 
     func makeNSView(context: Context) -> PlotView { PlotView() }
 
     func updateNSView(_ view: PlotView, context: Context) {
         view.onHover = onHover
+        view.onSelect = onSelect
+        view.tool = tool
+        view.showsGrid = showsGrid
         view.update(data, isLogarithmic: isLogarithmic)
     }
 }
 
-/// Draws a plot. Drag to zoom, sideways for a range or diagonally for a box; double-click to return.
+/// Draws a plot. Drag to zoom, sideways for a range or diagonally for a box, unless there is another tool; double-click to return.
 final class PlotView: NSView {
-    var onHover: ((Int?) -> Void)?
+    var onHover: ((PlotPoint?) -> Void)?
+    var onSelect: ((ClosedRange<Double>) -> Void)?
+    var tool = PlotTool.zoom
+    var showsGrid = true
 
     private var data = PlotData(series: [], xLabel: "", yLabel: "")
     private var isLogarithmic = false
@@ -48,14 +100,22 @@ final class PlotView: NSView {
     /// Nil to follow the points in sight.
     private var zoomY: ClosedRange<Double>?
     private var xAxis = PlotAxis(0...1), yAxis = PlotAxis(0...1)
-    private var hovered: Int?
+    private var hovered: PlotPoint?
+    /// Apart from the rest, for moving the pointer not to draw it all again.
+    private let cursorLayer = CAShapeLayer(), dotLayer = CAShapeLayer()
     private var selection: (start: CGPoint, end: CGPoint)?
+    /// Where the pointer and the axes were when the plot was grabbed.
+    private var grabbed: (point: CGPoint, x: PlotAxis, y: PlotAxis)?
 
     private static let font = NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .regular)
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         clipsToBounds = true
+        wantsLayer = true
+        cursorLayer.lineWidth = 0.5
+        layer?.addSublayer(cursorLayer)
+        layer?.addSublayer(dotLayer)
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
                                        owner: self))
         setAccessibilityLabel("Plot")
@@ -78,7 +138,7 @@ final class PlotView: NSView {
             zoomX = nil
             zoomY = nil
         }
-        if let hovered, hovered >= new.series.first?.x.count ?? 0 { self.hovered = nil }
+        if let hovered, hovered.series >= new.series.count || hovered.index >= new.series[hovered.series].x.count { self.hovered = nil }
         layoutAxes()
     }
 
@@ -87,11 +147,24 @@ final class PlotView: NSView {
         xAxis = PlotAxis(x)
         if let zoomY {
             yAxis = PlotAxis(zoomY, isLogarithmic: isLogarithmic)
+        } else if zoomX == nil, !isLogarithmic, let yRange = data.yRange {
+            yAxis = PlotAxis(yRange)
         } else {
-            let visible = data.series.lazy.flatMap { zip($0.x, $0.y) }.filter { x.contains($0.0) }.map(\.1)
+            let visible = data.series.lazy.filter { !$0.isFlagged }.flatMap { zip($0.x, $0.y) }.filter { x.contains($0.0) }.map(\.1)
             yAxis = PlotAxis(covering: visible, isLogarithmic: isLogarithmic)
         }
         needsDisplay = true
+        placeCursor()
+    }
+
+    override func setFrameSize(_ size: NSSize) {
+        super.setFrameSize(size)
+        placeCursor()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        placeCursor()
     }
 
     // MARK: Geometry
@@ -103,8 +176,13 @@ final class PlotView: NSView {
 
     private func place(_ x: Double, _ y: Double) -> CGPoint {
         let area = plotArea
-        return CGPoint(x: area.minX + xAxis.position(x) * area.width, y: area.minY + yAxis.position(y) * area.height)
+        return CGPoint(x: area.minX + xAxis.position(x) * area.width, y: area.minY + height(y) * area.height)
     }
+
+    /// From 0 at the bottom to 1 at the top.
+    private func height(_ y: Double) -> Double { data.isInverted ? 1 - yAxis.position(y) : yAxis.position(y) }
+
+    private func value(atHeight height: Double) -> Double { yAxis.value(at: data.isInverted ? 1 - height : height) }
 
     // MARK: Events
 
@@ -114,19 +192,65 @@ final class PlotView: NSView {
     override func mouseExited(with event: NSEvent) { hover(nil) }
 
     private func hover(_ point: CGPoint?) {
-        var new: Int?
-        if let point, let series = data.series.first, !series.x.isEmpty, plotArea.insetBy(dx: -4, dy: 0).contains(point) {
-            func distance(_ i: Int) -> CGFloat {
-                let at = place(series.x[i], series.y[i])
-                // Scattered points need both coordinates to tell which one it is
-                return series.style == .points ? hypot(at.x - point.x, at.y.isFinite ? at.y - point.y : .infinity) : abs(at.x - point.x)
-            }
-            new = series.x.indices.min { distance($0) < distance($1) }
-        }
+        let new = point.flatMap { plotArea.insetBy(dx: -4, dy: 0).contains($0) ? nearest(to: $0) : nil }
         guard new != hovered else { return }
         hovered = new
         onHover?(new)
-        needsDisplay = true
+        placeCursor()
+    }
+
+    private func nearest(to point: CGPoint) -> PlotPoint? {
+        var best: PlotPoint?, least = CGFloat.infinity
+        let readable = data.series.indices.filter { data.series[$0].isReadable }
+        for number in readable {
+            let series = data.series[number]
+            if series.style == .points {
+                for i in series.x.indices {
+                    let at = place(series.x[i], series.y[i]), distance = hypot(at.x - point.x, at.y - point.y)
+                    if distance < least { (best, least) = (PlotPoint(series: number, index: i), distance) }
+                }
+            } else if let i = nearestIndex(series.x, to: xAxis.value(at: (point.x - plotArea.minX) / plotArea.width)) {
+                let at = place(series.x[i], series.y[i])
+                // Along a curve what matters is the position along the axis, and the height only to choose between curves
+                let distance = abs(at.x - point.x) + (readable.count > 1 ? (at.y.isFinite ? abs(at.y - point.y) : 1e4) * 0.05 : 0)
+                if distance < least { (best, least) = (PlotPoint(series: number, index: i), distance) }
+            }
+        }
+        return best
+    }
+
+    private func nearestIndex(_ x: [Double], to value: Double) -> Int? {
+        guard let first = x.first, let last = x.last else { return nil }
+        // Wavelengths may go down as well
+        var low = 0, high = x.count - 1
+        while high - low > 1 {
+            let middle = (low + high) / 2
+            if (x[middle] < value) == (first <= last) { low = middle } else { high = middle }
+        }
+        return abs(x[low] - value) < abs(x[high] - value) ? low : high
+    }
+
+    private func placeCursor() {
+        let line = CGMutablePath(), dot = CGMutablePath(), area = plotArea
+        if let hovered {
+            let series = data.series[hovered.series], point = place(series.x[hovered.index], series.y[hovered.index])
+            if point.x >= area.minX - 1, point.x <= area.maxX + 1 {
+                line.move(to: CGPoint(x: point.x, y: area.minY))
+                line.addLine(to: CGPoint(x: point.x, y: area.maxY))
+                if point.y.isFinite, area.insetBy(dx: -1, dy: -1).contains(point) {
+                    dot.addEllipse(in: CGRect(x: point.x - 3, y: point.y - 3, width: 6, height: 6))
+                }
+            }
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            cursorLayer.strokeColor = NSColor.secondaryLabelColor.cgColor
+            dotLayer.fillColor = NSColor.systemRed.cgColor
+        }
+        cursorLayer.path = line
+        dotLayer.path = dot
+        CATransaction.commit()
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -136,18 +260,31 @@ final class PlotView: NSView {
             layoutAxes()
         }
         let point = location(event)
-        selection = (point, point)
+        if tool == .pan { grabbed = (point, xAxis, yAxis) } else { selection = (point, point) }
     }
 
     override func mouseDragged(with event: NSEvent) {
         let point = location(event)
+        if grabbed != nil { pan(to: point) }
         selection?.end = point
         hover(point)
         needsDisplay = true
     }
 
+    private func pan(to point: CGPoint) {
+        guard let grabbed else { return }
+        let area = plotArea
+        func moved(_ axis: PlotAxis, by shift: Double) -> ClosedRange<Double> { axis.value(at: -shift)...axis.value(at: 1 - shift) }
+        // The middle stays inside of the data
+        let low = grabbed.x.position(fullX.lowerBound), high = grabbed.x.position(fullX.upperBound)
+        zoomX = moved(grabbed.x, by: min(max((point.x - grabbed.point.x) / area.width, 0.5 - high), 0.5 - low))
+        zoomY = moved(grabbed.y, by: (point.y - grabbed.point.y) / area.height * (data.isInverted ? -1 : 1))
+        layoutAxes()
+    }
+
     override func mouseUp(with event: NSEvent) {
         defer {
+            grabbed = nil
             selection = nil
             needsDisplay = true
         }
@@ -156,8 +293,13 @@ final class PlotView: NSView {
         let x = xAxis.value(at: (area.minX - frame.minX) / frame.width)...xAxis.value(at: (area.maxX - frame.minX) / frame.width)
         // Not closer than the points can be told apart
         guard x.upperBound - x.lowerBound > (fullX.upperBound - fullX.lowerBound) * 1e-6 else { return }
+        if tool == .fit {
+            onSelect?(x)
+            return
+        }
         if area.height < frame.height {
-            zoomY = yAxis.value(at: (area.minY - frame.minY) / frame.height)...yAxis.value(at: (area.maxY - frame.minY) / frame.height)
+            let ends = [area.minY, area.maxY].map { value(atHeight: ($0 - frame.minY) / frame.height) }
+            zoomY = min(ends[0], ends[1])...max(ends[0], ends[1])
         }
         zoomX = x
         layoutAxes()
@@ -168,7 +310,7 @@ final class PlotView: NSView {
         guard let selection else { return nil }
         let area = plotArea, a = selection.start, b = selection.end
         var rect = CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(a.x - b.x), height: abs(a.y - b.y))
-        if rect.height < 15 { (rect.origin.y, rect.size.height) = (area.minY, area.height) }
+        if rect.height < 15 || tool == .fit { (rect.origin.y, rect.size.height) = (area.minY, area.height) }
         rect = rect.intersection(area)
         return rect.isNull ? nil : rect
     }
@@ -185,17 +327,9 @@ final class PlotView: NSView {
         context.saveGState()
         context.clip(to: area)
         let colours: [NSColor] = [.controlAccentColor, .systemOrange, .systemGreen, .systemPurple]
-        for (i, series) in data.series.enumerated() { draw(series, colours[i % colours.count], area, context) }
-        if let hovered, let series = data.series.first {
-            let point = place(series.x[hovered], series.y[hovered])
-            context.setStrokeColor(NSColor.secondaryLabelColor.cgColor)
-            context.setLineWidth(0.5)
-            context.strokeLineSegments(between: [CGPoint(x: point.x, y: area.minY), CGPoint(x: point.x, y: area.maxY)])
-            if point.y.isFinite {
-                context.setFillColor(NSColor.systemRed.cgColor)
-                context.fillEllipse(in: CGRect(x: point.x - 3, y: point.y - 3, width: 6, height: 6))
-            }
-        }
+        for series in data.series where series.isFlagged { draw(series, .tertiaryLabelColor, area, context) }
+        for (i, series) in data.series.filter({ !$0.isFlagged }).enumerated() { draw(series, colours[i % colours.count], area, context) }
+        drawMarkers(area, context)
         if let selected = selectedArea, selected.width > 2 {
             context.setFillColor(NSColor.controlAccentColor.withAlphaComponent(0.15).cgColor)
             context.fill(selected)
@@ -206,12 +340,19 @@ final class PlotView: NSView {
     private func draw(_ series: PlotData.Series, _ colour: NSColor, _ area: CGRect, _ context: CGContext) {
         let points = zip(series.x, series.y).map { place($0, $1) }
         if series.style == .points {
-            context.setFillColor(colour.withAlphaComponent(0.6).cgColor)
-            for point in points where area.insetBy(dx: -2, dy: -2).contains(point) {
+            context.setFillColor((series.isFlagged ? colour : colour.withAlphaComponent(0.6)).cgColor)
+            // Those falling on the same place are drawn once, as there may be millions
+            let visible = area.insetBy(dx: -2, dy: -2), columns = Int(visible.width * 2) + 1
+            var isTaken = [Bool](repeating: false, count: columns * (Int(visible.height * 2) + 1))
+            for point in points where visible.contains(point) {
+                let place = Int((point.y - visible.minY) * 2) * columns + Int((point.x - visible.minX) * 2)
+                if isTaken[place] { continue }
+                isTaken[place] = true
                 context.fillEllipse(in: CGRect(x: point.x - 1.5, y: point.y - 1.5, width: 3, height: 3))
             }
             return
         }
+        if let error = series.error { drawBand(series, error, colour, area, context) }
         context.setStrokeColor(colour.cgColor)
         context.setLineWidth(1)
         context.setLineJoin(.round)
@@ -235,20 +376,76 @@ final class PlotView: NSView {
         }
     }
 
+    /// Mean errors around the mean values, by the columns of the screen.
+    private func drawBand(_ series: PlotData.Series, _ error: [Double], _ colour: NSColor, _ area: CGRect, _ context: CGContext) {
+        var upper: [CGPoint] = [], lower: [CGPoint] = []
+        func finish() {
+            if upper.count > 1 {
+                context.addLines(between: upper + lower.reversed())
+                context.closePath()
+                context.fillPath()
+            }
+            (upper, lower) = ([], [])
+        }
+        context.setFillColor(colour.withAlphaComponent(0.2).cgColor)
+        var i = 0
+        while i < series.x.count {
+            let column = place(series.x[i], 0).x.rounded(.down)
+            var x = 0.0, y = 0.0, e = 0.0, count = 0.0
+            repeat {
+                if series.y[i].isFinite, error[i].isFinite { x += series.x[i]; y += series.y[i]; e += error[i]; count += 1 }
+                i += 1
+            } while i < series.x.count && place(series.x[i], 0).x.rounded(.down) == column
+            guard count > 0, column >= area.minX - 50, column <= area.maxX + 50 else {
+                if count == 0 { finish() }
+                continue
+            }
+            let high = place(x / count, (y + e) / count), low = place(x / count, (y - e) / count)
+            // On a logarithmic scale the lower limit may have no place
+            guard high.y.isFinite else { continue }
+            upper.append(high)
+            lower.append(CGPoint(x: high.x, y: low.y.isFinite ? low.y : (data.isInverted ? area.maxY : area.minY)))
+        }
+        finish()
+    }
+
+    private func drawMarkers(_ area: CGRect, _ context: CGContext) {
+        var last = -CGFloat.infinity
+        for marker in data.markers.sorted(by: { $0.x < $1.x }) {
+            let x = area.minX + xAxis.position(marker.x) * area.width
+            guard x >= area.minX, x <= area.maxX else { continue }
+            let colour = marker.isDimmed ? NSColor.secondaryLabelColor : NSColor.systemRed
+            context.setStrokeColor(colour.withAlphaComponent(0.6).cgColor)
+            context.setLineWidth(0.75)
+            context.setLineDash(phase: 0, lengths: [4, 3])
+            context.strokeLineSegments(between: [CGPoint(x: x, y: area.minY), CGPoint(x: x, y: area.maxY)])
+            context.setLineDash(phase: 0, lengths: [])
+            // Labels that would overlap wait for a closer look
+            guard x - last >= 12 else { continue }
+            last = x
+            let label = NSAttributedString(string: marker.label, attributes: [.font: Self.font, .foregroundColor: colour])
+            context.saveGState()
+            context.translateBy(x: x - 1, y: area.maxY - label.size().width - 3)
+            context.rotate(by: .pi / 2)
+            label.draw(at: .zero)
+            context.restoreGState()
+        }
+    }
+
     private func drawAxes(_ area: CGRect, _ context: CGContext) {
         let attributes: [NSAttributedString.Key: Any] = [.font: Self.font, .foregroundColor: NSColor.secondaryLabelColor]
         context.setLineWidth(0.5)
-        context.setStrokeColor(NSColor.labelColor.withAlphaComponent(0.12).cgColor)
+        context.setStrokeColor(NSColor.labelColor.withAlphaComponent(showsGrid ? 0.12 : 0.5).cgColor)
         for tick in xAxis.ticks(count: max(2, Int(area.width / 90))) {
             let x = area.minX + xAxis.position(tick.value) * area.width
-            context.strokeLineSegments(between: [CGPoint(x: x, y: area.minY), CGPoint(x: x, y: area.maxY)])
+            context.strokeLineSegments(between: [CGPoint(x: x, y: area.minY), CGPoint(x: x, y: showsGrid ? area.maxY : area.minY + 5)])
             let size = (tick.label as NSString).size(withAttributes: attributes)
             (tick.label as NSString).draw(at: CGPoint(x: min(x - size.width / 2, bounds.maxX - size.width - 2), y: area.minY - size.height - 2),
                                           withAttributes: attributes)
         }
         for tick in yAxis.ticks(count: max(2, Int(area.height / 27))) {
-            let y = area.minY + yAxis.position(tick.value) * area.height
-            context.strokeLineSegments(between: [CGPoint(x: area.minX, y: y), CGPoint(x: area.maxX, y: y)])
+            let y = area.minY + height(tick.value) * area.height
+            context.strokeLineSegments(between: [CGPoint(x: area.minX, y: y), CGPoint(x: showsGrid ? area.maxX : area.minX + 5, y: y)])
             let size = (tick.label as NSString).size(withAttributes: attributes)
             (tick.label as NSString).draw(at: CGPoint(x: area.minX - size.width - 4, y: y - size.height / 2), withAttributes: attributes)
         }

@@ -1,0 +1,472 @@
+import Foundation
+
+/// Data to be drawn as a graph.
+public struct Plot: Sendable {
+    public enum Style: Sendable { case line, steps, points }
+
+    public struct Series: Sendable {
+        public var x: [Double]
+        /// Not a number where undefined.
+        public var y: [Double]
+        public var error: [Double]?
+        /// Points the file marks as bad: shown dimmed, and not taken into account for the range.
+        public var isFlagged = false
+
+        init(x: [Double], y: [Double], error: [Double]? = nil) {
+            self.x = x
+            self.y = y
+            self.error = error?.count == y.count ? error : nil
+        }
+    }
+
+    public var kind: String
+    public var series: [Series]
+    public var style: Style = .line
+    public var xLabel: String
+    public var yLabel: String
+    public var invertedY = false
+    /// Set when the horizontal axis is one of wavelengths.
+    public var wavelengthUnit: String?
+    /// Whether the wavelengths are known to be the vacuum ones, and not those in the air.
+    public var isVacuum = false
+    /// Remarks on how the data were understood, shown under the graph.
+    public var notes: [String] = []
+
+    public var pointCount: Int { series.reduce(0) { $0 + $1.x.count } }
+
+    // MARK: Range
+
+    /// The values to show at first, if some are so far from the others that these would be lost next to them.
+    public var typicalRange: ClosedRange<Double>? {
+        let trusted = series.filter { !$0.isFlagged }.map { $0.y.filter(\.isFinite) }
+        guard let low = trusted.compactMap({ $0.min() }).min(), let high = trusted.compactMap({ $0.max() }).max(), low < high else { return nil }
+        var typical: (low: Double, high: Double)?
+        for y in trusted {
+            guard let range = style == .line ? Self.spectrumRange(y) : Self.pointRange(y) else { continue }
+            typical = (min(range.low, typical?.low ?? .infinity), max(range.high, typical?.high ?? -.infinity))
+        }
+        // Cut only what takes a good part of the graph from everything else
+        guard let range = typical, range.high > range.low, range.high - range.low < 0.6 * (high - low) else { return nil }
+        let bottom = max(low, range.low), top = min(high, range.high), margin = (top - bottom) * 0.05
+        return (bottom - margin)...(top + margin)
+    }
+
+    private static func pointRange(_ y: [Double]) -> (low: Double, high: Double)? {
+        guard y.count > 50 else { return nil }
+        let sorted = y.sorted()
+        let p1 = sorted[y.count / 100], p99 = sorted[y.count - 1 - y.count / 100]
+        let reach = (p99 - p1) * 5
+        return (max(sorted[0], p1 - reach), min(sorted[y.count - 1], p99 + reach))
+    }
+
+    /// The range of a spectrum without its spikes, and without the parts that are much noisier than
+    /// the rest, as are the ends of the sensitivity curve. Emission lines are neither, and stay whole.
+    private static func spectrumRange(_ y: [Double]) -> (low: Double, high: Double)? {
+        guard y.count >= 200 else { return nil }
+
+        // Differences of the neighbours show the noise alone, and their median ignores the lines
+        let length = max(20, y.count / 100)
+        let blocks = stride(from: 0, to: y.count - length / 2, by: length).map { $0..<min($0 + length, y.count) }
+        let noise = blocks.map { block -> Double in
+            let steps = block.dropFirst().map { abs(y[$0] - y[$0 - 1]) }.sorted()
+            return steps[steps.count / 2]
+        }
+        let typicalNoise = noise.sorted()[noise.count / 2]
+
+        let half = max(1, y.count / 16_000)
+        var low = Double.infinity, high = -Double.infinity
+        var window: [Double] = []
+        let isNoisy = noise.map { typicalNoise > 0 && $0 >= 8 * typicalNoise }
+        for (number, block) in blocks.enumerated() where !isNoisy[number] {
+            // A noisy part may end inside this block, but before the middle, or the median would have shown it
+            let start = number > 0 && isNoisy[number - 1] ? block.lowerBound + block.count / 2 + 1 : block.lowerBound
+            let end = number + 1 < blocks.count && isNoisy[number + 1] ? block.lowerBound + block.count / 2 - 1 : block.upperBound
+            let first = max(start, half), last = min(end, y.count - half)
+            guard first < last else { continue }
+            for i in first..<last {
+                window.replaceSubrange(0..., with: y[(i - half)...(i + half)])
+                window.sort()
+                low = min(low, window[half])
+                high = max(high, window[half])
+            }
+        }
+        guard high > low else { return nil }
+        let margin = (high - low) * 0.1
+        return (low - margin, high + margin)
+    }
+}
+
+// MARK: - Units
+
+enum Units {
+    private static let names: [String: String] = [
+        "angstrom": "Å", "angstroms": "Å", "a": "Å", "aa": "Å", "ang": "Å", "0.1nm": "Å", "0.1 nm": "Å",
+        "nm": "nm", "nanometer": "nm", "nanometers": "nm",
+        "um": "µm", "micron": "µm", "microns": "µm", "micrometer": "µm", "mum": "µm",
+        "m": "m", "cm": "cm", "mm": "mm", "kev": "keV", "ev": "eV", "hz": "Hz", "ghz": "GHz", "mhz": "MHz",
+    ]
+
+    static func wavelength(_ unit: String) -> String {
+        names[unit.trimmingCharacters(in: .whitespaces).lowercased()] ?? unit
+    }
+
+    static func isSpectral(_ unit: String) -> Bool {
+        names[unit.trimmingCharacters(in: .whitespaces).lowercased()] != nil
+    }
+
+    /// The unit a column says it is in by the end of its name: wave_nm, lambda(um)
+    static func fromName(_ name: String) -> String? {
+        guard let suffix = normalizeName(name).split(separator: "_").dropFirst().last else { return nil }
+        return names[String(suffix)]
+    }
+
+    /// The likely unit of wavelengths with none declared.
+    static func guess(_ values: [Double]) -> String? {
+        let finite = values.filter { $0.isFinite && $0 > 0 }
+        guard !finite.isEmpty else { return nil }
+        let middle = finite.sorted()[finite.count / 2]
+        if middle < 1e-3 { return "m" }
+        if middle < 50 { return "µm" }
+        return "Å"
+    }
+
+    static func pretty(_ unit: String) -> String {
+        unit.replacingOccurrences(of: "Angstrom", with: "Å", options: .caseInsensitive)
+            .replacingOccurrences(of: "**", with: "^")
+    }
+}
+
+// MARK: - Extraction
+
+extension FITSFile {
+    private static let waveNames = [
+        "wavelength", "wave", "lambda", "lam", "wl", "wavelength_air", "wavelength_vac", "wave_air", "wave_vac",
+        "awav", "angstrom", "ang",
+    ]
+    private static let logWaveNames = ["loglam", "log_lambda", "log_wave"]
+    private static let fluxNames = [
+        "flux", "flx", "f_lambda", "flambda", "flux_density", "fluxcal", "flux_cal", "flux_reduced", "flux_norm",
+        "norm_flux", "normalized_flux", "normalised_flux", "norm", "normalized", "normalised", "spec", "spectrum",
+        "intensity", "net", "counts", "f",
+    ]
+    private static let errorNames = [
+        "flux_error", "flux_err", "fluxerror", "fluxerr", "err_flux", "eflux", "e_flux", "err_reduced", "error",
+        "err", "stat_err", "sigma", "uncertainty", "noise", "err_norm",
+    ]
+    private static let timeNames = ["time", "bjd", "hjd", "jd", "mjd", "btjd", "barytime", "tmid"]
+    private static let brightnessNames = [
+        "pdcsap_flux", "kspsap_flux", "det_flux", "sap_flux", "flux", "rate", "mag", "magnitude", "counts",
+    ]
+
+    /// Enough for any real spectrum or light curve, and fast enough to read.
+    private static let maxPoints = 2_000_000
+    private static let maxSeries = 200
+
+    /// The graph to show for an HDU, or nil when it is not a spectrum or a light curve.
+    public func plot(for hdu: FITSHDU) -> Plot? {
+        guard hdu.hasData else { return nil }
+        let plot: Plot?
+        switch hdu.content {
+        case .image(let axes, _): plot = try? imagePlot(hdu, axes: axes)
+        case .table(let rows, let columns): plot = try? tablePlot(hdu, rows: rows, columns: columns)
+        }
+        guard var plot = plot else { return nil }
+
+        plot.series = plot.series.map(Self.cleaned).filter { series in
+            let count = series.y.lazy.filter(\.isFinite).prefix(2).count
+            return count > 1 || series.isFlagged && count > 0
+        }
+        return plot.series.isEmpty ? nil : plot
+    }
+
+    /// Drops points with no place on the axis, and the zeros padding the ends of a spectrum.
+    private static func cleaned(_ series: Plot.Series) -> Plot.Series {
+        var range = series.y.startIndex..<min(series.x.count, series.y.count)
+        if let first = series.y.firstIndex(where: { $0 != 0 && $0.isFinite }),
+           let last = series.y.lastIndex(where: { $0 != 0 && $0.isFinite }), first < last {
+            range = first..<min(last + 1, range.upperBound)
+        }
+        let good = range.filter { series.x[$0].isFinite }
+        var result = Plot.Series(x: good.map { series.x[$0] }, y: good.map { series.y[$0] },
+                                 error: series.error.map { error in good.map { error[$0] } })
+        result.isFlagged = series.isFlagged
+        return result
+    }
+
+    // MARK: Images
+
+    private func imagePlot(_ hdu: FITSHDU, axes: [Int]) throws -> Plot? {
+        // Axes of one pixel carry no data
+        let long = axes.indices.filter { axes[$0] > 1 }
+        guard let main = long.first else { return nil }
+        let start = [Int](repeating: 1, count: axes.count)
+
+        func row(_ index: Int) throws -> [Double] {
+            var start = start
+            if long.count > 1 { start[long[1]] = index + 1 }
+            return try readPixels(hdu, start: start, count: min(axes[main], Self.maxPoints))
+        }
+
+        let fluxLabel = Self.label("Flux", unit: hdu.header.string("BUNIT"))
+
+        if long.count == 1 {
+            let flux = try row(0)
+            return axisPlot(hdu, axis: main + 1, rows: [flux], label: fluxLabel)
+        }
+
+        guard main == 0 else { return nil }
+        let nx = axes[0], ny = axes[long[1]]
+        let header = hdu.header
+        let wat0 = header.irafAttributes(0).lowercased()
+        let isMultispec = (header.string("CTYPE1") ?? "").uppercased().hasPrefix("MULTISPE")
+            || wat0.contains("multispec") || wat0.contains("equispec") || header.string("APNUM2") != nil
+
+        if isMultispec {
+            let rows = try (0..<min(ny, Self.maxSeries)).map(row)
+            let solutions = IRAFMultispec.parse(header.irafAttributes(2))
+            guard !solutions.isEmpty else {
+                return axisPlot(hdu, axis: 1, rows: rows, label: fluxLabel)
+            }
+            var approximate = false
+            let series = rows.enumerated().map { i, flux -> Plot.Series in
+                guard let solution = solutions[i + 1] else { return Plot.Series(x: [], y: []) }
+                approximate = approximate || !solution.isExact
+                return Plot.Series(x: (0..<flux.count).map { solution.wavelength(pixel: Double($0 + 1)) }, y: flux)
+            }
+            let attributes = header.irafAttributes(1).lowercased()
+            let unit = header.string("CUNIT1").map(Units.wavelength)
+                ?? (attributes.contains("angstrom") ? "Å" : nil)
+            var plot = wavelengthPlot(series, unit: unit, label: fluxLabel)
+            if ny > 1 { plot.notes.insert("\(ny) spectra", at: 0) }
+            if approximate { plot.notes.append("wavelength function not supported, linear approximation used") }
+            return plot
+        }
+
+        // A few versions of one spectrum above another: the spectrum proper comes first,
+        // followed by its error, continuum, mask... in an order that depends on the survey
+        if ny <= 12 || (long.count == 2 && nx >= 100 * ny && ny <= 50), nx >= 20 * ny, hasSpectralAxis(hdu) {
+            var plot = axisPlot(hdu, axis: 1, rows: [try row(0)], label: fluxLabel)
+            plot?.notes.insert("row 1 of \(ny)", at: 0)
+            return plot
+        }
+
+        // No axis in the header, but rows (or columns) of wavelength, flux and its error
+        guard long.count == 2, header.string("CRVAL1") == nil else { return nil }
+        var vectors: [[Double]] = []
+        if (2...3).contains(ny), nx >= 20 {
+            vectors = try (0..<ny).map(row)
+        } else if (2...3).contains(nx), ny >= 20, ny * nx <= Self.maxPoints {
+            let all = try readPixels(hdu, start: start, count: nx * ny)
+            vectors = (0..<nx).map { column in (0..<ny).map { all[$0 * nx + column] } }
+        }
+        guard vectors.count >= 2, Self.isIncreasing(vectors[0]) else { return nil }
+        return wavelengthPlot([Plot.Series(x: vectors[0], y: vectors[1], error: vectors.count > 2 ? vectors[2] : nil)],
+                              unit: nil, label: fluxLabel)
+    }
+
+    private static func isIncreasing(_ values: [Double]) -> Bool {
+        values.allSatisfy { $0.isFinite && $0 > 0 } && zip(values, values.dropFirst()).allSatisfy { $0 < $1 }
+    }
+
+    private func hasSpectralAxis(_ hdu: FITSHDU) -> Bool {
+        if companionWavelengths(hdu) != nil { return true }
+        return SpectralAxis(hdu.header, axis: 1)?.isSpectral == true
+            || inheritedAxis(hdu)?.isSpectral == true
+    }
+
+    /// The axis given in a primary header with no data of its own, for extensions that lack one.
+    private func inheritedAxis(_ hdu: FITSHDU) -> SpectralAxis? {
+        guard hdu.index > 0, let primary = hdus.first, !primary.hasData, hdu.header.string("CRVAL1") == nil else { return nil }
+        return SpectralAxis(primary.header, axis: 1)
+    }
+
+    /// Wavelengths kept in an extension next to the flux: FLUX and WAVELENGTH, B_FLUX and B_WAVELENGTH...
+    private func companionWavelengths(_ hdu: FITSHDU) -> FITSHDU? {
+        guard let name = hdu.header.string("EXTNAME")?.uppercased(), name.contains("FLUX"),
+              case .image(let axes, _) = hdu.content else { return nil }
+        let wanted = ["WAVELENGTH", "WAVE", "LAMBDA"].map { name.replacingOccurrences(of: "FLUX", with: $0) }
+        return hdus.first {
+            guard let other = $0.header.string("EXTNAME")?.uppercased(), wanted.contains(other),
+                  case .image(let otherAxes, _) = $0.content else { return false }
+            return otherAxes == [axes[0]]
+        }
+    }
+
+    private func axisPlot(_ hdu: FITSHDU, axis: Int, rows: [[Double]], label: String) -> Plot? {
+        if let companion = companionWavelengths(hdu),
+           let wave = try? readPixels(companion, start: [1], count: rows[0].count) {
+            return wavelengthPlot(rows.map { Plot.Series(x: wave, y: $0) },
+                                  unit: companion.header.string("BUNIT").map(Units.wavelength), label: label,
+                                  isVacuum: Self.isVacuum(hdu.header))
+        }
+        guard let solution = SpectralAxis(hdu.header, axis: axis) ?? inheritedAxis(hdu) else {
+            return Plot(kind: "1D data", series: rows.map { Plot.Series(x: (0..<$0.count).map { Double($0 + 1) }, y: $0) },
+                        xLabel: "Pixel", yLabel: label)
+        }
+        let series = rows.map { Plot.Series(x: (0..<$0.count).map { solution.value(pixel: Double($0 + 1)) }, y: $0) }
+        guard solution.isSpectral else {
+            return Plot(kind: "1D data", series: series,
+                        xLabel: Self.label(solution.name ?? "Axis \(axis)", unit: solution.unit), yLabel: label)
+        }
+        return wavelengthPlot(series, unit: solution.unit, label: label, name: solution.quantity,
+                              isVacuum: solution.isVacuum || Self.isVacuum(hdu.header))
+    }
+
+    private func wavelengthPlot(_ series: [Plot.Series], unit: String?, label: String,
+                                name: String = "Wavelength", isVacuum: Bool = false) -> Plot {
+        var plot = Plot(kind: "Spectrum", series: series, xLabel: name, yLabel: label)
+        plot.isVacuum = isVacuum
+        if name == "Wavelength" { plot.wavelengthUnit = unit ?? Units.guess(series.first?.x ?? []) }
+        if let unit = unit {
+            plot.xLabel = Self.label(name, unit: unit)
+        } else if name == "Wavelength", let guess = Units.guess(series.first?.x ?? []) {
+            plot.xLabel = Self.label(name, unit: guess)
+            plot.notes.append("no wavelength unit given, assumed \(guess)")
+        }
+        return plot
+    }
+
+    private static func isVacuum(_ header: FITSHeader) -> Bool {
+        header.double("VACUUM") == 1 || header.string("VACUUM") == "T"
+            || (header.string("AIRORVAC") ?? "").lowercased().hasPrefix("vac")
+    }
+
+    private static func label(_ name: String, unit: String?) -> String {
+        guard let unit = unit, !unit.isEmpty else { return name }
+        return "\(name), \(Units.pretty(unit))"
+    }
+
+    // MARK: Tables
+
+    private func tablePlot(_ hdu: FITSHDU, rows: Int, columns: [FITSColumn]) throws -> Plot? {
+        let numeric = columns.filter { $0.isNumeric && ($0.repeatCount > 0 || $0.isVariableLength) }
+
+        func find(_ names: [String], in columns: [FITSColumn]) -> FITSColumn? {
+            for name in names {
+                if let column = columns.first(where: { $0.normalizedName == name }) { return column }
+            }
+            return nil
+        }
+
+        let isPHA = (hdu.header.string("HDUCLAS1") ?? hdu.name ?? "").uppercased().hasPrefix("SPECTRUM")
+        if isPHA, let channel = find(["channel", "pi", "pha"], in: numeric),
+           let counts = find(["rate", "counts", "flux"], in: numeric) {
+            let errors = find(["stat_err", "error"], in: numeric)
+            let series = try tableSeries(hdu, rows: rows, x: channel, y: counts, error: errors)
+            return Plot(kind: "X-ray spectrum", series: series, style: .steps, xLabel: "Channel",
+                        yLabel: Self.label(counts.name, unit: counts.unit))
+        }
+
+        if let low = find(["energ_lo"], in: numeric), let area = find(["specresp"], in: numeric) {
+            let series = try tableSeries(hdu, rows: rows, x: low, y: area, error: nil)
+            return Plot(kind: "Effective area", series: series, style: .steps,
+                        xLabel: Self.label("Energy", unit: low.unit), yLabel: Self.label(area.name, unit: area.unit))
+        }
+
+        let logWave = find(Self.logWaveNames, in: numeric)
+        let wave = find(Self.waveNames, in: numeric) ?? (logWave != nil ? nil : numeric.first {
+            $0.normalizedName.hasPrefix("wave") || $0.normalizedName.hasPrefix("lambda")
+        })
+        if let x = wave ?? logWave {
+            let flux = find(Self.fluxNames, in: numeric) ?? numeric.first {
+                let name = $0.normalizedName
+                return name.contains("flux") && !["err", "ivar", "var", "mask", "qual", "sig"].contains(where: name.contains)
+            }
+            guard let flux = flux, flux.index != x.index else { return nil }
+            let error = find(Self.errorNames, in: numeric)
+            let ivar = error == nil ? find(["ivar", "inverse_variance"], in: numeric) : nil
+
+            var series = try tableSeries(hdu, rows: rows, x: x, y: flux, error: error ?? ivar)
+            var unit = x.unit.map(Units.wavelength) ?? Units.fromName(x.name)
+            if wave == nil {
+                series = series.map { Plot.Series(x: $0.x.map { pow(10, $0) }, y: $0.y, error: $0.error) }
+                // The unit, if any, is that of a logarithm: "log10(Angstrom)"
+                unit = "Å"
+            }
+            if ivar != nil {
+                series = series.map {
+                    Plot.Series(x: $0.x, y: $0.y, error: $0.error?.map { $0 > 0 ? 1 / $0.squareRoot() : .nan })
+                }
+            }
+            var plot = wavelengthPlot(series, unit: unit, label: Self.label(flux.name, unit: flux.unit),
+                                      // Logarithms are the SDSS way, and its wavelengths are vacuum ones
+                                      isVacuum: wave == nil || x.normalizedName.contains("vac") || Self.isVacuum(hdu.header))
+            if series.count > 1 { plot.notes.insert("\(rows) spectra", at: 0) }
+            return plot
+        }
+
+        let scalars = numeric.filter { $0.repeatCount == 1 }
+        if let time = find(Self.timeNames, in: scalars), let flux = find(Self.brightnessNames, in: scalars) {
+            let error = find(["\(flux.normalizedName)_err", "\(flux.normalizedName)err", "error", "err", "\(flux.normalizedName)_error"], in: scalars)
+            let series = try tableSeries(hdu, rows: rows, x: time, y: flux, error: error)
+            var plot = Plot(kind: "Light curve", series: series, style: .points,
+                            xLabel: Self.label(time.name, unit: time.unit), yLabel: Self.label(flux.name, unit: flux.unit),
+                            invertedY: flux.normalizedName.hasPrefix("mag"))
+            if let quality = find(["quality", "sap_quality"], in: scalars), let all = series.first {
+                separateFlagged(&plot, all, flags: try readColumn(quality, of: hdu, count: all.y.count))
+            }
+            return plot
+        }
+        return nil
+    }
+
+    /// Splits a light curve into good and bad points, by the flags of Kepler and TESS: zero is good.
+    private func separateFlagged(_ plot: inout Plot, _ series: Plot.Series, flags: [Double]) {
+        let measured = series.y.indices.filter { series.x[$0].isFinite && series.y[$0].isFinite }
+        let bad = measured.filter { flags[$0] != 0 }
+        // With most of the points flagged the column must mean something else
+        guard !bad.isEmpty, bad.count * 2 < measured.count else { return }
+
+        func part(_ indices: [Int]) -> Plot.Series {
+            Plot.Series(x: indices.map { series.x[$0] }, y: indices.map { series.y[$0] },
+                        error: series.error.map { error in indices.map { error[$0] } })
+        }
+        var flagged = part(bad)
+        flagged.isFlagged = true
+        plot.series = [flagged, part(measured.filter { flags[$0] == 0 })]
+        plot.notes.append("\(bad.count) points with quality flags are dimmed")
+    }
+
+    /// Either one series from scalar cells, or one per row from cells holding whole arrays.
+    private func tableSeries(_ hdu: FITSHDU, rows: Int, x: FITSColumn, y: FITSColumn,
+                             error: FITSColumn?) throws -> [Plot.Series] {
+        if y.repeatCount == 1 {
+            guard x.repeatCount == 1 else { return [] }
+            let count = min(rows, Self.maxPoints)
+            return [Plot.Series(x: try readColumn(x, of: hdu, count: count),
+                                y: try readColumn(y, of: hdu, count: count),
+                                error: try error.flatMap { $0.repeatCount == 1 ? try readColumn($0, of: hdu, count: count) : nil })]
+        }
+
+        // IUE and alike: the first wavelength and its step instead of an array
+        let step = x.repeatCount != 1 ? nil : tableColumn(hdu, ["deltaw", "delta_w", "step"])
+        var points = 0
+        var result: [Plot.Series] = []
+        for row in 0..<min(rows, Self.maxSeries) {
+            let count = try cellLength(y, of: hdu, row: row)
+            points += count
+            guard points <= Self.maxPoints else { break }
+            let wave: [Double]
+            if x.repeatCount == 1 {
+                guard let step = step else { return [] }
+                let first = try readColumn(x, of: hdu, row: row, count: 1)[0]
+                let delta = try readColumn(step, of: hdu, row: row, count: 1)[0]
+                wave = (0..<count).map { first + Double($0) * delta }
+            } else {
+                guard try cellLength(x, of: hdu, row: row) == count else { continue }
+                wave = try readColumn(x, of: hdu, row: row, count: count)
+            }
+            var errors: [Double]?
+            if let error = error, try cellLength(error, of: hdu, row: row) == count {
+                errors = try readColumn(error, of: hdu, row: row, count: count)
+            }
+            result.append(Plot.Series(x: wave, y: try readColumn(y, of: hdu, row: row, count: count), error: errors))
+        }
+        return result
+    }
+
+    private func tableColumn(_ hdu: FITSHDU, _ names: [String]) -> FITSColumn? {
+        guard case .table(_, let columns) = hdu.content else { return nil }
+        return columns.first { names.contains($0.normalizedName) && $0.isNumeric && $0.repeatCount == 1 }
+    }
+}

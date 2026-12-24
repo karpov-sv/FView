@@ -50,6 +50,8 @@ final class ImageCanvas: MTKView {
     private var marked: CGPoint?
     private var lineDrag: LineDrag?
     private var circleDrag: CircleDrag?
+    /// The box to zoom into, in the view.
+    private var zoomDrag: (start: CGPoint, end: CGPoint)?
     private let lineLayer = CAShapeLayer(), markLayer = CAShapeLayer()
 
     private enum LineDrag {
@@ -206,6 +208,7 @@ final class ImageCanvas: MTKView {
                 }
             }
         }
+        if let zoomBox { path.addRect(zoomBox) }
         if let marked {
             let at = viewPoint(marked)
             mark.addEllipse(in: CGRect(x: at.x - 5, y: at.y - 5, width: 10, height: 10))
@@ -215,6 +218,25 @@ final class ImageCanvas: MTKView {
         lineLayer.path = path
         markLayer.path = mark
         CATransaction.commit()
+    }
+
+    private var zoomBox: CGRect? {
+        guard let drag = zoomDrag else { return nil }
+        let box = CGRect(x: min(drag.start.x, drag.end.x), y: min(drag.start.y, drag.end.y),
+                         width: abs(drag.end.x - drag.start.x), height: abs(drag.end.y - drag.start.y)).intersection(bounds)
+        // Anything smaller is a click
+        return max(box.width, box.height) > 5 ? box : nil
+    }
+
+    private func endZoomDrag() {
+        guard zoomDrag != nil else { return }
+        let box = zoomBox
+        zoomDrag = nil
+        placeCuts()
+        guard let box else { return }
+        let middle = imagePoint(CGPoint(x: box.midX, y: box.midY))
+        setScale(scale * min(bounds.width / max(box.width, 1), bounds.height / max(box.height, 1)), around: CGPoint(x: box.midX, y: box.midY))
+        move(to: middle)
     }
 
     private func beginLineDrag(_ at: CGPoint) {
@@ -330,6 +352,7 @@ final class ImageCanvas: MTKView {
     }
 
     override func mouseUp(with event: NSEvent) {
+        endZoomDrag()
         endCircleDrag()
         guard lineDrag != nil else { return }
         lineDrag = nil
@@ -451,6 +474,7 @@ final class ImageCanvas: MTKView {
         if event.clickCount == 2 { zoomToFit() }
         switch tool {
         case .pan: grabbed = imagePoint(location(event))
+        case .zoom: zoomDrag = (location(event), location(event))
         case .line: beginLineDrag(location(event))
         case .radial: beginCircleDrag(event)
         }
@@ -458,6 +482,12 @@ final class ImageCanvas: MTKView {
 
     /// Keeps the grabbed point under the pointer.
     override func mouseDragged(with event: NSEvent) {
+        if zoomDrag != nil {
+            zoomDrag?.end = location(event)
+            placeCuts()
+            point(event)
+            return
+        }
         if lineDrag != nil || circleDrag != nil {
             continueLineDrag(event)
             continueCircleDrag(event)

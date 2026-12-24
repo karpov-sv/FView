@@ -38,6 +38,8 @@ public struct FITSColumn: Sendable {
         [TBYTE, TSBYTE, TSHORT, TUSHORT, TINT, TUINT, TLONG, TULONG,
          TLONGLONG, TULONGLONG, TFLOAT, TDOUBLE].contains(abs(typeCode))
     }
+
+    var normalizedName: String { normalizeName(name) }
 }
 
 public struct FITSHDU: Sendable {

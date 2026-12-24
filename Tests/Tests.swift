@@ -163,6 +163,271 @@ final class Tests: XCTestCase {
         XCTAssertEqual(SkyCoordinates.sexagesimal(23.999999999, digits: 2, wrap: 24), "00:00:00.00")
     }
 
+    // MARK: Spectra and light curves
+
+    private func table(_ fptr: UnsafeMutablePointer<fitsfile>, _ columns: [(name: String, format: String, unit: String, values: [Double])],
+                       rows: Int, name: String = "DATA", _ status: inout Int32) {
+        func pointers(_ strings: [String]) -> [UnsafeMutablePointer<CChar>?] { strings.map { strdup($0) } }
+        var names = pointers(columns.map(\.name)), formats = pointers(columns.map(\.format)), units = pointers(columns.map(\.unit))
+        ffcrtb(fptr, BINARY_TBL, Int64(rows), Int32(columns.count), &names, &formats, &units, name, &status)
+        for (i, column) in columns.enumerated() {
+            var values = column.values
+            ffpcld(fptr, Int32(i + 1), 1, 1, Int64(values.count), &values, &status)
+        }
+        for pointer in names + formats + units { free(pointer) }
+    }
+
+    private func plot(_ url: URL, hdu: Int = 0) throws -> Plot? {
+        let file = try FITSFile(url: url)
+        return file.plot(for: file.hdus[hdu])
+    }
+
+    private let flux = (0..<100).map { 1 + Double($0 % 7) }
+
+    func testLinearAxis() throws {
+        let url = try write { self.image($0, [100], self.flux, ["CRVAL1  = 5000.0", "CDELT1  = 2.0", "CRPIX1  = 11.0", "CUNIT1  = 'Angstrom'"], &$1) }
+        let plot = try XCTUnwrap(self.plot(url))
+        XCTAssertEqual(plot.series[0].x[10], 5000)
+        XCTAssertEqual(plot.series[0].x[11], 5002)
+        XCTAssertEqual(plot.series[0].y, flux)
+        XCTAssertEqual(plot.xLabel, "Wavelength, Å")
+        XCTAssertTrue(plot.notes.isEmpty)
+    }
+
+    func testLogarithmicAxes() throws {
+        let iraf = try write("a.fits") { self.image($0, [100], self.flux, ["CRVAL1  = 3.6", "CD1_1   = 0.0001", "DC-FLAG = 1"], &$1) }
+        XCTAssertEqual(try XCTUnwrap(self.plot(iraf)).series[0].x[99], pow(10, 3.6099), accuracy: 1e-6)
+
+        let standard = try write("b.fits") { self.image($0, [100], self.flux, ["CTYPE1  = 'WAVE-LOG'", "CRVAL1  = 5000.0", "CDELT1  = 1.0"], &$1) }
+        XCTAssertEqual(try XCTUnwrap(self.plot(standard)).series[0].x[50], 5000 * exp(50 / 5000.0), accuracy: 1e-6)
+
+        let sdss = try write("c.fits") { self.image($0, [100, 5], (0..<5).flatMap { _ in self.flux }, ["COEFF0  = 3.58", "COEFF1  = 0.0001"], &$1) }
+        let plot = try XCTUnwrap(self.plot(sdss))
+        XCTAssertEqual(plot.series.count, 1)
+        XCTAssertEqual(plot.series[0].x[0], pow(10, 3.58), accuracy: 1e-6)
+    }
+
+    func testNoAxis() throws {
+        let url = try write { self.image($0, [100], self.flux, [], &$1) }
+        let plot = try XCTUnwrap(self.plot(url))
+        XCTAssertEqual(plot.xLabel, "Pixel")
+        XCTAssertEqual(plot.series[0].x.first, 1)
+    }
+
+    func testRowsOfWavelengthAndFlux() throws {
+        let wave = (0..<100).map { 4000 + Double($0) }
+        let url = try write { self.image($0, [100, 3], wave + self.flux + self.flux, [], &$1) }
+        let plot = try XCTUnwrap(self.plot(url))
+        XCTAssertEqual(plot.series[0].x, wave)
+        XCTAssertEqual(plot.series[0].error, flux)
+    }
+
+    func testMultispec() throws {
+        // The second order is a Chebyshev polynomial from 6000 to 6200, its text split between records inside a word
+        let text = "wtype=multispec spec1 = \"1 1 0 5000. 2. 100 0. 1. 2.\" spec2 = \"2 2 2 6000. 2. 100 0. 1. 2. 1. 0. 1 2 1. 100. 6100. 100.\""
+        let characters = Array(text)
+        let cards = stride(from: 0, to: characters.count, by: 68).enumerated().map { i, start -> String in
+            let part = String(characters[start..<min(start + 68, characters.count)])
+            return String(format: "WAT2_%03d= '", i + 1) + part + "'"
+        }
+        let url = try write {
+            self.image($0, [100, 2], self.flux + self.flux, ["CTYPE1  = 'MULTISPE'", "WAT1_001= 'wtype=multispec label=Wavelength units=angstroms'"] + cards, &$1)
+        }
+        let plot = try XCTUnwrap(self.plot(url))
+        XCTAssertEqual(plot.series.count, 2)
+        XCTAssertEqual(plot.series[0].x[1], 5002)
+        XCTAssertEqual(plot.series[1].x[0], 6000, accuracy: 1e-6)
+        XCTAssertEqual(plot.series[1].x[99], 6200, accuracy: 1e-6)
+        XCTAssertEqual(plot.xLabel, "Wavelength, Å")
+    }
+
+    func testCompanionWavelengths() throws {
+        let wave = (0..<100).map { 4000 + Double($0 * $0) }
+        let url = try write {
+            self.image($0, [], [], [], &$1)
+            self.image($0, [100], wave, ["EXTNAME = 'B_WAVELENGTH'"], &$1)
+            self.image($0, [100], self.flux, ["EXTNAME = 'B_FLUX'"], &$1)
+        }
+        XCTAssertEqual(try XCTUnwrap(self.plot(url, hdu: 2)).series[0].x, wave)
+    }
+
+    func testAxisInversion() throws {
+        for cards in [["CTYPE1  = 'WAVE'", "CRVAL1  = 4000.0"], ["CTYPE1  = 'WAVE-LOG'", "CRVAL1  = 4000.0"], ["DC-FLAG = 1", "CRVAL1  = 3.6", "CDELT1  = 0.001"]] {
+            let url = try write(UUID().uuidString) { self.image($0, [100], self.flux, ["CRPIX1  = 5.0"] + (cards.count < 3 ? ["CDELT1  = 2.0"] : []) + cards, &$1) }
+            let axis = try XCTUnwrap(SpectralAxis(FITSFile(url: url).hdus[0].header, axis: 1))
+            XCTAssertEqual(axis.pixel(value: axis.value(pixel: 42)), 42, accuracy: 1e-6)
+        }
+    }
+
+    func testImagesAreNotSpectra() throws {
+        let url = try write { self.image($0, [100, 100], (0..<10_000).map(Double.init), ["CTYPE1  = 'RA---TAN'", "CRVAL1  = 10.0", "CDELT1  = 0.1"], &$1) }
+        XCTAssertNil(try plot(url))
+    }
+
+    func testTableColumns() throws {
+        let logs = (0..<100).map { 3.6 + Double($0) * 1e-4 }
+        let url = try write {
+            self.table($0, [("flux", "E", "", self.flux), ("loglam", "D", "", logs), ("ivar", "E", "", [0] + [Double](repeating: 4, count: 99))], rows: 100, &$1)
+        }
+        let series = try XCTUnwrap(self.plot(url, hdu: 1)).series[0]
+        XCTAssertEqual(series.x[0], pow(10, 3.6), accuracy: 1e-6)
+        XCTAssertEqual(series.error?[1], 0.5)
+        XCTAssertEqual(series.error?[0].isNaN, true)
+    }
+
+    func testTableOfArrays() throws {
+        let wave = (0..<100).map { 300 + Double($0) }
+        let url = try write {
+            self.table($0, [("WAVE", "100D", "nm", wave + wave), ("FLUX", "100D", "", self.flux + self.flux), ("ERR", "100D", "", self.flux + self.flux)], rows: 2, &$1)
+        }
+        let plot = try XCTUnwrap(self.plot(url, hdu: 1))
+        XCTAssertEqual(plot.series.count, 2)
+        XCTAssertEqual(plot.series[1].x, wave)
+        XCTAssertEqual(plot.series[1].error, flux)
+        XCTAssertEqual(plot.xLabel, "Wavelength, nm")
+    }
+
+    func testXRayAndLightCurve() throws {
+        let index = (0..<100).map(Double.init)
+        let url = try write {
+            self.table($0, [("CHANNEL", "J", "", index), ("COUNTS", "J", "count", self.flux)], rows: 100, name: "SPECTRUM", &$1)
+            self.table($0, [("TIME", "D", "s", index), ("RATE", "E", "", self.flux)], rows: 100, name: "RATE", &$1)
+            self.table($0, [("RA", "D", "deg", index), ("FLUX", "E", "", self.flux)], rows: 100, name: "CATALOG", &$1)
+        }
+        XCTAssertEqual(try plot(url, hdu: 1)?.kind, "X-ray spectrum")
+        XCTAssertEqual(try plot(url, hdu: 2)?.kind, "Light curve")
+        XCTAssertNil(try plot(url, hdu: 3))
+    }
+
+    func testQualityFlags() throws {
+        let time = (0..<100).map(Double.init)
+        let flags = time.map { $0 < 10 ? 8.0 : 0 }, values = zip(flux, flags).map { $1 > 0 ? 1000 : $0 }
+        let url = try write {
+            self.table($0, [("TIME", "D", "d", time), ("FLUX", "E", "", values), ("QUALITY", "J", "", flags)], rows: 100, &$1)
+            self.table($0, [("TIME", "D", "d", time), ("FLUX", "E", "", values), ("QUALITY", "J", "", flags.map { 8 - $0 })], rows: 100, &$1)
+        }
+        let plot = try XCTUnwrap(self.plot(url, hdu: 1))
+        XCTAssertEqual(plot.series.map(\.isFlagged), [true, false])
+        XCTAssertEqual(plot.series.map(\.x.count), [10, 90])
+        // Mostly non-zero: not flags of bad data
+        XCTAssertEqual(try self.plot(url, hdu: 2)?.series.count, 1)
+    }
+
+    func testGapsAndPadding() throws {
+        // Undefined points stay to break the line, zeros at the ends do not
+        var values = [0, 0, 0] + flux + [0, 0]
+        values[50] = .nan
+        let series = try XCTUnwrap(self.plot(write { self.image($0, [105], values, [], &$1) })).series[0]
+        XCTAssertEqual(series.x.count, 100)
+        XCTAssertEqual(series.x.first, 4)
+        XCTAssertEqual(series.y.indices.filter { series.y[$0].isNaN }, [47])
+    }
+
+    func testRangeKeepsLinesAndDropsSpikesAndNoise() throws {
+        var y = (0..<4000).map { 1 + 0.01 * sin(Double($0) * 1.7) }
+        XCTAssertNil(Plot(kind: "", series: [.init(x: y, y: y)], xLabel: "", yLabel: "").typicalRange)
+        for i in 0..<21 { y[2000 + i] += 20 * exp(-pow(Double(i - 10) / 3, 2)) }
+        // Neither of these ends at the edge of a block
+        for i in Array(0..<200) + Array(3790..<4000) { y[i] = i % 2 == 0 ? 500 : -500 }
+        y[3000] = 1e4
+        y[3500] = .nan
+        let range = try XCTUnwrap(Plot(kind: "", series: [.init(x: y, y: y)], xLabel: "", yLabel: "").typicalRange)
+        XCTAssertTrue(range.contains(21) && range.contains(0.9))
+        XCTAssertLessThan(range.upperBound, 30)
+        XCTAssertGreaterThan(range.lowerBound, -5)
+    }
+
+    func testSpectralLines() throws {
+        let hydrogen = try XCTUnwrap(SpectralLines.all.first { $0.name == "H" })
+        func alpha(_ unit: String, _ isVacuum: Bool, _ z: Double) -> Double? {
+            hydrogen.positions(unit: unit, isVacuum: isVacuum, redshift: z)?.first { $0.label == "Hα" }?.position
+        }
+        XCTAssertEqual(try XCTUnwrap(alpha("Å", false, 0)), 6562.79, accuracy: 1e-6)
+        XCTAssertEqual(try XCTUnwrap(alpha("Å", true, 0)), 6564.60, accuracy: 0.01)
+        XCTAssertEqual(try XCTUnwrap(alpha("nm", false, 1)), 1312.558, accuracy: 1e-6)
+        XCTAssertNil(alpha("keV", false, 0))
+        // The sky stays where it is
+        let sky = try XCTUnwrap(SpectralLines.all.first(where: \.isSky))
+        XCTAssertEqual(sky.positions(unit: "Å", isVacuum: false, redshift: 1)?.first?.position, 4358.34)
+        XCTAssertEqual(SpectralLines.all.map(\.lines.count), [19, 17, 27, 19, 11])
+    }
+
+    // MARK: Line fits
+
+    /// The same noise every time, of about a unit scatter.
+    private func noise(_ count: Int) -> [Double] {
+        var state: UInt64 = 42
+        return (0..<count).map { _ in
+            (0..<12).reduce(-6.0) { sum, _ in
+                state = state &* 6364136223846793005 &+ 1442695040888963407
+                return sum + Double(state >> 33) / Double(1 << 31)
+            }
+        }
+    }
+
+    private func spectrum(_ x: [Double], _ shape: LineFit.Shape, height: Double, center: Double, fwhm: Double, noise level: Double,
+                          continuum: (Double) -> Double) -> [Double] {
+        let noise = noise(x.count)
+        return x.indices.map { (i: Int) -> Double in
+            let line = height * shape.value((x[i] - center) / fwhm)
+            return continuum(x[i]) + line + level * noise[i]
+        }
+    }
+
+    func testLineFits() throws {
+        let x = (0..<400).map { 6500 + Double($0) * 0.5 }
+        for (shape, height) in [(LineFit.Shape.gaussian, 5.0), (.gaussian, -1.2), (.lorentzian, 5), (.lorentzian, -1.2)] {
+            let y = spectrum(x, shape, height: height, center: 6563.2, fwhm: 8, noise: 0.05) { 2 + 0.002 * ($0 - 6563) }
+            let fit = try XCTUnwrap(LineFit(x: x, y: y, error: nil, range: 6520...6620, shape: shape))
+            func check(_ value: LineFit.Value, _ expected: Double, line: UInt = #line) {
+                XCTAssertGreaterThan(value.error, 0, line: line)
+                XCTAssertLessThan(abs(value.value - expected), 4 * value.error, "\(shape) \(height)", line: line)
+            }
+            check(fit.center, 6563.2)
+            check(fit.fwhm, 8)
+            check(fit.amplitude, height)
+            check(fit.continuum, 2.0004)
+            check(fit.flux, height * 8 * shape.area)
+            check(try XCTUnwrap(fit.equivalentWidth), -height * 8 * shape.area / 2.0004)
+            XCTAssertLessThan(fit.center.error, 0.2)
+            XCTAssertEqual(fit.value(at: 6563.2), 2 + height, accuracy: 0.1)
+            // The same with the wavelengths going down
+            let reversed = try XCTUnwrap(LineFit(x: x.reversed(), y: y.reversed(), error: nil, range: 6520...6620, shape: shape))
+            XCTAssertEqual(reversed.center.value, fit.center.value, accuracy: 1e-4)
+        }
+    }
+
+    func testLineFitUsesErrorsAndRange() throws {
+        let x = (0..<400).map(Double.init)
+        var y = spectrum(x, .gaussian, height: 3, center: 150, fwhm: 12, noise: 0.03) { _ in 1 }
+        // A stronger line outside of the range, a spike with a large error, a masked point and an undefined one
+        for i in 250..<400 { y[i] += 50 * LineFit.Shape.gaussian.value((Double(i) - 300) / 10) }
+        var error = [Double](repeating: 0.03, count: 400)
+        (y[120], error[120]) = (100, 1000)
+        (y[130], error[130]) = (500, 0)
+        y[140] = .nan
+        let fit = try XCTUnwrap(LineFit(x: x, y: y, error: error, range: 90...220, shape: .gaussian))
+        XCTAssertEqual(fit.center.value, 150, accuracy: 0.1)
+        XCTAssertEqual(fit.fwhm.value, 12, accuracy: 0.3)
+        XCTAssertLessThan(fit.center.error, 0.1)
+    }
+
+    func testNoLineToFit() {
+        let x = (0..<300).map(Double.init)
+        let y = spectrum(x, .gaussian, height: 0, center: 0, fwhm: 1, noise: 0.1) { 5 + 0.01 * $0 }
+        XCTAssertNil(LineFit(x: x, y: y, error: nil, range: 50...250, shape: .gaussian))
+        XCTAssertNil(LineFit(x: x, y: y, error: nil, range: 50...53, shape: .gaussian))
+        XCTAssertNil(LineFit(x: x, y: x.map { _ in 1 }, error: nil, range: 50...250, shape: .gaussian))
+    }
+
+    func testNarrowLineInManyPoints() throws {
+        let x = (0..<100_000).map(Double.init)
+        let y = spectrum(x, .gaussian, height: 4, center: 70_123, fwhm: 300, noise: 0.1) { _ in 1 }
+        let fit = try XCTUnwrap(LineFit(x: x, y: y, error: nil, range: 0...99_999, shape: .gaussian))
+        XCTAssertEqual(fit.center.value, 70_123, accuracy: 3)
+        XCTAssertEqual(fit.fwhm.value, 300, accuracy: 6)
+    }
+
     // MARK: Profiles and plots
 
     func testProfile() throws {

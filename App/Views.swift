@@ -28,11 +28,15 @@ struct ContentView: View {
     let model: ViewerModel
 
     var body: some View {
-        if let image = model.image {
+        if let spectrum = model.spectrum, !model.showsImage {
+            SpectrumPane(viewer: model, model: spectrum).id(model.selection)
+        } else if let image = model.image {
             ImagePane(viewer: model, model: image).id(image.hdu.index)
+        } else if model.isLoading {
+            ProgressView()
         } else if let hdu = model.selected {
             ContentUnavailableView(hdu.hasData ? "Not Shown Yet" : "No Data", systemImage: hdu.symbol,
-                                   description: Text(hdu.hasData ? "Only images are for now. \(hdu.summary)" : "This HDU has only a header."))
+                                   description: Text(hdu.hasData ? "Tables are not, unless they have a spectrum or a light curve. \(hdu.summary)" : "This HDU has only a header."))
         }
     }
 }
@@ -92,6 +96,7 @@ struct ImagePane: View {
     private var controls: some View {
         VStack(spacing: 6) {
             HStack {
+                PlotOrImagePicker(viewer: viewer)
                 Picker("Tool", selection: $viewer.tool) {
                     ForEach(ImageTool.allCases, id: \.self) { Label($0.title, systemImage: $0.symbol).help($0.title) }
                 }

@@ -107,4 +107,22 @@ public struct FITSHeader: Sendable {
         guard let text = string(key) else { return nil }
         return Double(text.uppercased().replacingOccurrences(of: "D", with: "E"))
     }
+
+    /// The text IRAF keeps split over WATj_001, WATj_002...
+    func irafAttributes(_ axis: Int) -> String {
+        // The 68 characters of a full record matter: its trailing spaces may separate words
+        var text = ""
+        for i in 1...999 {
+            guard let position = index[String(format: "WAT%d_%03d", axis, i)],
+                  let value = cards[position].value else { break }
+            let full = cards[position].raw.count >= 80 && cards[position].raw.hasSuffix("'")
+            text += full ? value.padding(toLength: max(68, value.count), withPad: " ", startingAt: 0) : value
+        }
+        return text
+    }
+}
+
+/// A name reduced to lowercase words joined by underscores.
+func normalizeName(_ name: String) -> String {
+    name.lowercased().split { !($0.isASCII && ($0.isLetter || $0.isNumber)) }.joined(separator: "_")
 }

@@ -3,11 +3,12 @@ import SwiftUI
 
 /// What dragging over the image does.
 enum ImageTool: String, CaseIterable {
-    case pan, line, radial
+    case pan, zoom, line, radial
 
     var title: String {
         switch self {
         case .pan: return "Pan"
+        case .zoom: return "Zoom"
         case .line: return "Line Cut"
         case .radial: return "Radial Profile"
         }
@@ -16,6 +17,7 @@ enum ImageTool: String, CaseIterable {
     var symbol: String {
         switch self {
         case .pan: return "hand.draw"
+        case .zoom: return "plus.magnifyingglass"
         case .line: return "line.diagonal"
         case .radial: return "scope"
         }
@@ -116,7 +118,7 @@ struct ProfilePane: View {
             .controlSize(.small)
             .padding(.horizontal, 8)
             .frame(height: 24)
-            PlotPane(data: data, isLogarithmic: isLogarithmic) { model.marked = $0 }
+            PlotPane(data: data, isLogarithmic: isLogarithmic) { model.marked = $0?.index }
         }
     }
 
@@ -128,10 +130,10 @@ struct ProfilePane: View {
         case .radial(let aperture, let profile):
             data.xLabel = "Radius, pixels"
             data.xRange = 0...aperture.radius
-            data.series = [.init(x: profile.radii, y: profile.values, style: .points), .init(x: profile.medianRadii, y: profile.medians)]
+            data.series = [.init(x: profile.radii, y: profile.values, style: .points), .init(x: profile.medianRadii, y: profile.medians, isReadable: false)]
             if let fit = profile.fit {
                 let radii = (0...200).map { Double($0) / 200 * aperture.radius }
-                data.series.append(.init(x: radii, y: radii.map(fit.value)))
+                data.series.append(.init(x: radii, y: radii.map(fit.value), isReadable: false))
             }
         case nil: break
         }
