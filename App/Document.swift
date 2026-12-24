@@ -80,5 +80,10 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
     @objc func zoomImageToFit(_ sender: Any?) { model.canvas?.zoomToFit() }
     @objc func zoomImageToActualPixels(_ sender: Any?) { model.canvas?.zoomToActualPixels() }
 
-    func validateMenuItem(_ item: NSMenuItem) -> Bool { model.canvas != nil }
+    @objc func togglePanner(_ sender: Any?) { model.showsPanner.toggle() }
+
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(togglePanner(_:)) { item.state = model.showsPanner ? .on : .off }
+        return model.canvas != nil
+    }
 }

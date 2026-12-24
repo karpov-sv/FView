@@ -14,7 +14,7 @@ struct ImageCanvasView: NSViewRepresentable {
 
     func updateNSView(_ canvas: ImageCanvas, context: Context) {
         // Reading them here is what makes SwiftUI call this when they change
-        canvas.update(overview: model.overview, cuts: model.cuts, display: model.display)
+        canvas.update(overview: model.overview, cuts: model.cuts, display: model.display, showsPanner: viewer.showsPanner)
     }
 }
 
@@ -35,6 +35,10 @@ final class ImageCanvas: MTKView {
     private let renderer = ImageRenderer.shared
     private var cuts: (low: Double, high: Double) = (0, 1)
     private var settings = DisplaySettings()
+    private var showsPanner = true
+    private lazy var panner = PannerView(imageSize: CGSize(width: model.width, height: model.height)) { [weak self] point in
+        self?.move(to: point)
+    }
 
     private var overview: MTLTexture?
     private var overviewBinning = 1
@@ -67,6 +71,8 @@ final class ImageCanvas: MTKView {
         enableSetNeedsDisplay = true
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
                                        owner: self))
+        panner.isHidden = true
+        addSubview(panner)
     }
 
     @available(*, unavailable)
@@ -74,7 +80,8 @@ final class ImageCanvas: MTKView {
 
     override var acceptsFirstResponder: Bool { true }
 
-    func update(overview new: FITSPlane?, cuts: (low: Double, high: Double), display: DisplaySettings) {
+    func update(overview new: FITSPlane?, cuts: (low: Double, high: Double), display: DisplaySettings, showsPanner: Bool) {
+        self.showsPanner = showsPanner
         self.cuts = cuts
         settings = display
         if let new {
@@ -88,6 +95,8 @@ final class ImageCanvas: MTKView {
         } else {
             overview = nil
         }
+        panner.update(texture: overview, binning: overviewBinning, cuts: cuts, display: display)
+        placePanner()
         needsDisplay = true
     }
 
@@ -115,7 +124,25 @@ final class ImageCanvas: MTKView {
         center.y = min(max(center.y, 0), CGFloat(model.height))
         let zoom = Double(scale * backing)
         if model.zoom != zoom { model.zoom = zoom }
+        placePanner()
         needsDisplay = true
+    }
+
+    private func move(to point: CGPoint) {
+        center = point
+        isFitted = false
+        moved()
+    }
+
+    /// The panner is only there when some of the image is out of sight.
+    private func placePanner() {
+        let low = imagePoint(.zero), high = imagePoint(CGPoint(x: bounds.maxX, y: bounds.maxY)), margin = 1 / scale
+        let isWhole = low.x < margin && low.y < margin
+            && high.x > CGFloat(model.width) - margin && high.y > CGFloat(model.height) - margin
+        panner.isHidden = !showsPanner || overview == nil || isWhole
+        if !panner.isHidden {
+            panner.place(in: bounds, visible: CGRect(x: low.x, y: low.y, width: high.x - low.x, height: high.y - low.y))
+        }
     }
 
     private func fit() {
@@ -136,7 +163,10 @@ final class ImageCanvas: MTKView {
     override func setFrameSize(_ size: NSSize) {
         super.setFrameSize(size)
         // SwiftUI may be laying out, when its state is not to be changed
-        if isFitted { DispatchQueue.main.async { [weak self] in if self?.isFitted == true { self?.fit() } } }
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            if isFitted { fit() } else { moved() }
+        }
     }
 
     override func viewDidChangeBackingProperties() {
@@ -148,6 +178,13 @@ final class ImageCanvas: MTKView {
 
     private func location(_ event: NSEvent) -> CGPoint { convert(event.locationInWindow, from: nil) }
 
+    private func isOverPanner(_ event: NSEvent) -> Bool { !panner.isHidden && panner.frame.contains(location(event)) }
+
+    /// What to zoom around: the pointer, unless it is over the panner.
+    private func anchor(_ event: NSEvent) -> CGPoint {
+        isOverPanner(event) ? CGPoint(x: bounds.midX, y: bounds.midY) : location(event)
+    }
+
     override func scrollWheel(with event: NSEvent) {
         if event.hasPreciseScrollingDeltas && !event.modifierFlags.contains(.command) {
             center.x -= event.scrollingDeltaX / scale
@@ -156,12 +193,12 @@ final class ImageCanvas: MTKView {
             moved()
         } else {
             let step = event.hasPreciseScrollingDeltas ? 0.01 : 0.1
-            setScale(scale * exp(event.scrollingDeltaY * step), around: location(event))
+            setScale(scale * exp(event.scrollingDeltaY * step), around: anchor(event))
         }
         point(event)
     }
 
-    override func magnify(with event: NSEvent) { setScale(scale * (1 + event.magnification), around: location(event)) }
+    override func magnify(with event: NSEvent) { setScale(scale * (1 + event.magnification), around: anchor(event)) }
 
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
@@ -193,7 +230,7 @@ final class ImageCanvas: MTKView {
     override func mouseExited(with event: NSEvent) { model.point(at: nil) }
 
     private func point(_ event: NSEvent) {
-        let at = imagePoint(location(event))
+        let at = isOverPanner(event) ? panner.imagePoint(panner.convert(event.locationInWindow, from: nil)) : imagePoint(location(event))
         model.point(at: (Double(at.x), Double(at.y)))
     }
 

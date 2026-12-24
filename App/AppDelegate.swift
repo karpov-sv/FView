@@ -60,6 +60,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             item("Zoom Out", #selector(DocumentWindowController.zoomImageOut(_:)), "-"),
             item("Zoom to Fit", #selector(DocumentWindowController.zoomImageToFit(_:)), "0"),
             item("Actual Pixels", #selector(DocumentWindowController.zoomImageToActualPixels(_:)), "1"),
+            item("Show Panner", #selector(DocumentWindowController.togglePanner(_:)), "p", [.command, .option]),
             .separator(),
             item("Toggle Sidebar", #selector(NSSplitViewController.toggleSidebar(_:)), "s", [.command, .control]),
             item("Toggle Header", #selector(NSSplitViewController.toggleInspector(_:)), "i", [.command, .option]),

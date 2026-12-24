@@ -27,6 +27,11 @@ final class ViewerModel {
     /// The view of the image, for the menu commands to act on.
     @ObservationIgnored weak var canvas: ImageCanvas?
 
+    /// Remembered for the windows opened later.
+    var showsPanner = UserDefaults.standard.object(forKey: "showsPanner") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(showsPanner, forKey: "showsPanner") }
+    }
+
     var selection: Int? {
         didSet { if selection != oldValue { select() } }
     }

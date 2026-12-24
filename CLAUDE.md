@@ -33,6 +33,7 @@ How an image gets to the screen:
 - `FITSFile.readPlane` makes an overview of at most 2048 pixels a side, which is always drawn, and gives the automatic cuts and the histogram.
 - When the zoom needs more, `ImageCanvas` asks `readTile` for 512 pixel tiles, binned by a power of two, and draws them over the overview. They are read one at a time, for the pixel readout to get in between.
 - Textures have the values themselves (`r32Float`). The shader in `ImageRenderer` applies the cuts, stretch and colours, so changing those reads nothing.
+- `PannerView`, over a corner of the canvas, draws the same overview texture whenever a part of the image is out of sight.
 - The readout is always from the file, as the pixels on the screen may be averaged.
 
 The shader is compiled from a string at launch, because Xcode needs a separately downloaded toolchain for `.metal` files. Its `Uniforms` and `stretch` numbers have to match the Swift struct and the order of `DisplayStretch`.

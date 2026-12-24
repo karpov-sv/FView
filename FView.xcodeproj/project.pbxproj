@@ -79,6 +79,7 @@
 		EB45DF9E771F0747993E409D /* Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DCB631EA19D704B871C6241B /* Tests.swift */; };
 		EC57F7C6FC0368A58232E94F /* getcolui.c in Sources */ = {isa = PBXBuildFile; fileRef = EE02DAB322F9247B3B808AE9 /* getcolui.c */; };
 		F414297394CCCF115B5AB9E8 /* putcole.c in Sources */ = {isa = PBXBuildFile; fileRef = 4166C85BEE6A4A527EBC0D32 /* putcole.c */; };
+		F61FDD2A2F33BF330CE730F1 /* PannerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 13A8651A2E0F4314D4D3631E /* PannerView.swift */; };
 		F76816107CF6E2B96D47BD3A /* SkyCoordinates.swift in Sources */ = {isa = PBXBuildFile; fileRef = 186D27383E252EBE687762D6 /* SkyCoordinates.swift */; };
 		F978EC645F0D72BD567F3189 /* libFITSKit.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 455C728B8FF309AA68493BE9 /* libFITSKit.a */; };
 		FA43A0B3B4C65404031D7C9A /* editcol.c in Sources */ = {isa = PBXBuildFile; fileRef = B10CC9021AEA580633CD42A5 /* editcol.c */; };
@@ -116,6 +117,7 @@
 		079AE4C8195F7322E7A90564 /* getcold.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = getcold.c; sourceTree = "<group>"; };
 		0A3B4E1631A71BE83816087D /* checksum.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = checksum.c; sourceTree = "<group>"; };
 		10DE69716EB10030ECAF3D4A /* getcolk.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = getcolk.c; sourceTree = "<group>"; };
+		13A8651A2E0F4314D4D3631E /* PannerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PannerView.swift; sourceTree = "<group>"; };
 		151CD5B1AB2708D330D63C41 /* drvrfile.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = drvrfile.c; sourceTree = "<group>"; };
 		186D27383E252EBE687762D6 /* SkyCoordinates.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SkyCoordinates.swift; sourceTree = "<group>"; };
 		22C920ED6CE8BA1BB9EF9045 /* ImageModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImageModel.swift; sourceTree = "<group>"; };
@@ -265,6 +267,7 @@
 				5043712D3295C8BCAD01BFE4 /* ImageRenderer.swift */,
 				EE26E043DE62E5D5A9CC6977 /* Info.plist */,
 				8B35F85FAC944118152EC66B /* main.swift */,
+				13A8651A2E0F4314D4D3631E /* PannerView.swift */,
 				5332513DC8620189F4B922B2 /* ViewerModel.swift */,
 				FBBEEC63FCE9FE4034607C7F /* Views.swift */,
 			);
@@ -511,6 +514,7 @@
 				674DA3DFB05FFD90AC31151B /* ImageCanvas.swift in Sources */,
 				295A0707F0CC9C89C5305100 /* ImageModel.swift in Sources */,
 				9509B1AEABDE123505ADA43B /* ImageRenderer.swift in Sources */,
+				F61FDD2A2F33BF330CE730F1 /* PannerView.swift in Sources */,
 				5F32AE35BEE8C2061594E6B0 /* ViewerModel.swift in Sources */,
 				0FEDDDABD884C3D556F1ED72 /* Views.swift in Sources */,
 				369F5B4820AB05E5A05156DD /* main.swift in Sources */,
