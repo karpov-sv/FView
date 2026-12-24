@@ -1,6 +1,7 @@
+import AppKit
 import FITSKit
-import Foundation
 import Observation
+import SwiftUI
 
 /// Gives access to a file from a thread of its own, as CFITSIO needs, one request after another.
 final class FileReader: @unchecked Sendable {
@@ -35,6 +36,15 @@ final class ViewerModel {
         didSet { if showsData { openData() } }
     }
     @ObservationIgnored private var display = DisplaySettings()
+    /// Plots in windows of their own by HDU, with the models they are of, for these to stay when another HDU is selected.
+    private struct PlotWindow {
+        let controller: PlotWindowController
+        let image: ImageModel?
+        let table: TableModel?
+    }
+    @ObservationIgnored private var plotWindows: [Int: PlotWindow] = [:]
+    /// Adds a window to the document, to be closed together with it.
+    @ObservationIgnored var addWindow: ((NSWindowController) -> Void)?
     /// The view of the image, for the menu commands to act on.
     @ObservationIgnored weak var canvas: ImageCanvas?
 
@@ -110,11 +120,73 @@ final class ViewerModel {
 
     private func openData() {
         guard image == nil, table == nil, let hdu = selected, hdu.hasData else { return }
-        if hdu.isImage {
+        if let window = plotWindows[hdu.index] {
+            image = window.image
+            table = window.table
+        } else if hdu.isImage {
             image = ImageModel(hdu: hdu, reader: reader, display: display)
         } else if case .table(let rows, let columns) = hdu.content {
             table = TableModel(hdu: hdu, rowCount: rows, columns: columns, reader: reader)
         }
+    }
+
+    // MARK: Plot windows
+
+    /// Closing the window by itself removes the plot, unless it is no longer marked as detached.
+    func togglePlotWindow(of table: TableModel) {
+        // The view that the pointer was over goes away without telling that it left
+        table.plot?.hovered = nil
+        if closePlotWindow(table.hdu) {
+            table.isPlotDetached = false
+            return
+        }
+        guard let plot = table.plot else { return }
+        table.isPlotDetached = true
+        table.onPlotRemoved = { [weak self, hdu = table.hdu] in self?.closePlotWindow(hdu) }
+        let content = ColumnPlotPane(model: plot, isDetached: true) { [weak self, weak table] in
+            if let table { self?.togglePlotWindow(of: table) }
+        }
+        openPlotWindow(table.hdu, content, table: table) { [weak table] in
+            guard let table, table.isPlotDetached else { return }
+            table.isPlotDetached = false
+            if table.plot != nil { table.togglePlot() }
+        }
+    }
+
+    func togglePlotWindow(of image: ImageModel) {
+        image.marked = nil
+        if closePlotWindow(image.hdu) {
+            image.isPlotDetached = false
+            return
+        }
+        guard image.cut != nil else { return }
+        image.isPlotDetached = true
+        image.onPlotRemoved = { [weak self, hdu = image.hdu] in self?.closePlotWindow(hdu) }
+        openPlotWindow(image.hdu, ProfilePane(viewer: self, model: image), image: image) { [weak image] in
+            guard let image, image.isPlotDetached else { return }
+            image.isPlotDetached = false
+            image.cut = nil
+        }
+    }
+
+    private func openPlotWindow(_ hdu: FITSHDU, _ content: some View, image: ImageModel? = nil, table: TableModel? = nil,
+                                onClose: @escaping () -> Void) {
+        let controller = PlotWindowController(hdu.name ?? "HDU \(hdu.index)", content) { [weak self] in
+            // First, for removing the plot not to close the window once more
+            self?.plotWindows[hdu.index] = nil
+            onClose()
+        }
+        plotWindows[hdu.index] = PlotWindow(controller: controller, image: image, table: table)
+        addWindow?(controller)
+    }
+
+    /// Whether there was one.
+    @discardableResult
+    private func closePlotWindow(_ hdu: FITSHDU) -> Bool {
+        guard let controller = plotWindows[hdu.index]?.controller else { return false }
+        // What closes it may be a button in it
+        DispatchQueue.main.async { controller.close() }
+        return true
     }
 }
 

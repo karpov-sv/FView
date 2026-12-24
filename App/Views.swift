@@ -64,7 +64,7 @@ struct ImagePane: View {
                     }
                 }
                 .frame(minHeight: 100)
-            if model.cut != nil {
+            if model.cut != nil, !model.isPlotDetached {
                 Divider().overlay { plotResizer }
                 ProfilePane(viewer: viewer, model: model).frame(height: plotHeight)
             }

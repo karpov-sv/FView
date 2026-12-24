@@ -27,6 +27,11 @@ final class TableModel {
     private(set) var filter = ""
     /// The plot under the table, if there is one.
     private(set) var plot: ColumnPlotModel?
+    /// Whether it is in a window of its own instead.
+    var isPlotDetached = false
+    @ObservationIgnored var onPlotRemoved: (() -> Void)?
+    /// As marked in the header.
+    @ObservationIgnored var sortDescriptors: [NSSortDescriptor] = []
     private(set) var message = ""
 
     /// Called with the rows that have changed.
@@ -163,6 +168,7 @@ final class TableModel {
 
     func togglePlot() {
         plot = plot == nil ? ColumnPlotModel(table: self, reader: reader) : nil
+        if plot == nil { onPlotRemoved?() }
     }
 
     /// Puts rows on the pasteboard, with the names of the columns, separated by tabs.
@@ -186,7 +192,14 @@ final class TableModel {
 struct TablePane: View {
     @Bindable var viewer: ViewerModel
     let model: TableModel
-    @State private var filter = ""
+    @State private var filter: String
+
+    init(viewer: ViewerModel, model: TableModel) {
+        self.viewer = viewer
+        self.model = model
+        // The table may have been here before
+        _filter = State(initialValue: model.filter)
+    }
 
     private static let filterHelp = """
         An expression that the rows to show satisfy, applied on Return:
@@ -226,8 +239,9 @@ struct TablePane: View {
             if let widths = model.widths {
                 VSplitView {
                     DataTable(model: model, widths: widths).frame(minHeight: 80, maxHeight: .infinity)
-                    if let plot = model.plot {
-                        ColumnPlotPane(model: plot).frame(minHeight: 280, maxHeight: .infinity)
+                    if let plot = model.plot, !model.isPlotDetached {
+                        ColumnPlotPane(model: plot, isDetached: false) { viewer.togglePlotWindow(of: model) }
+                            .frame(minHeight: 280, maxHeight: .infinity)
                     }
                 }
             } else {
@@ -282,6 +296,8 @@ private struct DataTable: NSViewRepresentable {
             add("\(i)", column.name + (column.unit.map { " [\($0)]" } ?? ""), characters: max(widths[i], column.isText ? min(column.repeatCount, 24) : 0), isNumber: column.isNumber,
                 isSortable: column.isScalar, help: ["\(column.name), \(column.format)", column.unit, comment].compactMap { $0 }.joined(separator: "\n"))
         }
+        // Before there is a delegate to sort it once more
+        table.sortDescriptors = model.sortDescriptors
         table.dataSource = coordinator
         table.delegate = coordinator
 
@@ -291,11 +307,12 @@ private struct DataTable: NSViewRepresentable {
         scroll.hasHorizontalScroller = true
         model.onChange = { [weak table, weak coordinator] rows in
             guard let table else { return }
-            let visible = table.rows(in: table.visibleRect), range = rows.clamped(to: visible.location..<max(visible.location, NSMaxRange(visible)))
-            // Reloading them would have the system go through all the rows, if anything has used their accessibility
-            for (i, column) in table.tableColumns.enumerated() {
-                for row in range {
-                    if let field = table.view(atColumn: i, row: row, makeIfNecessary: false) as? NSTextField { coordinator?.fill(field, column, row) }
+            // Also those kept ready out of sight. Reloading them would have the system go through all the rows,
+            // if anything has used their accessibility
+            table.enumerateAvailableRowViews { view, row in
+                guard rows.contains(row) else { return }
+                for (i, column) in table.tableColumns.enumerated() {
+                    if let field = view.view(atColumn: i) as? NSTextField { coordinator?.fill(field, column, row) }
                 }
             }
         }
@@ -351,6 +368,7 @@ private struct DataTable: NSViewRepresentable {
         }
 
         func tableView(_ table: NSTableView, sortDescriptorsDidChange old: [NSSortDescriptor]) {
+            model.sortDescriptors = table.sortDescriptors
             guard let order = table.sortDescriptors.first, let key = order.key else { return }
             model.sort(by: Int(key).map { model.columns[$0] }, ascending: order.ascending)
         }

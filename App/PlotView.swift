@@ -66,8 +66,20 @@ struct PlotPoint: Equatable {
     let series, index: Int
 }
 
+/// The part of a plot in sight. Kept apart from the view, for it to stay when the plot moves to another window.
+final class PlotZoom {
+    /// Of all the data.
+    var full = 0.0...1.0
+    /// Nil for everything there is.
+    var x: ClosedRange<Double>?
+    /// Nil to follow the points in sight.
+    var y: ClosedRange<Double>?
+}
+
 struct PlotPane: NSViewRepresentable {
     let data: PlotData
+    /// Nil for the view to have its own.
+    var zoom: PlotZoom?
     var isLogarithmic = false
     var showsGrid = true
     var tool = PlotTool.zoom
@@ -86,6 +98,7 @@ struct PlotPane: NSViewRepresentable {
         view.onClick = onClick
         view.tool = tool
         view.showsGrid = showsGrid
+        if let zoom { view.zoom = zoom }
         view.update(data, isLogarithmic: isLogarithmic)
     }
 }
@@ -100,12 +113,10 @@ final class PlotView: NSView {
 
     private var data = PlotData(series: [], xLabel: "", yLabel: "")
     private var isLogarithmic = false
-    /// Of all the data.
-    private var fullX = 0.0...1.0
-    /// Nil for everything there is.
-    private var zoomX: ClosedRange<Double>?
-    /// Nil to follow the points in sight.
-    private var zoomY: ClosedRange<Double>?
+    var zoom = PlotZoom()
+    private var fullX: ClosedRange<Double> { get { zoom.full } set { zoom.full = newValue } }
+    private var zoomX: ClosedRange<Double>? { get { zoom.x } set { zoom.x = newValue } }
+    private var zoomY: ClosedRange<Double>? { get { zoom.y } set { zoom.y = newValue } }
     private var xAxis = PlotAxis(0...1), yAxis = PlotAxis(0...1)
     private var hovered: PlotPoint?
     /// Apart from the rest, for moving the pointer not to draw it all again.

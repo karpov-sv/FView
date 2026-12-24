@@ -14,7 +14,14 @@ final class Document: NSDocument {
 
     override func makeWindowControllers() {
         guard let file else { return }
-        addWindowController(DocumentWindowController(model: ViewerModel(file: file)))
+        let model = ViewerModel(file: file), main = DocumentWindowController(model: model)
+        // And the windows of the plots with it
+        main.shouldCloseDocument = true
+        addWindowController(main)
+        model.addWindow = { [weak self] controller in
+            self?.addWindowController(controller)
+            controller.showWindow(nil)
+        }
     }
 }
 

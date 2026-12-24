@@ -60,6 +60,7 @@
 		943076FFE7CEC8D8AE6E9BEA /* drvrsmem.c in Sources */ = {isa = PBXBuildFile; fileRef = FCFCE9295DB24087EBDF2C64 /* drvrsmem.c */; };
 		9509B1AEABDE123505ADA43B /* ImageRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5043712D3295C8BCAD01BFE4 /* ImageRenderer.swift */; };
 		95F76A59EFF3FB153AAEC8CF /* getcolj.c in Sources */ = {isa = PBXBuildFile; fileRef = C9F0734CB7D9758440FF612B /* getcolj.c */; };
+		96FBE19720A6D534433D622F /* PlotWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = EBFE19EB1A5DFDDBBA5B97D8 /* PlotWindow.swift */; };
 		9E47DB12814FFB2A6D763A95 /* getcolb.c in Sources */ = {isa = PBXBuildFile; fileRef = 6943C927E7044636DE673017 /* getcolb.c */; };
 		9E83448A11A7B87131BE3787 /* ImageScaling.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE5A044F27C1A4DC7C623A25 /* ImageScaling.swift */; };
 		A88F7097DFFF51EEF97EDCC4 /* putcolsb.c in Sources */ = {isa = PBXBuildFile; fileRef = DC965CF03D1B2EAFE8FD5A9A /* putcolsb.c */; };
@@ -209,6 +210,7 @@
 		E8ED8C223AF289F4C6F3F57D /* fits_hdecompress.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = fits_hdecompress.c; sourceTree = "<group>"; };
 		E908F231E90AEEC28A806F1D /* quantize.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = quantize.c; sourceTree = "<group>"; };
 		E98037E6F146AA2E56695819 /* fits_hcompress.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = fits_hcompress.c; sourceTree = "<group>"; };
+		EBFE19EB1A5DFDDBBA5B97D8 /* PlotWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlotWindow.swift; sourceTree = "<group>"; };
 		EE02DAB322F9247B3B808AE9 /* getcolui.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = getcolui.c; sourceTree = "<group>"; };
 		EE26E043DE62E5D5A9CC6977 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		EE432CBA5728D6B0FD4B778D /* edithdu.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = edithdu.c; sourceTree = "<group>"; };
@@ -305,6 +307,7 @@
 				8B35F85FAC944118152EC66B /* main.swift */,
 				13A8651A2E0F4314D4D3631E /* PannerView.swift */,
 				9B9024BDB03D2981715D18C3 /* PlotView.swift */,
+				EBFE19EB1A5DFDDBBA5B97D8 /* PlotWindow.swift */,
 				975C8E7A364CC3E12083863F /* SpectrumPane.swift */,
 				F6135B41AFF5CAC16A0748ED /* TablePane.swift */,
 				5332513DC8620189F4B922B2 /* ViewerModel.swift */,
@@ -557,6 +560,7 @@
 				9509B1AEABDE123505ADA43B /* ImageRenderer.swift in Sources */,
 				F61FDD2A2F33BF330CE730F1 /* PannerView.swift in Sources */,
 				8EF78BFA95EB54C6EBA439D9 /* PlotView.swift in Sources */,
+				96FBE19720A6D534433D622F /* PlotWindow.swift in Sources */,
 				B6A01223388769356C84F045 /* SpectrumPane.swift in Sources */,
 				75F7071E31FB7B6BBE38E5BA /* TablePane.swift in Sources */,
 				5F32AE35BEE8C2061594E6B0 /* ViewerModel.swift in Sources */,

@@ -23,15 +23,20 @@ final class ColumnPlotModel {
     private(set) var pointCount = 0
     private(set) var problem: String?
     var hovered: PlotPoint?
+    var tool = PlotTool.zoom
+    @ObservationIgnored let zoom = PlotZoom()
 
     /// Of the columns plotted, for all the rows of the file.
     @ObservationIgnored private var values: [Int: [Double]] = [:]
     @ObservationIgnored private var generation = 0
-    private unowned let table: TableModel
+    /// Nil once another HDU is selected, which may be while a column is still being read.
+    private weak var table: TableModel?
+    private let hdu: FITSHDU
     private let reader: FileReader
 
     init(table: TableModel, reader: FileReader) {
         self.table = table
+        hdu = table.hdu
         self.reader = reader
         let columns = table.plottable
         self.columns = columns
@@ -51,7 +56,7 @@ final class ColumnPlotModel {
 
     private func load() {
         generation += 1
-        let asked = generation, hdu = table.hdu, x = x, y = y
+        let asked = generation, hdu = hdu, x = x, y = y
         Task {
             do {
                 values = values.filter { $0.key == x || $0.key == y }
@@ -75,7 +80,7 @@ final class ColumnPlotModel {
     /// Takes the points of the rows as they are shown now, in the same order.
     func arrange() {
         // Still being read, and to come here once it is
-        guard let xs = values[x], let ys = values[y] else { return }
+        guard let table, let xs = values[x], let ys = values[y] else { return }
         generation += 1
         let asked = generation, order = table.order, xLabel = Self.title(columns[x]), yLabel = Self.title(columns[y])
         Task {
@@ -108,11 +113,11 @@ final class ColumnPlotModel {
         return data
     }
 
-    func select(_ point: PlotPoint) { table.onSelect?(point.index) }
+    func select(_ point: PlotPoint) { table?.onSelect?(point.index) }
 
     var readout: String {
         if let problem { return problem }
-        guard let plot else { return "" }
+        guard let plot, let table else { return "" }
         guard let i = hovered?.index, i < plot.series[0].x.count else {
             return "\(pointCount) points" + (typicalRange == nil || isLogarithmicY ? "" : "   far values are out of the range")
                 + (isLogarithmicX && hasNonPositive.x || isLogarithmicY && hasNonPositive.y ? "   values not above zero are not shown" : "")
@@ -124,13 +129,14 @@ final class ColumnPlotModel {
 
 struct ColumnPlotPane: View {
     @Bindable var model: ColumnPlotModel
-    @State private var tool = PlotTool.zoom
+    let isDetached: Bool
+    let toggleWindow: () -> Void
     @AppStorage("showsPlotGrid") private var showsGrid = true
 
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Picker("Tool", selection: $tool) {
+                Picker("Tool", selection: $model.tool) {
                     ForEach([PlotTool.pan, .zoom], id: \.self) { Label($0.title, systemImage: $0.symbol).help($0.title) }
                 }
                 .pickerStyle(.segmented)
@@ -141,10 +147,11 @@ struct ColumnPlotPane: View {
                 axis("Y", $model.y, isLogarithmic: $model.isLogarithmicY, isFlipped: $model.isInverted)
                 Spacer(minLength: 0)
                 Toggle("Grid", isOn: $showsGrid)
+                PlotWindowButton(isDetached: isDetached, action: toggleWindow)
             }
             .controlSize(.small)
             .padding(8)
-            PlotPane(data: model.data, isLogarithmic: model.isLogarithmicY, showsGrid: showsGrid, tool: tool,
+            PlotPane(data: model.data, zoom: model.zoom, isLogarithmic: model.isLogarithmicY, showsGrid: showsGrid, tool: model.tool,
                      onClick: { model.select($0) }, onHover: { model.hovered = $0 })
             ColumnReadout(model: model)
         }

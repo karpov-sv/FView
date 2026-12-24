@@ -69,8 +69,16 @@ final class ImageModel {
 
     /// What to have a profile of.
     var cut: Cut? {
-        didSet { if cut != oldValue { readProfile() } }
+        didSet {
+            guard cut != oldValue else { return }
+            readProfile()
+            if cut == nil { onPlotRemoved?() }
+        }
     }
+    /// Whether the plot of the profile is in a window of its own.
+    var isPlotDetached = false
+    @ObservationIgnored var onPlotRemoved: (() -> Void)?
+    @ObservationIgnored let plotZoom = PlotZoom()
     private(set) var profile: CutProfile?
     /// The point of the profile under the pointer.
     var marked: Int?

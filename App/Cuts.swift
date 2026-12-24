@@ -109,6 +109,7 @@ struct ProfilePane: View {
                     .help("Option-click the image to take a single point as it is")
                 }
                 Toggle("Log", isOn: $isLogarithmic)
+                PlotWindowButton(isDetached: model.isPlotDetached) { viewer.togglePlotWindow(of: model) }
                 Button { model.cut = nil } label: { Image(systemName: "xmark") }
                     .buttonStyle(.borderless)
                     .help("Close the plot")
@@ -118,7 +119,7 @@ struct ProfilePane: View {
             .controlSize(.small)
             .padding(.horizontal, 8)
             .frame(height: 24)
-            PlotPane(data: data, isLogarithmic: isLogarithmic) { model.marked = $0?.index }
+            PlotPane(data: data, zoom: model.plotZoom, isLogarithmic: isLogarithmic) { model.marked = $0?.index }
         }
     }
 
