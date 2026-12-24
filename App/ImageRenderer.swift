@@ -1,3 +1,4 @@
+import AppKit
 import FITSKit
 import Metal
 import simd
@@ -13,12 +14,36 @@ private struct Uniforms {
     var footprint: Float
     var stretch: Int32
     var isInverted: Int32
-    var padding: Int32 = 0
+    /// Of the hatching over undefined pixels.
+    var period: Float
+    var background, hatching: SIMD4<Float>
+}
+
+/// Colours of what is not the image, following the appearance of the system.
+@MainActor
+struct Backdrop {
+    /// Around the image, and between the lines of the hatching.
+    let background: SIMD4<Float>
+    let hatching: SIMD4<Float>
+    /// Between the lines, in pixels of the screen.
+    let period: Float
+
+    init(for view: NSView) {
+        var colours: [SIMD4<Float>] = []
+        view.effectiveAppearance.performAsCurrentDrawingAppearance {
+            let background = NSColor.windowBackgroundColor.usingColorSpace(.sRGB) ?? .gray
+            let text = NSColor.textColor.usingColorSpace(.sRGB) ?? .gray
+            colours = [background, background.blended(withFraction: 0.1, of: text) ?? text].map {
+                [Float($0.redComponent), Float($0.greenComponent), Float($0.blueComponent), 1]
+            }
+        }
+        (background, hatching) = (colours[0], colours[1])
+        period = Float(8 * (view.window?.backingScaleFactor ?? 2))
+    }
 }
 
 /// Draws textures of pixel values, applying the cuts, stretch and colours on the GPU.
 final class ImageRenderer {
-    static let background = MTLClearColor(red: 0.16, green: 0.16, blue: 0.17, alpha: 1)
     static let shared = ImageRenderer()
 
     let device: MTLDevice
@@ -67,8 +92,11 @@ final class ImageRenderer {
         let footprint: Float
     }
 
-    func draw(_ quads: [Quad], cuts: (low: Double, high: Double), display: DisplaySettings,
+    @MainActor
+    func draw(_ quads: [Quad], cuts: (low: Double, high: Double), display: DisplaySettings, backdrop: Backdrop,
               pass: MTLRenderPassDescriptor, drawable: MTLDrawable) {
+        let clear = SIMD4<Double>(backdrop.background)
+        pass.colorAttachments[0].clearColor = MTLClearColor(red: clear.x, green: clear.y, blue: clear.z, alpha: 1)
         guard let buffer = queue.makeCommandBuffer(), let encoder = buffer.makeRenderCommandEncoder(descriptor: pass) else { return }
         encoder.setRenderPipelineState(pipeline)
         encoder.setFragmentTexture(colormaps[display.colormap], index: 1)
@@ -76,7 +104,8 @@ final class ImageRenderer {
             var uniforms = Uniforms(from: quad.from, to: quad.to, span: quad.span,
                                     cuts: [Float(cuts.low), Float(cuts.high)], footprint: quad.footprint,
                                     stretch: Int32(DisplayStretch.allCases.firstIndex(of: display.stretch)!),
-                                    isInverted: display.isInverted ? 1 : 0)
+                                    isInverted: display.isInverted ? 1 : 0,
+                                    period: backdrop.period, background: backdrop.background, hatching: backdrop.hatching)
             encoder.setVertexBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 0)
             encoder.setFragmentBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 0)
             encoder.setFragmentTexture(quad.texture, index: 0)
@@ -94,7 +123,9 @@ final class ImageRenderer {
     struct Uniforms {
         float2 from, to, span, cuts;
         float footprint;
-        int stretch, isInverted, padding;
+        int stretch, isInverted;
+        float period;
+        float4 background, hatching;
     };
     struct Point { float4 position [[position]]; float2 texel; };
 
@@ -117,7 +148,12 @@ final class ImageRenderer {
             float v = image.read(uint2(clamp(in.texel + offset, float2(0), last))).r;
             if (isDefined(v)) { sum += v; count += 1; }
         }
-        if (count == 0) return float4(0.16, 0.16, 0.17, 1);
+        if (count == 0) {
+            // Crossed diagonal lines, fixed on the screen, for undefined pixels not to look like a value
+            float2 across = float2(in.position.x + in.position.y, in.position.x - in.position.y) / sqrt(2.0);
+            float2 distance = abs(fract(across / u.period) - 0.5) * u.period;
+            return mix(u.hatching, u.background, saturate(min(distance.x, distance.y) - u.period / 16 + 0.5));
+        }
 
         float t = saturate((sum / count - u.cuts.x) / (u.cuts.y - u.cuts.x));
         switch (u.stretch) {

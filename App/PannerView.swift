@@ -24,7 +24,6 @@ final class PannerView: MTKView {
         super.init(frame: .zero, device: renderer?.device)
         colorPixelFormat = .bgra8Unorm
         colorspace = CGColorSpace(name: CGColorSpace.sRGB)
-        clearColor = ImageRenderer.background
         isPaused = true
         enableSetNeedsDisplay = true
         wantsLayer = true
@@ -92,12 +91,17 @@ final class PannerView: MTKView {
         onMove(CGPoint(x: at.x + grip.dx, y: at.y + grip.dy))
     }
 
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         guard let renderer, let pass = currentRenderPassDescriptor, let drawable = currentDrawable else { return }
         let quads = texture.map {
             [ImageRenderer.Quad(texture: $0, from: [-1, -1], to: [1, 1], span: span,
                                 footprint: max(span.x / Float(drawableSize.width), span.y / Float(drawableSize.height)))]
         }
-        renderer.draw(quads ?? [], cuts: cuts, display: settings, pass: pass, drawable: drawable)
+        renderer.draw(quads ?? [], cuts: cuts, display: settings, backdrop: Backdrop(for: self), pass: pass, drawable: drawable)
     }
 }

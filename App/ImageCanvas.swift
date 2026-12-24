@@ -65,7 +65,6 @@ final class ImageCanvas: MTKView {
         super.init(frame: .zero, device: renderer?.device)
         colorPixelFormat = .bgra8Unorm
         colorspace = CGColorSpace(name: CGColorSpace.sRGB)
-        clearColor = ImageRenderer.background
         // Draws only when something changes
         isPaused = true
         enableSetNeedsDisplay = true
@@ -236,6 +235,11 @@ final class ImageCanvas: MTKView {
 
     // MARK: Drawing
 
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         guard let renderer, let pass = currentRenderPassDescriptor, let drawable = currentDrawable else { return }
         var quads: [ImageRenderer.Quad] = []
@@ -247,7 +251,7 @@ final class ImageCanvas: MTKView {
                 }
             }
         }
-        renderer.draw(quads, cuts: cuts, display: settings, pass: pass, drawable: drawable)
+        renderer.draw(quads, cuts: cuts, display: settings, backdrop: Backdrop(for: self), pass: pass, drawable: drawable)
     }
 
     private func quad(_ texture: MTLTexture, x: Int, y: Int, binning: Int) -> ImageRenderer.Quad {
