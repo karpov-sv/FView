@@ -144,6 +144,16 @@ public struct SkyCoordinates {
         return ((longitude.truncatingRemainder(dividingBy: 360) + 360).truncatingRemainder(dividingBy: 360), latitude)
     }
 
+    /// The angle in degrees between two points, in pixels from the corner of the image.
+    public func separation(from: CGPoint, to: CGPoint) -> Double? {
+        guard let a = position(x: Double(from.x) + 0.5, y: Double(from.y) + 0.5),
+              let b = position(x: Double(to.x) + 0.5, y: Double(to.y) + 0.5) else { return nil }
+        let degree = Double.pi / 180
+        let latitude = sin((b.latitude - a.latitude) / 2 * degree), longitude = sin((b.longitude - a.longitude) / 2 * degree)
+        let h = latitude * latitude + cos(a.latitude * degree) * cos(b.latitude * degree) * longitude * longitude
+        return 2 * asin(min(1, h.squareRoot())) / degree
+    }
+
     /// The position as text, sexagesimal if equatorial.
     public func text(x: Double, y: Double) -> String? {
         guard let (longitude, latitude) = position(x: x, y: y) else { return nil }

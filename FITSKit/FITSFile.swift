@@ -130,7 +130,7 @@ public final class FITSFile {
         if status != 0 { throw FITSError(status: status) }
     }
 
-    private func select(_ hdu: FITSHDU) throws {
+    func select(_ hdu: FITSHDU) throws {
         try check { ffmahd(fptr, Int32(hdu.index + 1), nil, &$0) }
     }
 
@@ -335,7 +335,9 @@ public final class FITSFile {
         return pixels
     }
 
-    private func readRectangle(_ axes: [Int], plane: Int, x: Int, y: Int, width: Int, height: Int, into buffer: inout [Float]) throws {
+    /// Full resolution pixels of the selected HDU, as `Float` or `Double`.
+    func readRectangle<T: BinaryFloatingPoint & BitwiseCopyable>(_ axes: [Int], plane: Int, x: Int, y: Int, width: Int, height: Int,
+                                               into buffer: inout [T]) throws {
         var first = [x + 1, y + 1], last = [x + width, y + height], step = [Int](repeating: 1, count: axes.count)
         var rest = plane
         for length in axes.dropFirst(2) {
@@ -343,8 +345,8 @@ public final class FITSFile {
             last.append(rest % length + 1)
             rest /= length
         }
-        var null = Float.nan
-        try check { ffgsv(fptr, TFLOAT, &first, &last, &step, &null, &buffer, &anyNull, &$0) }
+        var null = T.nan
+        try check { ffgsv(fptr, T.self == Double.self ? TDOUBLE : TFLOAT, &first, &last, &step, &null, &buffer, &anyNull, &$0) }
     }
 
     /// The exact value of a pixel, counted from 0; NaN if undefined.

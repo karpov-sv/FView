@@ -59,8 +59,22 @@ final class ImageModel {
     private(set) var histogram: Histogram?
     private(set) var problem: String?
     var plane: Int {
-        didSet { if plane != oldValue { load() } }
+        didSet {
+            if plane != oldValue {
+                load()
+                readProfile()
+            }
+        }
     }
+
+    /// The line to have a profile along.
+    var line: LineCut? {
+        didSet { if line != oldValue { readProfile() } }
+    }
+    private(set) var profile: LineProfile?
+    /// The point of the profile under the pointer.
+    var marked: Int?
+    var unit: String? { hdu.header.string("BUNIT") }
 
     private(set) var readout = ""
     /// Screen pixels for one of the image.
@@ -69,6 +83,7 @@ final class ImageModel {
     @ObservationIgnored private var isLoading = false
     @ObservationIgnored private var pointer: (x: Double, y: Double)?
     @ObservationIgnored private var isReadingPixel = false
+    @ObservationIgnored private var isReadingProfile = false
 
     init(hdu: FITSHDU, reader: FileReader, display: DisplaySettings) {
         guard case .image(let axes, let bitpix) = hdu.content else { fatalError("Not an image") }
@@ -143,6 +158,29 @@ final class ImageModel {
         cuts = (low, high)
     }
 
+    // MARK: Profile
+
+    /// As the line moves, only its last position waits to be read.
+    private func readProfile() {
+        guard line != nil else {
+            profile = nil
+            marked = nil
+            return
+        }
+        guard !isReadingProfile else { return }
+        isReadingProfile = true
+        Task {
+            while let wanted = line {
+                let plane = plane
+                let result = try? await reader.read { [hdu] in try $0.readProfile(hdu, plane: plane, from: wanted.from, to: wanted.to) }
+                guard line != nil else { break }
+                profile = result.map { LineProfile(line: wanted, distances: $0.distances, values: $0.values) }
+                if line == wanted, self.plane == plane { break }
+            }
+            isReadingProfile = false
+        }
+    }
+
     // MARK: Readout
 
     /// Shows what is at a position, in pixels from the corner of the image; nil for nothing.
@@ -188,7 +226,7 @@ final class ImageModel {
             let number = !value.isFinite ? "undefined"
                 : bitpix > 0 && value == value.rounded() ? String(format: "%.0f", value)
                 : String(format: bitpix == -64 ? "%.10g" : "%.7g", value)
-            parts.append("= " + number + (hdu.header.string("BUNIT").map { " " + $0 } ?? ""))
+            parts.append("= " + number + (unit.map { " " + $0 } ?? ""))
         }
         return parts.joined(separator: "   ")
     }

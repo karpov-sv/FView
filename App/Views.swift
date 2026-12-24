@@ -38,8 +38,10 @@ struct ContentView: View {
 }
 
 struct ImagePane: View {
-    let viewer: ViewerModel
+    @Bindable var viewer: ViewerModel
     @Bindable var model: ImageModel
+    @AppStorage("plotHeight") private var plotHeight = 200.0
+    @State private var heightBeforeDrag: Double?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -55,6 +57,11 @@ struct ImagePane: View {
                         }
                     }
                 }
+                .frame(minHeight: 100)
+            if model.line != nil {
+                Divider().overlay { plotResizer }
+                ProfilePane(model: model).frame(height: plotHeight)
+            }
             Divider()
             HStack {
                 Text(model.readout).textSelection(.enabled)
@@ -71,9 +78,27 @@ struct ImagePane: View {
         }
     }
 
+    /// A strip over the divider, to drag it by.
+    private var plotResizer: some View {
+        Color.clear.frame(height: 8).contentShape(Rectangle())
+            .onHover { $0 ? NSCursor.resizeUpDown.push() : NSCursor.pop() }
+            .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global).onChanged { drag in
+                let start = heightBeforeDrag ?? plotHeight
+                heightBeforeDrag = start
+                plotHeight = min(max(start - drag.translation.height, 120), 600)
+            }.onEnded { _ in heightBeforeDrag = nil })
+    }
+
     private var controls: some View {
         VStack(spacing: 6) {
             HStack {
+                Picker("Tool", selection: $viewer.tool) {
+                    ForEach(ImageTool.allCases, id: \.self) { Label($0.title, systemImage: $0.symbol).help($0.title) }
+                }
+                .pickerStyle(.segmented)
+                .labelStyle(.iconOnly)
+                .labelsHidden()
+                .fixedSize()
                 Picker("Cuts", selection: $model.display.interval) {
                     Text("Zscale").tag(DisplayInterval?.some(.zscale))
                     Text("99%").tag(DisplayInterval?.some(.percentile))

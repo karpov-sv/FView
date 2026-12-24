@@ -1,0 +1,110 @@
+import Foundation
+
+/// An axis of a plot: places values along it, and chooses the ticks.
+public struct PlotAxis {
+    public struct Tick {
+        public let value: Double
+        public let label: String
+    }
+
+    public let range: ClosedRange<Double>
+    public let isLogarithmic: Bool
+    /// Power of ten that the labels of the ticks are to be multiplied by.
+    public let exponent: Int
+
+    /// Falls back to a linear scale if there is nothing positive in the range.
+    public init(_ range: ClosedRange<Double>, isLogarithmic: Bool = false) {
+        self.range = range
+        self.isLogarithmic = isLogarithmic && range.lowerBound > 0
+        let magnitude = max(abs(range.lowerBound), abs(range.upperBound))
+        let power = magnitude > 0 ? Int(floor(log10(magnitude))) : 0
+        exponent = self.isLogarithmic || (-3...6).contains(power) ? 0 : power
+    }
+
+    /// The range covering the values, with some space around. A logarithmic one has only the positive values.
+    public init(covering values: some Sequence<Double>, isLogarithmic: Bool = false) {
+        var low = Double.infinity, high = -Double.infinity, lowPositive = Double.infinity
+        for value in values where value.isFinite {
+            low = min(low, value)
+            high = max(high, value)
+            if value > 0 { lowPositive = min(lowPositive, value) }
+        }
+        if isLogarithmic, high > 0 {
+            // Noise around zero has values as small as one likes
+            let bottom = max(lowPositive, high * 1e-6), margin = pow(max(high / bottom, 1.1), 0.05)
+            self.init((bottom / margin)...(high * margin), isLogarithmic: true)
+            return
+        }
+        if !(low <= high) { (low, high) = (0, 1) }
+        let margin = high > low ? (high - low) * 0.05 : low == 0 ? 1 : abs(low) * 0.1
+        self.init((low - margin)...(high + margin))
+    }
+
+    /// Where a value is along the axis, from 0 to 1 inside of the range. NaN if it has no place on it.
+    public func position(_ value: Double) -> Double {
+        guard isLogarithmic else { return (value - range.lowerBound) / (range.upperBound - range.lowerBound) }
+        return value > 0 ? log(value / range.lowerBound) / log(range.upperBound / range.lowerBound) : .nan
+    }
+
+    public func value(at position: Double) -> Double {
+        isLogarithmic ? range.lowerBound * pow(range.upperBound / range.lowerBound, position)
+            : range.lowerBound + position * (range.upperBound - range.lowerBound)
+    }
+
+    // MARK: Ticks
+
+    public func ticks(count: Int) -> [Tick] {
+        if isLogarithmic, let ticks = logarithmicTicks(count: count) { return ticks }
+        let scale = pow(10, Double(exponent))
+        return Self.linearTicks(range.lowerBound / scale, range.upperBound / scale, count: count).map {
+            Tick(value: $0.value * scale, label: $0.label)
+        }
+    }
+
+    private static func linearTicks(_ low: Double, _ high: Double, count: Int) -> [Tick] {
+        let raw = (high - low) / Double(count)
+        guard raw > 0, raw.isFinite else { return [] }
+        let power = pow(10, floor(log10(raw)))
+        let step = [1, 2, 5, 10].map { $0 * power }.first { $0 >= raw * 0.999 } ?? raw
+        let digits = max(0, -Int(floor(log10(step) + 1e-9)))
+        let first = (low / step).rounded(.up), last = (high / step).rounded(.down)
+        // Past that there is no precision left for the values to differ
+        guard digits < 15, first <= last, max(abs(first), abs(last)) < 1e15 else { return [] }
+        return (Int(first)...Int(last)).map { Tick(value: Double($0) * step, label: String(format: "%.\(digits)f", Double($0) * step)) }
+    }
+
+    /// Powers of ten, with 2 and 5 between them if there is room. Nil if the range is too narrow for those.
+    private func logarithmicTicks(count: Int) -> [Tick]? {
+        let low = log10(range.lowerBound), high = log10(range.upperBound)
+        guard high - low > 0.7 else { return nil }
+        let powers = Int(low.rounded(.down))...Int(high.rounded(.up))
+        let every = max(1, Int(((high - low) / Double(count)).rounded(.up)))
+        let factors: [Double] = (high - low) * 3 <= Double(2 * count) ? [1, 2, 5] : [1]
+        return powers.filter { $0 % every == 0 }.flatMap { power in factors.map { $0 * pow(10, Double(power)) } }
+            .filter(range.contains).map { Tick(value: $0, label: String(format: "%g", $0)) }
+    }
+}
+
+/// Splits points into unbroken runs, and leaves only those that matter for a line drawn on the screen:
+/// the first, lowest, highest and last ones of each column of its pixels.
+///
+/// The points have to be in the order of their columns. Those with undefined positions break the line.
+public func reducedRuns(_ points: [CGPoint]) -> [[CGPoint]] {
+    var runs: [[CGPoint]] = []
+    for run in points.split(whereSeparator: { !$0.x.isFinite || !$0.y.isFinite }) {
+        var result: [CGPoint] = []
+        var start = run.startIndex
+        while start < run.endIndex {
+            var end = start + 1, low = start, high = start
+            while end < run.endIndex, run[end].x.rounded(.down) == run[start].x.rounded(.down) {
+                if run[end].y < run[low].y { low = end }
+                if run[end].y > run[high].y { high = end }
+                end += 1
+            }
+            for i in Set([start, low, high, end - 1]).sorted() { result.append(run[i]) }
+            start = end
+        }
+        runs.append(result)
+    }
+    return runs
+}

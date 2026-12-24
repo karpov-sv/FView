@@ -2,7 +2,7 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-FView is a fast native viewer of FITS files for macOS 14+, in Swift: AppKit windows, SwiftUI panels, Metal for images. Images come first; spectra, tables and plotting (also for things like profile cuts of images) are planned for later, and such HDUs only show their header for now.
+FView is a fast native viewer of FITS files for macOS 14+, in Swift: AppKit windows, SwiftUI panels, Metal for images. Images come first; spectra and tables are planned for later, and such HDUs only show their header for now.
 
 It is fully separate from `../QLFits`, the QuickLook extensions: some of its code was copied here, and nothing is shared. `FITSKit/Plot.swift`, `SpectralAxis.swift` and `Graph.swift` there are the starting point for spectra.
 
@@ -34,7 +34,10 @@ How an image gets to the screen:
 - When the zoom needs more, `ImageCanvas` asks `readTile` for 512 pixel tiles, binned by a power of two, and draws them over the overview. They are read one at a time, for the pixel readout to get in between.
 - Textures have the values themselves (`r32Float`). The shader in `ImageRenderer` applies the cuts, stretch and colours, so changing those reads nothing.
 - `PannerView`, over a corner of the canvas, draws the same overview texture whenever a part of the image is out of sight.
+- Lines over the image and marks are `CAShapeLayer`s of the canvas, not drawn by the shader.
 - The readout is always from the file, as the pixels on the screen may be averaged.
+
+`PlotView` knows nothing about images, for spectra and light curves to use it later. Its axes and the thinning of points are in `FITSKit/PlotAxis.swift`; what it shows for a line cut comes from `readProfile` by way of `ImageModel.profile`.
 
 The shader is compiled from a string at launch, because Xcode needs a separately downloaded toolchain for `.metal` files. Its `Uniforms` and `stretch` numbers have to match the Swift struct and the order of `DisplayStretch`.
 

@@ -162,4 +162,92 @@ final class Tests: XCTestCase {
         XCTAssertEqual(SkyCoordinates.sexagesimal(-0.5, digits: 1, sign: true), "-00:30:00.0")
         XCTAssertEqual(SkyCoordinates.sexagesimal(23.999999999, digits: 2, wrap: 24), "00:00:00.00")
     }
+
+    // MARK: Profiles and plots
+
+    func testProfile() throws {
+        // A slope, which the interpolation has to follow exactly: x + 1000 y at the centres of the pixels
+        let slope = (0..<300 * 200).map { Double($0 % 300) + 1000 * Double($0 / 300) }
+        let url = try write { self.image($0, [300, 200, 2], slope + slope.map { -$0 }, [], &$1) }
+        let file = try FITSFile(url: url), hdu = file.hdus[0]
+        let from = CGPoint(x: 290.5, y: 190.5), to = CGPoint(x: 10.5, y: 20.5)
+        let (distances, values) = try file.readProfile(hdu, plane: 0, from: from, to: to)
+        let length = hypot(280.0, 170.0)
+        XCTAssertEqual(distances.count, Int(length.rounded()) + 1)
+        XCTAssertEqual(try XCTUnwrap(distances.last), length, accuracy: 1e-9)
+        for (distance, value) in zip(distances, values) {
+            let t = distance / length
+            XCTAssertEqual(value, 290 - 280 * t + 1000 * (190 - 170 * t), accuracy: 1e-6)
+        }
+        XCTAssertEqual(try file.readProfile(hdu, plane: 1, from: from, to: to).values[0], -190_290)
+        // Along a row, over the whole width
+        let row = try file.readProfile(hdu, plane: 0, from: CGPoint(x: 0.5, y: 3.5), to: CGPoint(x: 299.5, y: 3.5)).values
+        XCTAssertEqual(row, (0..<300).map { 3000 + Double($0) })
+        // Up to the very corners, and past them
+        let edge = try file.readProfile(hdu, plane: 0, from: CGPoint(x: 300, y: 200), to: CGPoint(x: 310, y: 200)).values
+        XCTAssertEqual(edge[0], 199_299)
+        XCTAssertTrue(edge[1].isNaN)
+    }
+
+    func testProfileOverUndefinedPixels() throws {
+        let url = try write { self.image($0, [5, 3], (0..<15).map { $0 == 7 ? .nan : Double($0) }, [], &$1) }
+        let file = try FITSFile(url: url)
+        let values = try file.readProfile(file.hdus[0], plane: 0, from: CGPoint(x: 0.5, y: 1.5), to: CGPoint(x: 4.5, y: 1.5)).values
+        XCTAssertEqual(values.map(\.isNaN), [false, false, true, false, false])
+        XCTAssertEqual(values[1], 6)
+        // A single point
+        XCTAssertEqual(try file.readProfile(file.hdus[0], plane: 0, from: CGPoint(x: 0.5, y: 0.5), to: CGPoint(x: 0.5, y: 0.5)).values, [0, 0])
+    }
+
+    func testSeparation() throws {
+        let url = try write {
+            self.image($0, [4, 4], (0..<16).map(Double.init), ["CTYPE1  = 'RA---ARC'", "CTYPE2  = 'DEC--ARC'", "CRVAL1  = 359.9", "CRVAL2  = 60.0", "CRPIX1  = 1.0", "CRPIX2  = 1.0", "CDELT1  = -0.1", "CDELT2  = 0.1"], &$1)
+        }
+        let sky = try XCTUnwrap(SkyCoordinates(try FITSFile(url: url).hdus[0].header))
+        let corner = CGPoint(x: 0.5, y: 0.5)
+        XCTAssertEqual(try XCTUnwrap(sky.separation(from: corner, to: CGPoint(x: 3.5, y: 4.5))), 0.5, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(sky.separation(from: corner, to: CGPoint(x: -29.5, y: 0.5))), 3, accuracy: 1e-9)
+    }
+
+    func testAxis() {
+        func labels(_ axis: PlotAxis, _ count: Int) -> [String] { axis.ticks(count: count).map(\.label) }
+        XCTAssertEqual(labels(PlotAxis(0...1), 5), ["0.0", "0.2", "0.4", "0.6", "0.8", "1.0"])
+        XCTAssertEqual(labels(PlotAxis(4990...7010), 4), ["5000", "6000", "7000"])
+        let small = PlotAxis(0...3e-17)
+        XCTAssertEqual(small.exponent, -17)
+        XCTAssertEqual(labels(small, 3), ["0", "1", "2", "3"])
+        XCTAssertEqual(small.position(small.ticks(count: 3)[3].value), 1, accuracy: 1e-9)
+
+        let log = PlotAxis(1...1000, isLogarithmic: true)
+        XCTAssertEqual(labels(log, 4), ["1", "10", "100", "1000"])
+        XCTAssertEqual(labels(PlotAxis(1...20, isLogarithmic: true), 5), ["1", "2", "5", "10", "20"])
+        XCTAssertEqual(labels(PlotAxis(850...13_000, isLogarithmic: true), 3), ["1000", "2000", "5000", "10000"])
+        XCTAssertEqual(log.position(10), 1.0 / 3, accuracy: 1e-9)
+        XCTAssertEqual(log.value(at: log.position(50)), 50, accuracy: 1e-9)
+        XCTAssertTrue(log.position(-1).isNaN)
+        XCTAssertEqual(labels(PlotAxis(100...104, isLogarithmic: true), 4), ["100", "101", "102", "103", "104"])
+        XCTAssertFalse(PlotAxis(-1...1, isLogarithmic: true).isLogarithmic)
+    }
+
+    func testAxisRange() {
+        XCTAssertEqual(PlotAxis(covering: [.nan, 0, 100, .infinity]).range, -5...105)
+        XCTAssertEqual(PlotAxis(covering: [7, 7]).range, 6.3...7.7)
+        XCTAssertEqual(PlotAxis(covering: []).range.upperBound, 1.05)
+        let log = PlotAxis(covering: [-5, 0, 1, 100], isLogarithmic: true)
+        XCTAssertTrue(log.isLogarithmic && log.range.lowerBound < 1 && log.range.lowerBound > 0.5)
+        XCTAssertFalse(PlotAxis(covering: [-5, -1], isLogarithmic: true).isLogarithmic)
+    }
+
+    func testReducedRuns() {
+        // A hundred points in each column, with a spike and a gap
+        var points = (0..<1000).map { CGPoint(x: Double($0) / 100, y: 1) }
+        points[250].y = 50
+        points[600].y = .nan
+        let runs = reducedRuns(points)
+        XCTAssertEqual(runs.count, 2)
+        XCTAssertTrue(runs[0].contains(points[250]))
+        XCTAssertEqual(runs[0].first, points[0])
+        XCTAssertEqual(runs[1].last, points[999])
+        XCTAssertLessThan(runs.joined().count, 45)
+    }
 }

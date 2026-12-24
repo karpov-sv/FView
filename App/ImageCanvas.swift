@@ -15,6 +15,9 @@ struct ImageCanvasView: NSViewRepresentable {
     func updateNSView(_ canvas: ImageCanvas, context: Context) {
         // Reading them here is what makes SwiftUI call this when they change
         canvas.update(overview: model.overview, cuts: model.cuts, display: model.display, showsPanner: viewer.showsPanner)
+        canvas.update(tool: viewer.tool, line: model.line, marked: model.marked.flatMap { i in
+            model.profile.flatMap { i < $0.values.count ? $0.point(i) : nil }
+        })
     }
 }
 
@@ -38,6 +41,20 @@ final class ImageCanvas: MTKView {
     private var showsPanner = true
     private lazy var panner = PannerView(imageSize: CGSize(width: model.width, height: model.height)) { [weak self] point in
         self?.move(to: point)
+    }
+
+    private var tool = ImageTool.pan
+    /// The line as drawn: the one of the model, or one being drawn for the first time.
+    private var line: LineCut?
+    private var marked: CGPoint?
+    private var lineDrag: LineDrag?
+    private let lineLayer = CAShapeLayer(), markLayer = CAShapeLayer()
+
+    private enum LineDrag {
+        /// Not a line yet, for a mere click not to replace the old one.
+        case new, from, to
+        /// From where the line and the pointer were.
+        case whole(LineCut, CGPoint)
     }
 
     private var overview: MTLTexture?
@@ -70,6 +87,18 @@ final class ImageCanvas: MTKView {
         enableSetNeedsDisplay = true
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
                                        owner: self))
+        wantsLayer = true
+        for (sublayer, colour) in [(lineLayer, NSColor.systemGreen), (markLayer, .systemRed)] {
+            sublayer.strokeColor = colour.cgColor
+            sublayer.fillColor = nil
+            sublayer.lineWidth = 1.5
+            // To be seen over anything
+            sublayer.shadowColor = .black
+            sublayer.shadowOpacity = 0.8
+            sublayer.shadowRadius = 1
+            sublayer.shadowOffset = .zero
+            layer?.addSublayer(sublayer)
+        }
         panner.isHidden = true
         addSubview(panner)
     }
@@ -99,6 +128,116 @@ final class ImageCanvas: MTKView {
         needsDisplay = true
     }
 
+    func update(tool: ImageTool, line: LineCut?, marked: CGPoint?) {
+        if tool != self.tool {
+            self.tool = tool
+            window?.invalidateCursorRects(for: self)
+        }
+        if lineDrag == nil { self.line = line }
+        self.marked = marked
+        placeLine()
+    }
+
+    // MARK: Line
+
+    private func viewPoint(_ point: CGPoint) -> CGPoint {
+        CGPoint(x: bounds.midX + (point.x - center.x) * scale, y: bounds.midY + (point.y - center.y) * scale)
+    }
+
+    private func placeLine() {
+        let path = CGMutablePath(), mark = CGMutablePath()
+        if let line {
+            let from = viewPoint(line.from), to = viewPoint(line.to), radius = 4.0
+            let length = hypot(to.x - from.x, to.y - from.y)
+            for end in [from, to] {
+                path.addEllipse(in: CGRect(x: end.x - radius, y: end.y - radius, width: 2 * radius, height: 2 * radius))
+            }
+            if length > 2 * radius {
+                let dx = (to.x - from.x) / length, dy = (to.y - from.y) / length
+                let tip = CGPoint(x: to.x - dx * radius, y: to.y - dy * radius)
+                path.move(to: CGPoint(x: from.x + dx * radius, y: from.y + dy * radius))
+                path.addLine(to: tip)
+                // An arrow, as the profile has a direction
+                if length > 30 {
+                    path.move(to: CGPoint(x: tip.x - 9 * dx - 4 * dy, y: tip.y - 9 * dy + 4 * dx))
+                    path.addLine(to: tip)
+                    path.addLine(to: CGPoint(x: tip.x - 9 * dx + 4 * dy, y: tip.y - 9 * dy - 4 * dx))
+                }
+            }
+        }
+        if line != nil, let marked {
+            let at = viewPoint(marked)
+            mark.addEllipse(in: CGRect(x: at.x - 5, y: at.y - 5, width: 10, height: 10))
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        lineLayer.path = path
+        markLayer.path = mark
+        CATransaction.commit()
+    }
+
+    private func beginLineDrag(_ at: CGPoint) {
+        grabbed = imagePoint(at)
+        lineDrag = .new
+        guard let line else { return }
+        let from = viewPoint(line.from), to = viewPoint(line.to), reach = 9.0
+        if hypot(at.x - to.x, at.y - to.y) < reach {
+            lineDrag = .to
+        } else if hypot(at.x - from.x, at.y - from.y) < reach {
+            lineDrag = .from
+        } else {
+            let dx = to.x - from.x, dy = to.y - from.y, square = max(dx * dx + dy * dy, 1)
+            let t = min(max(((at.x - from.x) * dx + (at.y - from.y) * dy) / square, 0), 1)
+            if hypot(at.x - from.x - t * dx, at.y - from.y - t * dy) < reach { lineDrag = .whole(line, grabbed) }
+        }
+    }
+
+    private func continueLineDrag(_ event: NSEvent) {
+        guard let lineDrag else { return }
+        let width = CGFloat(model.width), height = CGFloat(model.height)
+        func inside(_ point: CGPoint) -> CGPoint { CGPoint(x: min(max(point.x, 0), width), y: min(max(point.y, 0), height)) }
+        let at = imagePoint(location(event))
+        /// With Shift, only at multiples of 45 degrees from the other end.
+        func end(_ other: CGPoint) -> CGPoint {
+            guard event.modifierFlags.contains(.shift) else { return inside(at) }
+            let angle = (atan2(at.y - other.y, at.x - other.x) / (.pi / 4)).rounded() * .pi / 4
+            let along = (at.x - other.x) * cos(angle) + (at.y - other.y) * sin(angle)
+            return inside(CGPoint(x: other.x + along * cos(angle), y: other.y + along * sin(angle)))
+        }
+        switch lineDrag {
+        case .new:
+            guard hypot(at.x - grabbed.x, at.y - grabbed.y) * scale > 3 else { return }
+            let from = inside(grabbed)
+            line = LineCut(from: from, to: end(from))
+            self.lineDrag = .to
+        case .to: if let from = line?.from { line?.to = end(from) }
+        case .from: if let to = line?.to { line?.from = end(to) }
+        case .whole(let old, let start):
+            // The whole of it stays in the image
+            let dx = min(max(at.x - start.x, -min(old.from.x, old.to.x)), width - max(old.from.x, old.to.x))
+            let dy = min(max(at.y - start.y, -min(old.from.y, old.to.y)), height - max(old.from.y, old.to.y))
+            line = LineCut(from: CGPoint(x: old.from.x + dx, y: old.from.y + dy), to: CGPoint(x: old.to.x + dx, y: old.to.y + dy))
+        }
+        placeLine()
+        // The first line appears in the model only when done, as the plot then takes a part of this view
+        if model.line != nil { model.line = line }
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard lineDrag != nil else { return }
+        lineDrag = nil
+        model.line = line
+    }
+
+    override func keyDown(with event: NSEvent) {
+        // Escape and both kinds of Delete
+        if [53, 51, 117].contains(event.keyCode), model.line != nil { model.line = nil } else { super.keyDown(with: event) }
+    }
+
+    override func resetCursorRects() {
+        if tool == .line { addCursorRect(bounds, cursor: .crosshair) }
+    }
+
     // MARK: Geometry
 
     private var backing: CGFloat { window?.backingScaleFactor ?? 2 }
@@ -124,6 +263,7 @@ final class ImageCanvas: MTKView {
         let zoom = Double(scale * backing)
         if model.zoom != zoom { model.zoom = zoom }
         placePanner()
+        placeLine()
         needsDisplay = true
     }
 
@@ -202,11 +342,16 @@ final class ImageCanvas: MTKView {
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
         if event.clickCount == 2 { zoomToFit() }
-        grabbed = imagePoint(location(event))
+        if tool == .line { beginLineDrag(location(event)) } else { grabbed = imagePoint(location(event)) }
     }
 
     /// Keeps the grabbed point under the pointer.
     override func mouseDragged(with event: NSEvent) {
+        if lineDrag != nil {
+            continueLineDrag(event)
+            point(event)
+            return
+        }
         let now = imagePoint(location(event))
         center.x += grabbed.x - now.x
         center.y += grabbed.y - now.y
