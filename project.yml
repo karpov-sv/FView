@@ -1,0 +1,64 @@
+# XcodeGen spec. After editing it or adding files, run `xcodegen` to regenerate FView.xcodeproj.
+name: FView
+options:
+  bundleIdPrefix: io.github.karpov-sv
+  deploymentTarget:
+    macOS: "14.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    MARKETING_VERSION: 0.1.0
+    CURRENT_PROJECT_VERSION: 1
+    SWIFT_VERSION: 5.0
+    # Ad-hoc signing: builds and runs locally without any Apple account.
+    CODE_SIGN_STYLE: Manual
+    CODE_SIGN_IDENTITY: "-"
+    DEVELOPMENT_TEAM: ""
+    SWIFT_INCLUDE_PATHS: $(SRCROOT)/Vendor/cfitsio/include
+    DEAD_CODE_STRIPPING: YES
+    # By path, as with -lz a LIBRARY_PATH set for MacPorts or Homebrew would bring in theirs
+    OTHER_LDFLAGS: $(SDKROOT)/usr/lib/libz.tbd
+targets:
+  cfitsio:
+    type: library.static
+    platform: macOS
+    sources:
+      - path: Vendor/cfitsio/src
+        excludes: ["*.h"]
+    settings:
+      HEADER_SEARCH_PATHS: $(SRCROOT)/Vendor/cfitsio/include
+      GCC_WARN_INHIBIT_ALL_WARNINGS: YES
+      GCC_OPTIMIZATION_LEVEL: 2
+      CLANG_ENABLE_OBJC_WEAK: NO
+      # _REENTRANT: every document reads its file in a thread of its own.
+      GCC_PREPROCESSOR_DEFINITIONS: _REENTRANT HAVE_UNISTD_H HAVE_FTRUNCATE
+  FITSKit:
+    type: library.static
+    platform: macOS
+    sources: [FITSKit]
+    dependencies:
+      - target: cfitsio
+  FView:
+    type: application
+    platform: macOS
+    sources: [App]
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: io.github.karpov-sv.FView
+      INFOPLIST_FILE: App/Info.plist
+    dependencies:
+      - target: FITSKit
+  Tests:
+    type: bundle.unit-test
+    platform: macOS
+    sources: [Tests]
+    settings:
+      GENERATE_INFOPLIST_FILE: YES
+    dependencies:
+      - target: FITSKit
+schemes:
+  FView:
+    build:
+      targets:
+        FView: all
+    test:
+      targets: [Tests]

@@ -1,0 +1,220 @@
+import FITSKit
+import SwiftUI
+
+struct SidebarView: View {
+    @Bindable var model: ViewerModel
+
+    var body: some View {
+        List(model.hdus, id: \.index, selection: $model.selection) { hdu in
+            Label {
+                VStack(alignment: .leading) {
+                    Text("\(hdu.index)  \(hdu.name ?? "")").lineLimit(1)
+                    Text(hdu.summary).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+            } icon: {
+                Image(systemName: hdu.symbol)
+            }
+            .help(hdu.summary)
+        }
+        .safeAreaInset(edge: .bottom) {
+            if let problem = model.problem {
+                Label(problem, systemImage: "exclamationmark.triangle").font(.caption).padding(8)
+            }
+        }
+    }
+}
+
+struct ContentView: View {
+    let model: ViewerModel
+
+    var body: some View {
+        if let image = model.image {
+            ImagePane(viewer: model, model: image).id(image.hdu.index)
+        } else if let hdu = model.selected {
+            ContentUnavailableView(hdu.hasData ? "Not Shown Yet" : "No Data", systemImage: hdu.symbol,
+                                   description: Text(hdu.hasData ? "Only images are for now. \(hdu.summary)" : "This HDU has only a header."))
+        }
+    }
+}
+
+struct ImagePane: View {
+    let viewer: ViewerModel
+    @Bindable var model: ImageModel
+
+    var body: some View {
+        VStack(spacing: 0) {
+            controls.padding(8)
+            Divider()
+            ImageCanvasView(viewer: viewer, model: model)
+                .overlay {
+                    if model.overview == nil {
+                        if let problem = model.problem {
+                            ContentUnavailableView("Cannot Read the Image", systemImage: "exclamationmark.triangle", description: Text(problem))
+                        } else {
+                            ProgressView()
+                        }
+                    }
+                }
+            Divider()
+            HStack {
+                Text(model.readout).textSelection(.enabled)
+                Spacer()
+                if model.overview != nil, let problem = model.problem {
+                    Label(problem, systemImage: "exclamationmark.triangle")
+                }
+                Text(String(format: model.zoom < 0.1 ? "%.2g%%" : "%.0f%%", model.zoom * 100))
+            }
+            .font(.callout.monospacedDigit())
+            .lineLimit(1)
+            .padding(.horizontal, 8)
+            .frame(height: 24)
+        }
+    }
+
+    private var controls: some View {
+        VStack(spacing: 6) {
+            HStack {
+                Picker("Cuts", selection: $model.display.interval) {
+                    Text("Zscale").tag(DisplayInterval?.some(.zscale))
+                    Text("99%").tag(DisplayInterval?.some(.percentile))
+                    Text("Full").tag(DisplayInterval?.some(.minmax))
+                    if model.display.interval == nil { Text("Manual").tag(DisplayInterval?.none) }
+                }
+                Picker("Stretch", selection: $model.display.stretch) {
+                    ForEach(DisplayStretch.allCases, id: \.self) { Text($0.rawValue.capitalized) }
+                }
+                Picker("Colours", selection: $model.display.colormap) {
+                    ForEach(Colormap.allCases, id: \.self) { Text($0.rawValue.capitalized) }
+                }
+                Toggle("Invert", isOn: $model.display.isInverted)
+                Spacer(minLength: 0)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            HStack {
+                CutField(value: model.cuts.low) { model.setCuts(low: $0, high: model.cuts.high) }
+                HistogramView(model: model)
+                CutField(value: model.cuts.high) { model.setCuts(low: model.cuts.low, high: $0) }
+            }
+            if model.planeCount > 1 {
+                HStack {
+                    Slider(value: Binding(get: { Double(model.plane) }, set: { model.plane = Int($0.rounded()) }),
+                           in: 0...Double(model.planeCount - 1))
+                    Stepper("Plane \(model.plane + 1) of \(model.planeCount)", value: $model.plane, in: 0...(model.planeCount - 1))
+                        .monospacedDigit()
+                }
+            }
+        }
+        .controlSize(.small)
+    }
+}
+
+/// A limit of the cuts, to be typed in. Takes effect on Return only, so that just passing through does not round it.
+private struct CutField: View {
+    let value: Double
+    let action: (Double) -> Void
+    @State private var text = ""
+
+    var body: some View {
+        TextField("", text: $text)
+            .frame(width: 90)
+            .monospacedDigit()
+            .onSubmit {
+                if let new = Double(text.trimmingCharacters(in: .whitespaces)) { action(new) }
+                text = formatted
+            }
+            .onChange(of: value, initial: true) { text = formatted }
+    }
+
+    private var formatted: String { String(format: "%.6g", value) }
+}
+
+/// The distribution of the values, with the cuts to drag: either edge, or both by the middle.
+private struct HistogramView: View {
+    let model: ImageModel
+    @State private var start: (low: Double, high: Double, part: Part)?
+
+    private enum Part { case low, high, both }
+
+    var body: some View {
+        GeometryReader { geometry in
+            let width = geometry.size.width
+            Canvas { context, size in
+                guard let histogram = model.histogram else { return }
+                let low = position(model.cuts.low, histogram, size.width), high = position(model.cuts.high, histogram, size.width)
+                context.fill(Path(CGRect(x: low, y: 0, width: high - low, height: size.height)), with: .color(.accentColor.opacity(0.25)))
+                let step = size.width / CGFloat(histogram.bars.count)
+                var bars = Path()
+                for (i, bar) in histogram.bars.enumerated() {
+                    bars.addRect(CGRect(x: CGFloat(i) * step, y: size.height * (1 - bar), width: step, height: size.height * bar))
+                }
+                context.fill(bars, with: .color(.secondary))
+                for x in [low, high] {
+                    context.fill(Path(CGRect(x: x - 0.75, y: 0, width: 1.5, height: size.height)), with: .color(.accentColor))
+                }
+            }
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 0).onChanged { drag($0, width) }.onEnded { _ in start = nil })
+        }
+        .frame(height: 32)
+        .help("Drag the edges to change the contrast, or the middle for the brightness")
+    }
+
+    private func position(_ value: Double, _ histogram: Histogram, _ width: CGFloat) -> CGFloat {
+        let range = histogram.range
+        return min(max((value - range.lowerBound) / (range.upperBound - range.lowerBound), 0), 1) * width
+    }
+
+    private func drag(_ drag: DragGesture.Value, _ width: CGFloat) {
+        guard let histogram = model.histogram, width > 0 else { return }
+        let x = drag.startLocation.x
+        let start = start ?? {
+            let low = position(model.cuts.low, histogram, width), high = position(model.cuts.high, histogram, width)
+            let edge = min(8, (high - low) / 3)
+            let part: Part = x > low + edge && x < high - edge ? .both : abs(x - low) < abs(x - high) || x < low ? .low : .high
+            return (model.cuts.low, model.cuts.high, part)
+        }()
+        self.start = start
+        guard drag.translation.width != 0 else { return }
+        let range = histogram.range, shift = drag.translation.width / width * (range.upperBound - range.lowerBound)
+        let least = (range.upperBound - range.lowerBound) / 1000
+        switch start.part {
+        case .low: model.setCuts(low: min(start.low + shift, start.high - least), high: start.high)
+        case .high: model.setCuts(low: start.low, high: max(start.high + shift, start.low + least))
+        case .both: model.setCuts(low: start.low + shift, high: start.high + shift)
+        }
+    }
+}
+
+struct HeaderView: View {
+    let model: ViewerModel
+    @State private var search = ""
+
+    private struct Row: Identifiable {
+        let id: Int
+        let card: FITSCard
+    }
+
+    private var rows: [Row] {
+        let cards = model.selected?.header.cards ?? []
+        return cards.enumerated().map { Row(id: $0, card: $1) }.filter { row in
+            search.isEmpty || [row.card.key, row.card.value ?? "", row.card.comment].contains { $0.localizedCaseInsensitiveContains(search) }
+        }
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            TextField("Search the header", text: $search).textFieldStyle(.roundedBorder).padding(8)
+            Table(rows) {
+                TableColumn("Keyword") { Text($0.card.key).fontWeight(.medium).help($0.card.raw) }.width(min: 60, ideal: 80)
+                TableColumn("Value") { row in
+                    // Commentary has no value, and is better seen in the wider column
+                    Text(row.card.value ?? row.card.comment).textSelection(.enabled).help(row.card.value ?? row.card.comment)
+                }.width(min: 80, ideal: 150)
+                TableColumn("Comment") { row in
+                    Text(row.card.value == nil ? "" : row.card.comment).foregroundStyle(.secondary).help(row.card.comment)
+                }
+            }
+            .font(.callout.monospaced())
+        }
+    }
+}

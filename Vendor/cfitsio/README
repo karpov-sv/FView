@@ -1,0 +1,1 @@
+CFITSIO 4.6.4, unmodified library sources from https://heasarc.gsfc.nasa.gov/fitsio/ (utilities and Fortran wrappers left out; module.modulemap added).

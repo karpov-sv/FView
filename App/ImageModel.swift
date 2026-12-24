@@ -1,0 +1,195 @@
+import FITSKit
+import Foundation
+import Observation
+
+/// Choices that stay when going from one image to another.
+struct DisplaySettings {
+    /// Nil when the cuts are set by hand.
+    var interval: DisplayInterval? = .zscale
+    var stretch = DisplayStretch.linear
+    var colormap = Colormap.grey
+    var isInverted = false
+}
+
+struct Histogram {
+    let range: ClosedRange<Double>
+    /// Logarithms of the counts, up to 1.
+    let bars: [Double]
+
+    /// Over most of the values, but not so far that the cuts become too narrow to drag.
+    init(_ pixels: [Float], including cuts: (low: Double, high: Double)) {
+        let step = max(1, pixels.count / 500_000) | 1
+        let sample = stride(from: 0, to: pixels.count, by: step).map { pixels[$0] }.filter(\.isFinite).sorted()
+        var low = cuts.low, high = cuts.high
+        if !sample.isEmpty {
+            let reach = 2 * (cuts.high - cuts.low)
+            low = min(low, max(Double(sample[sample.count / 1000]), low - reach))
+            high = max(high, min(Double(sample[sample.count - 1 - sample.count / 1000]), high + reach))
+        }
+        let margin = (high - low) * 0.05
+        range = (low - margin)...(high + margin)
+        var counts = [Double](repeating: 0, count: 120)
+        let scale = 120 / (range.upperBound - range.lowerBound)
+        for value in sample {
+            let position = (Double(value) - range.lowerBound) * scale
+            if position >= 0, position < 120 { counts[Int(position)] += 1 }
+        }
+        let top = log(1 + (counts.max() ?? 0))
+        bars = counts.map { top > 0 ? log(1 + $0) / top : 0 }
+    }
+}
+
+/// An image HDU: the plane shown, and how.
+@MainActor @Observable
+final class ImageModel {
+    /// Side of the reduced image that is always in memory.
+    private nonisolated static let overviewSize = 2048
+
+    let hdu: FITSHDU
+    let width, height, planeCount: Int
+    let sky: SkyCoordinates?
+    private let bitpix: Int
+    let reader: FileReader
+
+    var display: DisplaySettings {
+        didSet { if let interval = display.interval, interval != oldValue.interval { applyCuts(interval) } }
+    }
+    private(set) var cuts: (low: Double, high: Double) = (0, 1)
+    private(set) var overview: FITSPlane?
+    private(set) var histogram: Histogram?
+    private(set) var problem: String?
+    var plane: Int {
+        didSet { if plane != oldValue { load() } }
+    }
+
+    private(set) var readout = ""
+    /// Screen pixels for one of the image.
+    var zoom = 1.0
+
+    @ObservationIgnored private var isLoading = false
+    @ObservationIgnored private var pointer: (x: Double, y: Double)?
+    @ObservationIgnored private var isReadingPixel = false
+
+    init(hdu: FITSHDU, reader: FileReader, display: DisplaySettings) {
+        guard case .image(let axes, let bitpix) = hdu.content else { fatalError("Not an image") }
+        self.hdu = hdu
+        self.reader = reader
+        self.bitpix = bitpix
+        // Cuts set by hand were for another image
+        var display = display
+        if display.interval == nil { display.interval = .zscale }
+        self.display = display
+        width = axes[0]
+        height = axes[1]
+        let planes = axes.dropFirst(2).reduce(1, *)
+        planeCount = planes
+        plane = planes / 2
+        sky = SkyCoordinates(hdu.header)
+        load()
+    }
+
+    /// Reads the current plane, skipping those passed by while the slider was moving.
+    private func load() {
+        guard !isLoading else { return }
+        isLoading = true
+        Task {
+            var done: Int?
+            while done != plane {
+                let wanted = plane
+                await load(plane: wanted)
+                done = wanted
+            }
+            isLoading = false
+        }
+    }
+
+    private func load(plane: Int) async {
+        let interval = display.interval, current = cuts
+        do {
+            let (image, limits, histogram) = try await reader.read { [hdu] file in
+                let image = try file.readPlane(hdu, maxSize: Self.overviewSize, plane: plane)
+                let limits = interval.map { image.limits($0) }.map { (low: Double($0.low), high: Double($0.high)) } ?? current
+                return (image, limits, Histogram(image.pixels, including: limits))
+            }
+            // The choice may have changed meanwhile
+            overview = image
+            self.histogram = histogram
+            if display.interval == interval, interval != nil {
+                cuts = limits
+            } else if let interval = display.interval {
+                applyCuts(interval)
+            }
+            problem = image.isIncomplete ? "The file is truncated: a part of the image is missing" : nil
+            readPixel()
+        } catch {
+            overview = nil
+            problem = error.localizedDescription
+        }
+    }
+
+    // MARK: Cuts
+
+    private func applyCuts(_ interval: DisplayInterval) {
+        guard let overview else { return }
+        let limits = overview.limits(interval)
+        cuts = (Double(limits.low), Double(limits.high))
+        histogram = Histogram(overview.pixels, including: cuts)
+    }
+
+    /// Cuts set by hand, which then stay for all the planes.
+    func setCuts(low: Double, high: Double) {
+        guard low < high, low.isFinite, high.isFinite else { return }
+        display.interval = nil
+        cuts = (low, high)
+    }
+
+    // MARK: Readout
+
+    /// Shows what is at a position, in pixels from the corner of the image; nil for nothing.
+    func point(at position: (x: Double, y: Double)?) {
+        if let position, position.x >= 0, position.y >= 0, position.x < Double(width), position.y < Double(height) {
+            pointer = position
+        } else {
+            pointer = nil
+        }
+        readPixel()
+    }
+
+    /// The value is from the file, for what is on the screen may be averaged. Only the last position waits for it.
+    private func readPixel() {
+        guard !isReadingPixel else { return }
+        guard let start = pointer else {
+            readout = ""
+            return
+        }
+        isReadingPixel = true
+        Task {
+            var at = start
+            while true {
+                let (x, y, plane) = (Int(at.x), Int(at.y), plane)
+                let value = try? await reader.read { [hdu] in try $0.readPixel(hdu, plane: plane, x: x, y: y) }
+                guard let now = pointer else {
+                    readout = ""
+                    break
+                }
+                readout = describe(at, value)
+                if now == at { break }
+                at = now
+            }
+            isReadingPixel = false
+        }
+    }
+
+    private func describe(_ at: (x: Double, y: Double), _ value: Double?) -> String {
+        // FITS has the centre of the first pixel at 1
+        var parts = ["x \(Int(at.x) + 1)  y \(Int(at.y) + 1)"]
+        if let text = sky?.text(x: at.x + 0.5, y: at.y + 0.5) { parts.append(text) }
+        if let value {
+            let number = !value.isFinite ? "undefined"
+                : bitpix > 0 && value == value.rounded() ? String(format: "%.0f", value)
+                : String(format: bitpix == -64 ? "%.10g" : "%.7g", value)
+            parts.append("= " + number + (hdu.header.string("BUNIT").map { " " + $0 } ?? ""))
+        }
+        return parts.joined(separator: "   ")
+    }
+}
