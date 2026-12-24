@@ -108,6 +108,7 @@ final class ColumnPlotModel {
         var data = PlotData(series: plot.series.map { .init(x: $0.x, y: $0.y, style: .points) }, xLabel: plot.xLabel, yLabel: plot.yLabel)
         data.yRange = typicalRange
         data.isInverted = isInverted
+        data.showsDensity = true
         data.isFlippedX = isFlippedX
         data.isLogarithmicX = isLogarithmicX
         return data

@@ -39,6 +39,8 @@ How an image gets to the screen:
 
 A plot of a table or of an image profile can move to a window of its own (`PlotWindowController`); `ViewerModel` then keeps the model it is of when another HDU is selected. The zoom is in `PlotZoom`, for it to stay as the view is made anew.
 
+Crowded points of a table are coloured by their density (`FITSKit/PointDensity.swift`), decided anew for each range shown.
+
 `PlotView` knows nothing about what it shows, being used for images and spectra alike. Its axes and the thinning of points are in `FITSKit/PlotAxis.swift`; what it shows for a line or a circle over the image (`ImageModel.cut`) comes from `readProfile` and `readRadialProfile` by way of `ImageModel.profile`. For spectra it also passes on the range selected to fit a line in (`FITSKit/LineFit.swift`). An `Aperture` keeps the point as clicked; the centre found is in the `RadialProfile`.
 
 `FITSFile.plot` (`FITSKit/Plot.swift`) decides whether an HDU is a spectrum or a light curve, by the names of its columns or the axes of its image; anything else is nil. An image or a table that is a spectrum too becomes an `ImageModel` or a `TableModel` only when the user asks for it.

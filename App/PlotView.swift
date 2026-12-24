@@ -35,6 +35,8 @@ struct PlotData {
     /// The same for the horizontal axis, and whether it is logarithmic.
     var isFlippedX = false
     var isLogarithmicX = false
+    /// Whether to colour the points of the first series by their density, once there are too many to tell apart.
+    var showsDensity = false
     var markers: [Marker] = []
     var xLabel: String
     var yLabel: String
@@ -121,6 +123,16 @@ final class PlotView: NSView {
     private var hovered: PlotPoint?
     /// Apart from the rest, for moving the pointer not to draw it all again.
     private let cursorLayer = CAShapeLayer(), dotLayer = CAShapeLayer()
+    /// Points of the first series coloured by their density, kept while the axes are the same.
+    private struct Shading {
+        /// Nil if there is no need for it.
+        let image: CGImage?
+        let size: CGSize
+        /// Count with the last colour, and whether there are higher ones.
+        let highest: Int
+        let isExceeded: Bool
+    }
+    private var shading: Shading?
     private var selection: (start: CGPoint, end: CGPoint)?
     /// Where the button was pressed.
     private var pressed = CGPoint.zero
@@ -178,17 +190,20 @@ final class PlotView: NSView {
             let visible = data.series.lazy.filter { !$0.isFlagged }.flatMap { zip($0.x, $0.y) }.filter { x.contains($0.0) }.map(\.1)
             yAxis = PlotAxis(covering: visible, isLogarithmic: isLogarithmic)
         }
+        shading = nil
         needsDisplay = true
         placeCursor()
     }
 
     override func setFrameSize(_ size: NSSize) {
         super.setFrameSize(size)
+        shading = nil
         placeCursor()
     }
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
+        shading = nil
         placeCursor()
     }
 
@@ -360,19 +375,79 @@ final class PlotView: NSView {
         NSColor.textBackgroundColor.setFill()
         bounds.fill()
         let area = plotArea
+        if data.showsDensity, shading == nil, let series = data.series.first { shading = shade(series, area) }
         drawAxes(area, context)
+        drawScale(area, context)
 
         context.saveGState()
         context.clip(to: area)
         let colours: [NSColor] = [.controlAccentColor, .systemOrange, .systemGreen, .systemPurple]
         for series in data.series where series.isFlagged { draw(series, .tertiaryLabelColor, area, context) }
-        for (i, series) in data.series.filter({ !$0.isFlagged }).enumerated() { draw(series, colours[i % colours.count], area, context) }
+        for (i, series) in data.series.filter({ !$0.isFlagged }).enumerated() {
+            if i == 0, let shading, let image = shading.image {
+                context.interpolationQuality = .none
+                context.draw(image, in: CGRect(origin: area.origin, size: shading.size))
+            } else {
+                draw(series, colours[i % colours.count], area, context)
+            }
+        }
         drawMarkers(area, context)
         if let selected = selectedArea, selected.width > 2 {
             context.setFillColor(NSColor.controlAccentColor.withAlphaComponent(0.15).cgColor)
             context.fill(selected)
         }
         context.restoreGState()
+    }
+
+    /// Side of the cells to count the points in.
+    private static let cellSize = 2.0
+
+    /// Colours for the density: those next to the background would not be seen.
+    private var densityColours: [UInt8] {
+        let isDark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        let table = Colormap.viridis.table, first = isDark ? 70 : 0, last = isDark ? 255 : 240
+        return (0..<256).flatMap { i -> ArraySlice<UInt8> in
+            let k = first + (last - first) * i / 255
+            return table[(k * 4)..<(k * 4 + 4)]
+        }
+    }
+
+    private static func image(_ pixels: [UInt8], width: Int, height: Int) -> CGImage? {
+        guard let provider = CGDataProvider(data: Data(pixels) as CFData), let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+        return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4, space: space,
+                       bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue), provider: provider, decode: nil,
+                       shouldInterpolate: false, intent: .defaultIntent)
+    }
+
+    private func shade(_ series: PlotData.Series, _ area: CGRect) -> Shading {
+        let density = PointDensity(x: series.x, y: series.y, xAxis: xAxis, yAxis: yAxis, isFlippedX: data.isFlippedX, isFlippedY: data.isInverted,
+                                   columns: max(1, Int(area.width / Self.cellSize)), rows: max(1, Int(area.height / Self.cellSize)))
+        guard density.isCrowded else { return Shading(image: nil, size: .zero, highest: 0, isExceeded: false) }
+        let highest = max(density.typicalHighest, 2), scale = 255 / log(Double(highest)), colours = densityColours
+        var pixels = [UInt8](repeating: 0, count: density.counts.count * 4)
+        for row in 0..<density.rows {
+            for column in 0..<density.columns {
+                let count = density.counts[row * density.columns + column]
+                guard count > 0 else { continue }
+                // Rows of an image go from the top
+                let to = ((density.rows - 1 - row) * density.columns + column) * 4, colour = min(Int(log(Double(count)) * scale), 255) * 4
+                for i in 0..<4 { pixels[to + i] = colours[colour + i] }
+            }
+        }
+        return Shading(image: Self.image(pixels, width: density.columns, height: density.rows), size: area.size, highest: highest,
+                       isExceeded: (density.counts.max() ?? 0) > highest)
+    }
+
+    /// What the colours of the density mean, next to the title of the horizontal axis.
+    private func drawScale(_ area: CGRect, _ context: CGContext) {
+        guard let shading, shading.image != nil, let bar = Self.image(densityColours, width: 256, height: 1) else { return }
+        let attributes: [NSAttributedString.Key: Any] = [.font: Self.font, .foregroundColor: NSColor.secondaryLabelColor]
+        let last = NSAttributedString(string: "\(shading.highest)\(shading.isExceeded ? "+" : "") points", attributes: attributes)
+        let first = NSAttributedString(string: "1", attributes: attributes)
+        let end = area.maxX - last.size().width
+        last.draw(at: CGPoint(x: end, y: 2))
+        context.draw(bar, in: CGRect(x: end - 64, y: 5, width: 60, height: 6))
+        first.draw(at: CGPoint(x: end - 68 - first.size().width, y: 2))
     }
 
     private func draw(_ series: PlotData.Series, _ colour: NSColor, _ area: CGRect, _ context: CGContext) {

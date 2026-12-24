@@ -754,6 +754,28 @@ final class Tests: XCTestCase {
         XCTAssertEqual(runs[1].last, points[999])
         XCTAssertLessThan(runs.joined().count, 45)
     }
+
+    func testPointDensity() {
+        let axis = PlotAxis(0...10)
+        let few = PointDensity(x: [0, 9.9, 10, 5, .nan, 11], y: [0, 0, 10, .nan, 1, 1], xAxis: axis, yAxis: axis, columns: 2, rows: 2)
+        XCTAssertEqual(few.counts, [1, 1, 0, 1])
+        XCTAssertEqual(few.pointCount, 3)
+        XCTAssertFalse(few.isCrowded)
+        let flipped = PointDensity(x: [1], y: [1], xAxis: axis, yAxis: axis, isFlippedX: true, isFlippedY: true, columns: 2, rows: 2)
+        XCTAssertEqual(flipped.counts, [0, 0, 0, 1])
+        // Values that have no place on a logarithmic axis
+        let log = PointDensity(x: [-1, 0, 2, 50], y: [1, 1, 1, 1], xAxis: PlotAxis(1...100, isLogarithmic: true), yAxis: axis, columns: 2, rows: 1)
+        XCTAssertEqual(log.counts, [1, 1])
+
+        // One value repeated does not set the scale
+        let x = (0..<20_000).map { Double($0 % 1000) / 100 } + [Double](repeating: 5, count: 5000)
+        let many = PointDensity(x: x, y: x.map { _ in 5 }, xAxis: axis, yAxis: axis, columns: 1000, rows: 1)
+        XCTAssertTrue(many.isCrowded)
+        XCTAssertLessThan(many.typicalHighest, 100)
+        // The same number of points, each in its own place
+        let apart = (0..<20_000).map { (Double($0 % 200) / 20, Double($0 / 200) / 10) }
+        XCTAssertFalse(PointDensity(x: apart.map(\.0), y: apart.map(\.1), xAxis: axis, yAxis: axis, columns: 400, rows: 200).isCrowded)
+    }
 }
 
 private extension FITSHDU.Content {

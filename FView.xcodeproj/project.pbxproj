@@ -91,6 +91,7 @@
 		EB45DF9E771F0747993E409D /* Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DCB631EA19D704B871C6241B /* Tests.swift */; };
 		EC57F7C6FC0368A58232E94F /* getcolui.c in Sources */ = {isa = PBXBuildFile; fileRef = EE02DAB322F9247B3B808AE9 /* getcolui.c */; };
 		EE992D64858781898BABB368 /* LineFit.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30F7F59E4B4F0457072683C5 /* LineFit.swift */; };
+		F0CB65C9ECBF02EF42CAD40F /* PointDensity.swift in Sources */ = {isa = PBXBuildFile; fileRef = EBCF3B1918C2840B63DD3105 /* PointDensity.swift */; };
 		F414297394CCCF115B5AB9E8 /* putcole.c in Sources */ = {isa = PBXBuildFile; fileRef = 4166C85BEE6A4A527EBC0D32 /* putcole.c */; };
 		F61FDD2A2F33BF330CE730F1 /* PannerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 13A8651A2E0F4314D4D3631E /* PannerView.swift */; };
 		F76816107CF6E2B96D47BD3A /* SkyCoordinates.swift in Sources */ = {isa = PBXBuildFile; fileRef = 186D27383E252EBE687762D6 /* SkyCoordinates.swift */; };
@@ -210,6 +211,7 @@
 		E8ED8C223AF289F4C6F3F57D /* fits_hdecompress.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = fits_hdecompress.c; sourceTree = "<group>"; };
 		E908F231E90AEEC28A806F1D /* quantize.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = quantize.c; sourceTree = "<group>"; };
 		E98037E6F146AA2E56695819 /* fits_hcompress.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = fits_hcompress.c; sourceTree = "<group>"; };
+		EBCF3B1918C2840B63DD3105 /* PointDensity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PointDensity.swift; sourceTree = "<group>"; };
 		EBFE19EB1A5DFDDBBA5B97D8 /* PlotWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlotWindow.swift; sourceTree = "<group>"; };
 		EE02DAB322F9247B3B808AE9 /* getcolui.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = getcolui.c; sourceTree = "<group>"; };
 		EE26E043DE62E5D5A9CC6977 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
@@ -271,6 +273,7 @@
 				30F7F59E4B4F0457072683C5 /* LineFit.swift */,
 				0DF0A1A314F163B683E95FA3 /* Plot.swift */,
 				F308BD87EE639AF0B377DE65 /* PlotAxis.swift */,
+				EBCF3B1918C2840B63DD3105 /* PointDensity.swift */,
 				108CA200B0777B0F92DD05F1 /* Profile.swift */,
 				519C391B5E03A9A580DF5E15 /* RadialProfile.swift */,
 				186D27383E252EBE687762D6 /* SkyCoordinates.swift */,
@@ -647,6 +650,7 @@
 				EE992D64858781898BABB368 /* LineFit.swift in Sources */,
 				FCAE44063288592831760C3C /* Plot.swift in Sources */,
 				1CA96B6122BA5C3B910CD915 /* PlotAxis.swift in Sources */,
+				F0CB65C9ECBF02EF42CAD40F /* PointDensity.swift in Sources */,
 				D43BDAC15EF1950056FBC3E8 /* Profile.swift in Sources */,
 				329401EB85103F43507D8FF6 /* RadialProfile.swift in Sources */,
 				F76816107CF6E2B96D47BD3A /* SkyCoordinates.swift in Sources */,
