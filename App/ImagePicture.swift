@@ -33,7 +33,7 @@ enum ImagePicture {
                 try $0.readTile(hdu, plane: plane, x: 0, y: first * binning, width: width, height: count, binning: binning, pixelBudget: .max)
             }
             guard let texture = renderer.texture(pixels, width: width, height: count) else { throw CocoaError(.fileWriteUnknown) }
-            let quad = ImageRenderer.Quad(texture: texture, from: [-1, -1], to: [1, 1], span: [Float(width), Float(count)], footprint: 1)
+            let quad = ImageRenderer.Quad(texture: texture, origin: [-1, -1], right: [2, 0], up: [0, 2], span: [Float(width), Float(count)], footprint: 1)
             guard renderer.draw([quad], cuts: cuts, display: display, backdrop: .none, width: width, height: count,
                                 into: data.mutableBytes + (height - first - count) * width * 4) else { throw CocoaError(.fileWriteUnknown) }
         }

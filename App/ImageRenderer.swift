@@ -5,8 +5,8 @@ import simd
 
 /// What the shader gets for each texture. The layout has to match `Uniforms` in the source below.
 private struct Uniforms {
-    /// Corners on the screen, in the units of Metal.
-    var from, to: SIMD2<Float>
+    /// A corner on the screen and the sides from it, in the units of Metal.
+    var origin, right, up: SIMD2<Float>
     /// Extent of the texture used, in its pixels; may end inside of one.
     var span: SIMD2<Float>
     var cuts: SIMD2<Float>
@@ -117,19 +117,21 @@ final class ImageRenderer {
         /// In pixels of the screen.
         let radius, width: Float
         let colour: SIMD4<Float>
+        /// How the image is turned, by the rows.
+        let axes: SIMD4<Float>
     }
 
     /// The layout has to match the one in the source below.
     private struct MarkUniforms {
         var center, scale, pixel: SIMD2<Float>
         var radius, width: Float
-        var colour: SIMD4<Float>
+        var colour, axes: SIMD4<Float>
     }
 
     struct Quad {
         let texture: MTLTexture
-        /// In the coordinates of Metal: from -1 to 1, upwards.
-        let from, to: SIMD2<Float>
+        /// The corner of its first pixel, and the sides from there along the rows and the columns, in the coordinates of Metal: from -1 to 1, upwards.
+        let origin, right, up: SIMD2<Float>
         let span: SIMD2<Float>
         let footprint: Float
     }
@@ -176,7 +178,7 @@ final class ImageRenderer {
         encoder.setRenderPipelineState(pipeline)
         encoder.setFragmentTexture(colormaps[display.colormap], index: 1)
         for quad in quads {
-            var uniforms = Uniforms(from: quad.from, to: quad.to, span: quad.span,
+            var uniforms = Uniforms(origin: quad.origin, right: quad.right, up: quad.up, span: quad.span,
                                     cuts: [Float(cuts.low), Float(cuts.high)], footprint: quad.footprint,
                                     stretch: Int32(DisplayStretch.allCases.firstIndex(of: display.stretch)!),
                                     isInverted: display.isInverted ? 1 : 0,
@@ -187,7 +189,7 @@ final class ImageRenderer {
             encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
         }
         for marks in marks {
-            var uniforms = MarkUniforms(center: marks.center, scale: marks.scale, pixel: marks.pixel, radius: marks.radius, width: marks.width, colour: marks.colour)
+            var uniforms = MarkUniforms(center: marks.center, scale: marks.scale, pixel: marks.pixel, radius: marks.radius, width: marks.width, colour: marks.colour, axes: marks.axes)
             encoder.setRenderPipelineState(markPipeline)
             encoder.setVertexBytes(&uniforms, length: MemoryLayout<MarkUniforms>.stride, index: 0)
             encoder.setVertexBuffer(marks.buffer, offset: 0, index: 1)
@@ -202,7 +204,7 @@ final class ImageRenderer {
     using namespace metal;
 
     struct Uniforms {
-        float2 from, to, span, cuts;
+        float2 origin, right, up, span, cuts;
         float footprint;
         int stretch, isInverted;
         float period;
@@ -212,7 +214,7 @@ final class ImageRenderer {
 
     vertex Point corner(uint i [[vertex_id]], constant Uniforms &u [[buffer(0)]]) {
         float2 c = float2(i & 1, i >> 1);
-        return { float4(mix(u.from, u.to, c), 0, 1), c * u.span };
+        return { float4(u.origin + c.x * u.right + c.y * u.up, 0, 1), c * u.span };
     }
 
     // By the bits, as isfinite() is optimised away by the fast mathematics
@@ -246,13 +248,14 @@ final class ImageRenderer {
         return colours.read(uint2(uint(round(t * 255)), 0));
     }
 
-    struct MarkUniforms { float2 center, scale, pixel; float radius, width; float4 colour; };
+    struct MarkUniforms { float2 center, scale, pixel; float radius, width; float4 colour, axes; };
     struct MarkPoint { float4 position [[position]]; float2 offset; };
 
     vertex MarkPoint markCorner(uint i [[vertex_id]], uint n [[instance_id]], constant MarkUniforms &u [[buffer(0)]],
                                 constant float2 *points [[buffer(1)]]) {
         float2 offset = (float2(i & 1, i >> 1) * 2 - 1) * (u.radius + u.width + 2);
-        return { float4((points[n] - u.center) * u.scale + offset * u.pixel, 0, 1), offset };
+        float2 from = points[n] - u.center;
+        return { float4(float2(dot(u.axes.xy, from), dot(u.axes.zw, from)) * u.scale + offset * u.pixel, 0, 1), offset };
     }
 
     // With a dark edge, to be seen over anything

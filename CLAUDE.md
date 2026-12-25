@@ -64,6 +64,8 @@ Tables are saved by `FITSFile.save` (`FITSKit/Export.swift`): to FITS as the byt
 
 The shader is compiled from a string at launch, because Xcode needs a separately downloaded toolchain for `.metal` files. Its `Uniforms` and `stretch` numbers have to match the Swift struct and the order of `DisplayStretch`.
 
+The view may be turned for the north to be up (`FITSKit/Orientation.swift`). Only `viewPoint` and `imagePoint` of `ImageCanvas` know how, with the same for the panner: everything over the image has to go through them, and not to take the sides of the image for those of the screen.
+
 Coordinates: image positions in the code count from 0 at the corner of the first pixel, upwards; FITS (`SkyCoordinates`, the readout) has the centre of the first pixel at 1.
 
 File types are declared in `App/Info.plist`. Other apps may claim FITS under types of their own (AstroImageJ, QLFits), so those are listed too.

@@ -88,9 +88,9 @@ final class Tests: XCTestCase {
             }
             return try XCTUnwrap(SkyCoordinates(try FITSFile(url: url).hdus[0].header))
         }
-        let area = CGRect(x: 0, y: 0, width: 1000, height: 800)
+        let area = [CGPoint(x: 0, y: 0), CGPoint(x: 1000, y: 0), CGPoint(x: 1000, y: 800), CGPoint(x: 0, y: 800)]
         for sky in [try sky(0.1, 20), try sky(200, -60), try sky(30, 90), try sky(120, -89.8), try sky(359.9, 0, "GLON-TAN GLAT-TAN"), try sky(83, 22, "RA---SIN DEC--SIN", [0.0007, 0.0007, -0.0007, 0.0007])] {
-            let grid = SkyGrid(sky, area: area, spacing: 150, cell: 25)
+            let grid = SkyGrid(sky, within: area, spacing: 150, cell: 25)
             XCTAssertTrue((2...12).contains(grid.lines.filter { !$0.isLongitude }.count))
             XCTAssertTrue((2...24).contains(grid.lines.filter(\.isLongitude).count))
             for line in grid.lines {
@@ -104,7 +104,7 @@ final class Tests: XCTestCase {
             }
         }
         // Across midnight, with no line twice
-        let labels = SkyGrid(try sky(0.1, 20), area: area, spacing: 150, cell: 25).lines.map(\.label)
+        let labels = SkyGrid(try sky(0.1, 20), within: area, spacing: 150, cell: 25).lines.map(\.label)
         XCTAssertEqual(Set(labels).count, labels.count)
         XCTAssertTrue(labels.contains("00h00m") && labels.contains("23h59m") && labels.contains("+20°00′"), "\(labels)")
 
@@ -115,6 +115,39 @@ final class Tests: XCTestCase {
         XCTAssertEqual(east.dx, -0.5.squareRoot(), accuracy: 1e-6)
         XCTAssertEqual(east.dy, 0.5.squareRoot(), accuracy: 1e-6)
         XCTAssertNil(try sky(30, 90).directions(at: CGPoint(x: 499.5, y: 399.5)))
+
+        // North up: turned by any angle, and flipped or not
+        for matrix in [[-0.0007, 0.0007, 0.0007, 0.0007], [0.0007, 0.0007, -0.0007, 0.0007], [0.001, 0, 0, 0.001], [0, -0.001, -0.001, 0], [-0.001, 0, 0, 0.001]] {
+            let sky = try sky(83, 22, "RA---TAN DEC--TAN", matrix), turned = try XCTUnwrap(Orientation(northUp: sky, width: 999, height: 799))
+            let (north, east) = try XCTUnwrap(sky.directions(at: CGPoint(x: 499.5, y: 399.5))), up = turned.applied(north), left = turned.applied(east)
+            XCTAssertEqual(up.dx, 0, accuracy: 1e-6)
+            XCTAssertEqual(up.dy, 1, accuracy: 1e-6)
+            XCTAssertEqual(left.dx, -1, accuracy: 1e-6)
+            XCTAssertEqual(left.dy, 0, accuracy: 1e-6)
+            let back = turned.reversed(turned.applied(CGVector(dx: 3, dy: 5)))
+            XCTAssertEqual(back.dx, 3, accuracy: 1e-9)
+            XCTAssertEqual(back.dy, 5, accuracy: 1e-9)
+
+            // The grid of what is turned so, and halved
+            let toImage = { (point: CGPoint) -> CGPoint in
+                let from = turned.reversed(CGVector(dx: point.x * 2, dy: point.y * 2))
+                return CGPoint(x: 499.5 + from.dx, y: 399.5 + from.dy)
+            }
+            let outline = area.map { corner -> CGPoint in
+                let to = turned.applied(CGVector(dx: corner.x - 499.5, dy: corner.y - 399.5))
+                return CGPoint(x: to.dx / 2, y: to.dy / 2)
+            }
+            let grid = SkyGrid(sky, within: outline, spacing: 75, cell: 12, toImage: toImage)
+            XCTAssertGreaterThan(grid.lines.count, 5)
+            for line in grid.lines {
+                XCTAssertEqual(line.anchor.edge, line.isLongitude ? .bottom : .left)
+                for point in line.segments.flatMap({ [toImage($0.from), toImage($0.to)] }) {
+                    XCTAssertTrue(CGRect(x: 0, y: 0, width: 1000, height: 800).insetBy(dx: -0.001, dy: -0.001).contains(point))
+                    let at = try XCTUnwrap(sky.position(x: point.x + 0.5, y: point.y + 0.5))
+                    XCTAssertEqual(line.isLongitude ? SkyGrid.wrapped(at.longitude - line.value) * cos(at.latitude * .pi / 180) : at.latitude - line.value, 0, accuracy: 0.0003)
+                }
+            }
+        }
 
         XCTAssertEqual(SkyGrid.Step(atLeast: 0.4 / 3600, isSexagesimal: true, isLongitude: true).label(1201), "00h01m00.05s")
         XCTAssertEqual(SkyGrid.Step(atLeast: 0.9 / 3600, isSexagesimal: true, isLongitude: false).label(-61), "-00°01′01″")

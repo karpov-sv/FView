@@ -16,6 +16,7 @@ struct ImageCanvasView: NSViewRepresentable {
         // Reading them here is what makes SwiftUI call this when they change
         canvas.update(overview: model.overview, cuts: model.cuts, display: model.display, showsPanner: viewer.showsPanner)
         canvas.update(lines: model.markers(viewer.lineMarks))
+        canvas.update(orientation: viewer.isNorthUp ? model.northUp ?? .identity : .identity)
         canvas.update(showsGrid: viewer.showsGrid, showsCompass: viewer.showsCompass)
         canvas.update(marks: viewer.catalogue?.marks, selected: viewer.catalogue?.selection.rows ?? [])
         canvas.update(tool: viewer.tool, line: model.cut?.line, aperture: model.centeredAperture,
@@ -110,6 +111,7 @@ final class ImageCanvas: MTKView {
     private var center: CGPoint
     /// Points of the screen for a pixel.
     private var scale: CGFloat = 1
+    private var orientation = Orientation.identity
     /// The point of the image where a drag began.
     private var grabbed = CGPoint.zero
     /// Whether to keep the whole image visible when the size changes.
@@ -172,6 +174,17 @@ final class ImageCanvas: MTKView {
         needsDisplay = true
     }
 
+    /// Around the middle of the view.
+    func update(orientation new: Orientation) {
+        guard new != orientation else { return }
+        orientation = new
+        // SwiftUI is updating now, when its state is not to be changed
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            if isFitted { fit() } else { moved() }
+        }
+    }
+
     func update(showsGrid: Bool, showsCompass: Bool) {
         guard showsGrid != self.showsGrid || showsCompass != self.showsCompass else { return }
         (self.showsGrid, self.showsCompass) = (showsGrid, showsCompass)
@@ -179,9 +192,7 @@ final class ImageCanvas: MTKView {
     }
 
     private func placeSky() {
-        let low = imagePoint(.zero), high = imagePoint(CGPoint(x: bounds.maxX, y: bounds.maxY))
-        let part = CGRect(x: low.x, y: low.y, width: high.x - low.x, height: high.y - low.y).intersection(CGRect(x: 0, y: 0, width: model.width, height: model.height))
-        skyOverlay.update(model.sky, showsGrid: showsGrid, showsCompass: showsCompass, part: part, scale: scale) { [unowned self] in viewPoint($0) }
+        skyOverlay.update(model.sky, showsGrid: showsGrid, showsCompass: showsCompass, corners: corners, scale: scale) { [unowned self] in imagePoint($0) }
     }
 
     func update(lines: [PlotData.Marker]) {
@@ -247,7 +258,14 @@ final class ImageCanvas: MTKView {
     // MARK: Cuts
 
     private func viewPoint(_ point: CGPoint) -> CGPoint {
-        CGPoint(x: bounds.midX + (point.x - center.x) * scale, y: bounds.midY + (point.y - center.y) * scale)
+        let from = orientation.applied(CGVector(dx: point.x - center.x, dy: point.y - center.y))
+        return CGPoint(x: bounds.midX + from.dx * scale, y: bounds.midY + from.dy * scale)
+    }
+
+    /// Of the image in the view, around it.
+    private var corners: [CGPoint] {
+        let width = CGFloat(model.width), height = CGFloat(model.height)
+        return [CGPoint.zero, CGPoint(x: width, y: 0), CGPoint(x: width, y: height), CGPoint(x: 0, y: height)].map(viewPoint)
     }
 
     private func placeCuts() {
@@ -349,9 +367,12 @@ final class ImageCanvas: MTKView {
         /// With Shift, only at multiples of 45 degrees from the other end.
         func end(_ other: CGPoint) -> CGPoint {
             guard event.modifierFlags.contains(.shift) else { return inside(at) }
-            let angle = (atan2(at.y - other.y, at.x - other.x) / (.pi / 4)).rounded() * .pi / 4
-            let along = (at.x - other.x) * cos(angle) + (at.y - other.y) * sin(angle)
-            return inside(CGPoint(x: other.x + along * cos(angle), y: other.y + along * sin(angle)))
+            // As they are on the screen
+            let from = orientation.applied(CGVector(dx: at.x - other.x, dy: at.y - other.y))
+            let angle = (atan2(from.dy, from.dx) / (.pi / 4)).rounded() * .pi / 4
+            let along = from.dx * cos(angle) + from.dy * sin(angle)
+            let to = orientation.reversed(CGVector(dx: along * cos(angle), dy: along * sin(angle)))
+            return inside(CGPoint(x: other.x + to.dx, y: other.y + to.dy))
         }
         switch lineDrag {
         case .new:
@@ -460,10 +481,21 @@ final class ImageCanvas: MTKView {
     // MARK: Geometry
 
     private var backing: CGFloat { window?.backingScaleFactor ?? 2 }
-    private var fittingScale: CGFloat { min(bounds.width / CGFloat(model.width), bounds.height / CGFloat(model.height)) }
+    private var fittingScale: CGFloat {
+        let extent = orientation.extent(CGSize(width: model.width, height: model.height))
+        return min(bounds.width / extent.width, bounds.height / extent.height)
+    }
 
     private func imagePoint(_ point: CGPoint) -> CGPoint {
-        CGPoint(x: center.x + (point.x - bounds.midX) / scale, y: center.y + (point.y - bounds.midY) / scale)
+        let from = orientation.reversed(CGVector(dx: (point.x - bounds.midX) / scale, dy: (point.y - bounds.midY) / scale))
+        return CGPoint(x: center.x + from.dx, y: center.y + from.dy)
+    }
+
+    /// The part of the image around all that is in sight, and maybe past its sides.
+    private var sight: CGRect {
+        let ends = [CGPoint.zero, CGPoint(x: bounds.maxX, y: 0), CGPoint(x: 0, y: bounds.maxY), CGPoint(x: bounds.maxX, y: bounds.maxY)].map(imagePoint)
+        let xs = ends.map(\.x), ys = ends.map(\.y)
+        return CGRect(x: xs.min()!, y: ys.min()!, width: xs.max()! - xs.min()!, height: ys.max()! - ys.min()!)
     }
 
     /// Changes the scale, with the given point of the view staying where it is.
@@ -471,7 +503,8 @@ final class ImageCanvas: MTKView {
         guard fittingScale > 0 else { return }
         let fixed = imagePoint(point)
         scale = min(max(new, min(fittingScale, 1 / backing) / 2), 64)
-        center = CGPoint(x: fixed.x - (point.x - bounds.midX) / scale, y: fixed.y - (point.y - bounds.midY) / scale)
+        let now = imagePoint(point)
+        center = CGPoint(x: center.x + fixed.x - now.x, y: center.y + fixed.y - now.y)
         isFitted = false
         moved()
     }
@@ -481,14 +514,13 @@ final class ImageCanvas: MTKView {
         center.y = min(max(center.y, 0), CGFloat(model.height))
         let zoom = Double(scale * backing)
         if model.zoom != zoom { model.zoom = zoom }
-        let low = imagePoint(.zero), high = imagePoint(CGPoint(x: bounds.maxX, y: bounds.maxY))
-        let sight = CGRect(x: low.x, y: low.y, width: high.x - low.x, height: high.y - low.y)
+        let sight = sight
         if model.sight != sight { model.sight = sight }
         func range(_ low: CGFloat, _ high: CGFloat, _ length: Int) -> Range<Int> {
             let first = min(max(Int(low.rounded(.down)), 0), length - 1)
             return first..<min(max(Int(high.rounded(.up)), first + 1), length)
         }
-        if !bounds.isEmpty { model.visible = .init(x: range(low.x, high.x, model.width), y: range(low.y, high.y, model.height)) }
+        if !bounds.isEmpty { model.visible = .init(x: range(sight.minX, sight.maxX, model.width), y: range(sight.minY, sight.maxY, model.height)) }
         placePanner()
         placeCuts()
         placeLines()
@@ -504,12 +536,10 @@ final class ImageCanvas: MTKView {
 
     /// The panner is only there when some of the image is out of sight.
     private func placePanner() {
-        let low = imagePoint(.zero), high = imagePoint(CGPoint(x: bounds.maxX, y: bounds.maxY)), margin = 1 / scale
-        let isWhole = low.x < margin && low.y < margin
-            && high.x > CGFloat(model.width) - margin && high.y > CGFloat(model.height) - margin
+        let isWhole = corners.allSatisfy(bounds.insetBy(dx: -1, dy: -1).contains)
         panner.isHidden = !showsPanner || overview == nil || isWhole
         if !panner.isHidden {
-            panner.place(in: bounds, visible: CGRect(x: low.x, y: low.y, width: high.x - low.x, height: high.y - low.y))
+            panner.place(in: bounds, center: center, sight: CGSize(width: bounds.width / scale, height: bounds.height / scale), orientation: orientation)
         }
     }
 
@@ -555,8 +585,9 @@ final class ImageCanvas: MTKView {
 
     override func scrollWheel(with event: NSEvent) {
         if event.hasPreciseScrollingDeltas && !event.modifierFlags.contains(.command) {
-            center.x -= event.scrollingDeltaX / scale
-            center.y += event.scrollingDeltaY / scale
+            let by = orientation.reversed(CGVector(dx: event.scrollingDeltaX / scale, dy: -event.scrollingDeltaY / scale))
+            center.x -= by.dx
+            center.y -= by.dy
             isFitted = false
             moved()
         } else {
@@ -656,8 +687,13 @@ final class ImageCanvas: MTKView {
               let image = ImagePicture.image(data, width: width, height: height),
               let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: image.colorSpace!,
                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
-        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
         context.scaleBy(x: backing, y: backing)
+        // Without what is around the image, which is not a rectangle if turned
+        context.saveGState()
+        context.addLines(between: corners)
+        context.clip()
+        context.draw(image, in: bounds)
+        context.restoreGState()
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
         skyOverlay.draw(in: context)
@@ -670,8 +706,8 @@ final class ImageCanvas: MTKView {
             context.addPath(path)
             context.strokePath()
         }
-        // Without what is around the image. Rows of a picture go from the top
-        let low = viewPoint(.zero), high = viewPoint(CGPoint(x: model.width, y: model.height))
+        // Rows of a picture go from the top
+        let xs = corners.map(\.x), ys = corners.map(\.y), low = CGPoint(x: xs.min()!, y: ys.min()!), high = CGPoint(x: xs.max()!, y: ys.max()!)
         let part = CGRect(x: low.x * backing, y: CGFloat(height) - high.y * backing, width: (high.x - low.x) * backing, height: (high.y - low.y) * backing)
         return context.makeImage()?.cropping(to: part.intersection(CGRect(x: 0, y: 0, width: width, height: height)).integral)
     }
@@ -690,7 +726,8 @@ final class ImageCanvas: MTKView {
             ImageRenderer.Marks(buffer: buffer, count: count, center: [Float(center.x), Float(center.y)],
                                 scale: [Float(scale / bounds.width * 2), Float(scale / bounds.height * 2)],
                                 pixel: [Float(2 / (bounds.width * backing)), Float(2 / (bounds.height * backing))],
-                                radius: Float(radius * backing), width: Float(width * backing), colour: colour)
+                                radius: Float(radius * backing), width: Float(width * backing), colour: colour,
+                                axes: [Float(orientation.xx), Float(orientation.xy), Float(orientation.yx), Float(orientation.yy)])
         }
         var drawn = marks.map { [rings($0.buffer, $0.count, radius: markRadius, width: min(1.25, markRadius * 0.6), [0.2, 0.85, 1, 1])] } ?? []
         if let selected { drawn.append(rings(selected.buffer, selected.count, radius: markRadius + 2, width: 2.5, [1, 0.75, 0, 1])) }
@@ -701,9 +738,11 @@ final class ImageCanvas: MTKView {
         // The last pixels of a reduced image may be only partly in it
         let right = min(x + texture.width * binning, model.width), top = min(y + texture.height * binning, model.height)
         func place(_ x: Int, _ y: Int) -> SIMD2<Float> {
-            [Float((CGFloat(x) - center.x) * scale / bounds.width * 2), Float((CGFloat(y) - center.y) * scale / bounds.height * 2)]
+            let at = viewPoint(CGPoint(x: x, y: y))
+            return [Float((at.x - bounds.midX) / bounds.width * 2), Float((at.y - bounds.midY) / bounds.height * 2)]
         }
-        return .init(texture: texture, from: place(x, y), to: place(right, top),
+        let origin = place(x, y)
+        return .init(texture: texture, origin: origin, right: place(right, y) - origin, up: place(x, top) - origin,
                      span: [Float(right - x) / Float(binning), Float(top - y) / Float(binning)],
                      footprint: Float(1 / (scale * backing * CGFloat(binning))))
     }
@@ -717,17 +756,23 @@ final class ImageCanvas: MTKView {
             return []
         }
         let size = CGFloat(Self.tileSize * binning)
-        let low = imagePoint(.zero), high = imagePoint(CGPoint(x: bounds.maxX, y: bounds.maxY))
+        let sight = sight
         func range(_ low: CGFloat, _ high: CGFloat, _ length: Int) -> ClosedRange<Int>? {
             let first = max(0, Int((low / size).rounded(.down)))
             let last = min((length - 1) / Int(size), Int((high / size).rounded(.down)))
             return first <= last ? first...last : nil
         }
-        guard let columns = range(low.x, high.x, model.width), let rows = range(low.y, high.y, model.height) else { return [] }
+        guard let columns = range(sight.minX, sight.maxX, model.width), let rows = range(sight.minY, sight.maxY, model.height) else { return [] }
         func distance(_ tile: Tile) -> CGFloat {
             hypot((CGFloat(tile.x) + 0.5) * size - center.x, (CGFloat(tile.y) + 0.5) * size - center.y)
         }
-        let visible = rows.flatMap { y in columns.map { Tile(x: $0, y: y, binning: binning) } }.sorted { distance($0) < distance($1) }
+        // Some of those around a turned view are not in it
+        let reach = orientation.extent(CGSize(width: size * scale, height: size * scale))
+        func isInSight(_ tile: Tile) -> Bool {
+            let at = viewPoint(CGPoint(x: (CGFloat(tile.x) + 0.5) * size, y: (CGFloat(tile.y) + 0.5) * size))
+            return bounds.insetBy(dx: -reach.width / 2, dy: -reach.height / 2).contains(at)
+        }
+        let visible = rows.flatMap { y in columns.map { Tile(x: $0, y: y, binning: binning) } }.filter(isInSight).sorted { distance($0) < distance($1) }
 
         frameNumber += 1
         for tile in visible where tiles[tile] != nil { lastUse[tile] = frameNumber }

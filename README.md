@@ -41,6 +41,7 @@ Any of these may also be compressed by gzip.
 - Two-dimensional spectra have an axis of wavelengths along their side, and the wavelength under the pointer, when the header tells them. Spectral lines can be marked over them, and a line cut along the spectrum is plotted by wavelength.
 - Position, value and sky coordinates of the pixel under the pointer, always from the file itself. Undefined pixels are cross-hatched.
 - **Coordinate grid** (⌥⌘G) and arrows to the north and the east (⌥⌘N), by the coordinates in the header with their distortions.
+- **North up** (⌥⌘U) turns images, and flips them if needed, for the north to be up and the east to the left. The pixels themselves are not resampled.
 - Scroll to move, pinch or ⌘-scroll to zoom, double-click to fit. A panner in the corner shows the whole image.
 - **Line cut**: values along a line, which may be averaged over a width.
 - **Radial profile**: centred on the source, with a Moffat fit. Option-click takes the point as it is.

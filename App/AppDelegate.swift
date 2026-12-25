@@ -129,6 +129,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             item("Zoom to Fit", #selector(DocumentWindowController.zoomImageToFit(_:)), "0"),
             item("Actual Pixels", #selector(DocumentWindowController.zoomImageToActualPixels(_:)), "1"),
             item("Show Panner", #selector(DocumentWindowController.togglePanner(_:)), "p", [.command, .option]),
+            item("North Up", #selector(DocumentWindowController.toggleNorthUp(_:)), "u", [.command, .option]),
             item("Show Coordinate Grid", #selector(DocumentWindowController.toggleSkyGrid(_:)), "g", [.command, .option]),
             item("Show North and East", #selector(DocumentWindowController.toggleCompass(_:)), "n", [.command, .option]),
             catalogues,

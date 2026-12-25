@@ -73,6 +73,8 @@ final class ViewerModel: Identifiable {
         didSet { UserDefaults.standard.set(isCentering, forKey: "centersOnSource") }
     }
 
+    /// Whether images are turned for the north to be up.
+    var isNorthUp = false
     /// Of the coordinates on the sky.
     var showsGrid = AppSettings.shared.showsGrid
     /// Where north and east are.

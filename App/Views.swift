@@ -131,6 +131,9 @@ struct ImagePane: View {
                             .help("Lines of the coordinates on the sky").accessibilityLabel("Coordinate Grid")
                         Toggle(isOn: $viewer.showsCompass) { Image(systemName: "safari") }
                             .help("Where north and east are").accessibilityLabel("North and East")
+                        Toggle(isOn: $viewer.isNorthUp) { Image(systemName: "location.north.line") }
+                            .help("Turn the image for the north to be up and the east to the left").accessibilityLabel("North Up")
+                            .disabled(model.northUp == nil)
                     }
                     .toggleStyle(.button)
                 }
