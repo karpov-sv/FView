@@ -3,13 +3,6 @@ import FITSKit
 import Observation
 import SwiftUI
 
-/// The files that are open, to take catalogues from.
-@MainActor @Observable
-final class OpenFiles {
-    static let shared = OpenFiles()
-    var viewers: [ViewerModel] = []
-}
-
 /// The rows selected in a table, shared by all that shows it.
 @MainActor @Observable
 final class RowSelection {
@@ -220,39 +213,39 @@ extension ViewerModel {
         let errorDescription: String? = "There are no tables in this file."
     }
 
-    var catalogues: [FITSHDU] { hdus.filter { $0.isTable && $0.hasData } }
-
-    /// The open files with tables, this one first.
-    var catalogueSources: [(title: String, viewer: ViewerModel)] {
-        ([self] + OpenFiles.shared.viewers.filter { $0 !== self }).filter { !$0.catalogues.isEmpty }
-            .map { ($0 === self ? "This File" : $0.name, $0) }
+    /// The open files with tables: this one first, then the others of the window.
+    var catalogueSources: [(title: String, file: OpenFile)] {
+        let here = [current] + files.filter { $0 !== current }
+        return (here + OpenFiles.shared.files.filter { file in !here.contains { $0 === file } }).filter { !$0.catalogues.isEmpty }
+            .map { ($0 === current ? "This File" : $0.name, $0) }
     }
 
-    func mark(_ hdu: FITSHDU, of viewer: ViewerModel) {
+    func mark(_ hdu: FITSHDU, of file: OpenFile) {
         guard let image else { return }
-        let table = viewer.name(of: hdu)
-        catalogue = CatalogueModel(name: viewer === self || table == viewer.name ? table : "\(viewer.name) – \(table)", 
-                                   hdu: hdu, url: viewer.url, reader: viewer.reader, selection: viewer.rowSelection(of: hdu), image: image)
+        let table = file.name(of: hdu)
+        catalogue = CatalogueModel(name: file === current || table == file.name ? table : "\(file.name) – \(table)",
+                                   hdu: hdu, url: file.url, reader: file.reader, selection: file.rowSelection(of: hdu), image: image)
     }
 
     /// Goes to the table that the marks are of, opening its file if needed.
     func showCatalogueTable() {
         guard let catalogue else { return }
-        guard catalogue.reader !== reader else {
-            show(table: catalogue.hdu.index)
+        if let file = files.first(where: { $0.reader === catalogue.reader }) {
+            show(table: catalogue.hdu.index, of: file)
             return
         }
         NSDocumentController.shared.openDocument(withContentsOf: catalogue.url, display: true) { document, _, error in
             if let error { NSApp.presentError(error) }
-            guard let viewer = (document as? Document)?.viewer, viewer.hdus.indices.contains(catalogue.hdu.index) else { return }
-            let hdu = viewer.hdus[catalogue.hdu.index], selection = viewer.rowSelection(of: hdu)
+            guard let document = document as? Document, let file = document.file, let viewer = document.viewer,
+                  file.hdus.indices.contains(catalogue.hdu.index) else { return }
+            let hdu = file.hdus[catalogue.hdu.index], selection = file.rowSelection(of: hdu)
             guard hdu.isTable else { return }
             if selection !== catalogue.selection {
                 // It was marked without opening the file
                 selection.rows = catalogue.selection.rows
                 catalogue.selection = selection
             }
-            viewer.show(table: hdu.index)
+            viewer.show(table: hdu.index, of: file)
         }
     }
 
@@ -287,10 +280,10 @@ struct CatalogueMenu: View {
 
     var body: some View {
         Menu {
-            ForEach(viewer.catalogueSources, id: \.viewer.id) { source in
+            ForEach(viewer.catalogueSources, id: \.file.id) { source in
                 Section(source.title) {
-                    ForEach(source.viewer.catalogues, id: \.index) { hdu in
-                        Button(source.viewer.menuTitle(of: hdu)) { viewer.mark(hdu, of: source.viewer) }
+                    ForEach(source.file.catalogues, id: \.index) { hdu in
+                        Button(source.file.menuTitle(of: hdu)) { viewer.mark(hdu, of: source.file) }
                     }
                 }
             }

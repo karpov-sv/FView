@@ -33,6 +33,8 @@ Any of these may also be compressed by gzip.
 
 **File → Open Folder…** (⇧⌘O) opens all the Parquet or Avro files of a folder and its subfolders as a single table, as for a folder of alert packets. The files may differ in their columns; those that cannot be read are left out, with a warning.
 
+Files opened later join the window that is there, with their HDUs in the list on the left; dropping files on that list adds them too. **File → Open in New Window…** (⌥⌘O) and **Move File to New Window** give a file a window of its own, as Settings may do for all of them. Files can also be dragged by their names: within the list, to that of another window, or out of the windows for a new one. **Close File** (⇧⌘W) closes the current one, and ⌘W the window with all it has.
+
 ## Images
 
 - Only what is on the screen is read in full detail, so large images open quickly. Cubes have a slider for their planes.

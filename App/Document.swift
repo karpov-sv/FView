@@ -2,10 +2,20 @@ import AppKit
 import FITSKit
 import SwiftUI
 
-/// Opens the documents of the last time only if that is chosen in the settings.
+/// Decides which window a file goes to. Opens those of the last time only if that is chosen in the settings.
 final class DocumentController: NSDocumentController {
+    /// Where files opened together are to go.
+    @MainActor
+    final class Place {
+        /// Nil for a new window, until there is one.
+        weak var window: DocumentWindowController?
+        init(_ window: DocumentWindowController? = nil) { self.window = window }
+    }
+
     /// Whether any other was asked for.
     private(set) var hasOpened = false
+    /// Of the files being opened, unless it is up to the settings.
+    @MainActor private var places: [URL: Place] = [:]
 
     override func openDocument(withContentsOf url: URL, display: Bool, completionHandler: @escaping (NSDocument?, Bool, Error?) -> Void) {
         hasOpened = true
@@ -15,14 +25,48 @@ final class DocumentController: NSDocumentController {
     override func reopenDocument(for url: URL?, withContentsOf contents: URL, display: Bool,
                                  completionHandler: @escaping (NSDocument?, Bool, Error?) -> Void) {
         guard AppSettings.shared.reopensWindows else { return completionHandler(nil, false, CocoaError(.userCancelled)) }
+        // Each window by itself. It then opens the other files it had
+        places[contents.standardizedFileURL] = Place()
         super.reopenDocument(for: url, withContentsOf: contents, display: display, completionHandler: completionHandler)
+    }
+
+    /// - Parameter isQuiet: Whether to leave out those that cannot be opened without a word.
+    @MainActor
+    func open(_ urls: [URL], in place: Place, isQuiet: Bool = false, then: (() -> Void)? = nil) {
+        var left = urls.count
+        for url in urls {
+            places[url.standardizedFileURL] = place
+            openDocument(withContentsOf: url, display: true) { [weak self] document, wasOpen, error in
+                self?.places[url.standardizedFileURL] = nil
+                if let error, !isQuiet { NSApp.presentError(error) }
+                if wasOpen, let document = document as? Document, let window = document.window {
+                    // It may have the window for itself already
+                    if window !== place.window, place.window != nil || window.documents.count > 1 { document.move(to: place.window) }
+                    place.window = document.window
+                }
+                left -= 1
+                if left == 0 { then?() }
+            }
+        }
+    }
+
+    /// Gives a file that was just opened its window.
+    @MainActor
+    fileprivate func place(_ document: Document) {
+        let place = document.fileURL.flatMap { places.removeValue(forKey: $0.standardizedFileURL) }
+        let window = place == nil && AppSettings.shared.opensTogether ? DocumentWindowController.all.first : place?.window
+        if let window { window.add(document) } else { _ = DocumentWindowController(document) }
+        place?.window = document.window
     }
 }
 
+/// A file. Its window may be shared with others, and AppKit is told that it is of the current one only.
 @objc(Document)
 final class Document: NSDocument {
-    private var file: FITSFile?
-    private(set) var viewer: ViewerModel?
+    private var opened: FITSFile?
+    private(set) var file: OpenFile?
+    fileprivate(set) weak var window: DocumentWindowController?
+    var viewer: ViewerModel? { window?.viewer }
 
     override class var autosavesInPlace: Bool { false }
 
@@ -30,50 +74,66 @@ final class Document: NSDocument {
     override class func canConcurrentlyReadDocuments(ofType typeName: String) -> Bool { true }
 
     override func read(from url: URL, ofType typeName: String) throws {
-        file = try FITSFile(url: url)
+        opened = try FITSFile(url: url)
     }
 
     /// Shows a file that is only in the memory.
     static func show(_ file: FITSFile, name: String) {
         let document = Document()
-        document.file = file
+        document.opened = file
         document.displayName = name
         NSDocumentController.shared.addDocument(document)
         document.makeWindowControllers()
-        // There would be nothing to open next time
-        document.windowControllers.forEach { $0.window?.isRestorable = false }
         document.showWindows()
     }
 
     override func makeWindowControllers() {
-        guard let file else { return }
-        let model = ViewerModel(file: file, name: displayName), main = DocumentWindowController(model: model)
-        viewer = model
-        OpenFiles.shared.viewers.append(model)
-        // And the windows of the plots with it
-        main.shouldCloseDocument = true
-        addWindowController(main)
-        model.addWindow = { [weak self] controller in
-            self?.addWindowController(controller)
-            controller.showWindow(nil)
-        }
+        guard file == nil, let opened else { return }
+        let file = OpenFile(opened, name: displayName)
+        self.file = file
+        OpenFiles.shared.files.append(file)
+        (NSDocumentController.shared as? DocumentController)?.place(self)
+    }
+
+    /// Also when it is opened once more.
+    override func showWindows() {
+        guard let window, let file else { return }
+        window.viewer.select(file)
+        window.showWindow(nil)
+        window.becomeFirst()
+    }
+
+    /// - Parameter other: Nil for a new one.
+    func move(to other: DocumentWindowController?) {
+        // It has one already, or is there
+        if other == nil ? window?.documents.count == 1 : other === window { return showWindows() }
+        window?.release(self)
+        if let other { other.add(self) } else { _ = DocumentWindowController(self) }
+        showWindows()
     }
 
     override func close() {
-        OpenFiles.shared.viewers.removeAll { $0 === viewer }
+        OpenFiles.shared.files.removeAll { $0 === file }
         super.close()
     }
 }
 
-/// The HDUs on the left, the data in the middle and the header, or the columns, on the right.
+/// A window with one or more files: the HDUs on the left, the data in the middle and the header, or the columns, on the right.
 @MainActor
-final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSMenuItemValidation {
+final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSToolbarDelegate, NSMenuItemValidation {
+    /// Those there are, the last used one first.
+    private(set) static var all: [DocumentWindowController] = []
+
+    private(set) var documents: [Document]
     private let model: ViewerModel
     private var inspection: NSKeyValueObservation?
     var viewer: ViewerModel { model }
 
-    init(model: ViewerModel) {
+    /// The document has to have its file already.
+    init(_ first: Document) {
+        let model = ViewerModel(file: first.file!)
         self.model = model
+        documents = [first]
         let split = NSSplitViewController()
         func controller(_ view: some View) -> NSViewController {
             let controller = NSHostingController(rootView: view)
@@ -109,6 +169,23 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
         toolbar.displayMode = .iconOnly
         window.toolbar = toolbar
         window.toolbarStyle = .unifiedCompact
+        window.delegate = self
+        // There would be nothing to open next time
+        window.isRestorable = first.fileURL != nil
+
+        shouldCloseDocument = true
+        first.window = self
+        first.addWindowController(self)
+        Self.all.insert(self, at: 0)
+        model.onFileChange = { [weak self] in self?.follow() }
+        model.openHere = { [weak self] in (NSDocumentController.shared as? DocumentController)?.open($0, in: .init(self)) }
+        model.close = { [weak self] in self?.close($0) }
+        model.moveToNewWindow = { [weak self] file, corner in
+            guard let document = self?.documents.first(where: { $0.file === file }) else { return }
+            document.move(to: nil)
+            if let corner { document.window?.window?.setFrameTopLeftPoint(corner) }
+        }
+        model.moveHere = { [weak self] in self?.take($0, at: $1) }
     }
 
     @available(*, unavailable)
@@ -125,6 +202,104 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
     /// Without this method the toolbar stays empty, even though the system makes all the items itself.
     func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier identifier: NSToolbarItem.Identifier,
                  willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? { nil }
+
+    // MARK: Files
+
+    func add(_ document: Document) {
+        guard let file = document.file else { return }
+        documents.append(document)
+        document.window = self
+        model.add(file)
+        invalidateRestorableState()
+    }
+
+    /// Moves a file to a place in the list, maybe from another window.
+    private func take(_ file: OpenFile, at index: Int) {
+        guard let document = NSDocumentController.shared.documents.lazy.compactMap({ $0 as? Document }).first(where: { $0.file === file }) else { return }
+        var to = index
+        if document.window === self, let from = documents.firstIndex(where: { $0 === document }) { if from < to { to -= 1 } } else { document.move(to: self) }
+        documents.removeAll { $0 === document }
+        documents.insert(document, at: min(max(to, 0), documents.count))
+        model.arrange(documents.compactMap(\.file))
+        invalidateRestorableState()
+    }
+
+    /// Lets go of a file without closing it.
+    fileprivate func release(_ document: Document) {
+        document.window = nil
+        if documents.count > 1, let file = document.file {
+            documents.removeAll { $0 === document }
+            model.remove(file)
+            invalidateRestorableState()
+        } else {
+            document.file.map(model.closePlotWindows)
+            document.removeWindowController(self)
+            documents = []
+            close()
+        }
+    }
+
+    private func close(_ file: OpenFile) {
+        guard let document = documents.first(where: { $0.file === file }) else { return }
+        if documents.count == 1 {
+            window?.performClose(nil)
+        } else {
+            release(document)
+            document.close()
+        }
+    }
+
+    /// Makes the window that of the current file, for its name to be in the title.
+    private func follow() {
+        guard let document = documents.first(where: { $0.file === model.current }), document !== self.document else { return }
+        (self.document as? NSDocument)?.removeWindowController(self)
+        document.addWindowController(self)
+        window?.isRestorable = document.fileURL != nil
+        invalidateRestorableState()
+    }
+
+    @objc func closeFile(_ sender: Any?) { close(model.current) }
+    @objc func moveFileToNewWindow(_ sender: Any?) { model.moveToNewWindow?(model.current, nil) }
+
+    func windowDidBecomeMain(_ notification: Notification) { becomeFirst() }
+
+    /// The one that the next files go to.
+    fileprivate func becomeFirst() {
+        Self.all.removeAll { $0 === self }
+        Self.all.insert(self, at: 0)
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        Self.all.removeAll { $0 === self }
+        documents.compactMap(\.file).forEach(model.closePlotWindows)
+        // AppKit closes the one that it knows of
+        documents.filter { $0 !== document }.forEach { $0.close() }
+    }
+
+    // The current file is saved by AppKit
+    private static let filesKey = "files"
+
+    override func encodeRestorableState(with coder: NSCoder) {
+        super.encodeRestorableState(with: coder)
+        coder.encode(documents.compactMap(\.fileURL?.path) as NSArray, forKey: Self.filesKey)
+    }
+
+    override func restoreState(with coder: NSCoder) {
+        super.restoreState(with: coder)
+        guard let paths = coder.decodeObject(of: [NSArray.self, NSString.self], forKey: Self.filesKey) as? [String], let current = documents.first?.fileURL?.path else { return }
+        let others = paths.filter { $0 != current }.map { URL(fileURLWithPath: $0) }, file = model.current
+        guard !others.isEmpty else { return }
+        (NSDocumentController.shared as? DocumentController)?.open(others, in: .init(self), isQuiet: true) { [weak self] in
+            self?.arrange(paths)
+            self?.model.select(file)
+        }
+    }
+
+    /// Files are not always read in the order asked for.
+    private func arrange(_ paths: [String]) {
+        documents.sort { a, b in (paths.firstIndex(of: a.fileURL?.path ?? "") ?? paths.count) < (paths.firstIndex(of: b.fileURL?.path ?? "") ?? paths.count) }
+        model.arrange(documents.compactMap(\.file))
+    }
 
     // MARK: Zoom
 
@@ -145,6 +320,8 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
     @objc func removeCatalogue(_ sender: Any?) { model.catalogue = nil }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(closeFile(_:)) { return true }
+        if item.action == #selector(moveFileToNewWindow(_:)) { return documents.count > 1 }
         if item.action == #selector(removeCatalogue(_:)), model.catalogue == nil { return false }
         if item.action == #selector(togglePanner(_:)) { item.state = model.showsPanner ? .on : .off }
         if item.action == #selector(toggleNorthUp(_:)) {

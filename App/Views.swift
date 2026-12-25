@@ -3,25 +3,111 @@ import SwiftUI
 
 struct SidebarView: View {
     @Bindable var model: ViewerModel
+    /// The name of a file just clicked, until it is known what to select for it.
+    @State private var named: HDUReference?
+    @State private var dropIndex: Int?
 
     var body: some View {
-        // Not optional, for a click outside of the items to leave the selected one. There is none while the first is being looked for
-        List(model.listed, id: \.index, selection: Binding<Int>(get: { model.selection ?? -1 }, set: { model.selection = $0 })) { hdu in
-            Label {
-                VStack(alignment: .leading) {
-                    Text(model.title(of: hdu)).lineLimit(1).truncationMode(.middle)
-                    Text(hdu.summary).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+        List(selection: selection) {
+            // A file alone goes without its name
+            let isAlone = model.files.count == 1
+            ForEach(Array(model.files.enumerated()), id: \.element.id) { number, file in
+                Group {
+                    if !isAlone, file.listed.count == 1, let hdu = file.listed.first {
+                        row(hdu, of: file, title: model.title(of: file)).padding(.leading, 16).overlay(alignment: .top) { dropLine(number) }
+                    } else {
+                        // Not a DisclosureGroup, which adds its rows too late for the selected one to be highlighted
+                        if !isAlone { FileRow(file: file, model: model, title: model.title(of: file)).overlay(alignment: .top) { dropLine(number) } }
+                        if isAlone || file.isExpanded {
+                            ForEach(file.listed, id: \.index) { hdu in
+                                row(hdu, of: file, title: file.title(of: hdu)).padding(.leading, isAlone ? 0 : 18)
+                                    .overlay(alignment: .top) { if isAlone, hdu.index == file.listed.first?.index { dropLine(number) } }
+                            }
+                        }
+                    }
                 }
-            } icon: {
-                Image(systemName: hdu.symbol)
+                .contextMenu {
+                    if !isAlone { Button("Move to New Window") { model.moveToNewWindow?(file, nil) } }
+                    Button("Close File") { model.close?(file) }
+                }
             }
-            .help("\(model.name(of: hdu))\n\(hdu.summary)")
+            if dropIndex == model.files.count { dropLine(model.files.count) }
         }
+        .onDrop(of: [.fileURL, FileDrag.type], delegate: FileDrop(model: model, index: $dropIndex))
         .safeAreaInset(edge: .bottom) {
-            if let problem = model.problem {
+            if let problem = model.current.problem {
                 Label(problem, systemImage: "exclamationmark.triangle").font(.caption).padding(8)
             }
         }
+    }
+
+    /// Not optional, for a click outside of the items to leave the selected one. There is none while the first is being looked for.
+    private var selection: Binding<HDUReference> {
+        Binding(get: {
+            if let named { return named }
+            let isHidden = model.files.count > 1 && model.current.listed.count > 1 && !model.current.isExpanded
+            return isHidden ? model.current.reference(FileRow.index) : model.selection ?? model.current.reference(FileRow.index)
+        }, set: { new in
+            // The name of a file stands for what was shown of it last
+            guard new.index == FileRow.index else {
+                model.selection = new
+                return
+            }
+            guard let file = model.files.first(where: { $0.id == new.file }) else { return }
+            let isStep = NSApp.currentEvent?.type == .keyDown
+            // Once the list is done with its own change, or it would have both highlighted
+            named = new
+            DispatchQueue.main.async {
+                if isStep { model.step(to: file) } else { model.select(file) }
+                named = nil
+            }
+        })
+    }
+
+    /// Where the file dragged would go.
+    @ViewBuilder private func dropLine(_ index: Int) -> some View {
+        if dropIndex == index { Capsule().fill(Color.accentColor).frame(height: 2).offset(y: -3).allowsHitTesting(false) }
+    }
+
+    private func row(_ hdu: FITSHDU, of file: OpenFile, title: String) -> some View {
+        Label {
+            VStack(alignment: .leading) {
+                Text(title).lineLimit(1).truncationMode(.middle)
+                Text(hdu.summary).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+        } icon: {
+            Image(systemName: hdu.symbol)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay { FileHandle(file: file, model: model) }
+        .help(model.files.count == 1 ? "\(file.name(of: hdu))\n\(hdu.summary)" : "\(file.name)\n\(file.name(of: hdu))\n\(hdu.summary)")
+        .tag(file.reference(hdu.index))
+    }
+}
+
+/// The name of a file among others, over its HDUs.
+private struct FileRow: View {
+    /// In place of that of an HDU.
+    static let index = -1
+
+    let file: OpenFile
+    let model: ViewerModel
+    let title: String
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Button { withAnimation { file.isExpanded.toggle() } } label: {
+                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    .rotationEffect(.degrees(file.isExpanded ? 90 : 0)).frame(width: 12, height: 16).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(file.isExpanded ? "Collapse" : "Expand")
+            Label(title, systemImage: "doc").lineLimit(1).truncationMode(.middle)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .overlay { FileHandle(file: file, model: model) }
+        }
+        .help(file.url.path)
+        .tag(file.reference(Self.index))
     }
 }
 
@@ -32,9 +118,9 @@ struct ContentView: View {
         if let spectrum = model.spectrum, !model.showsData {
             SpectrumPane(viewer: model, model: spectrum).id(model.selection)
         } else if let image = model.image {
-            ImagePane(viewer: model, model: image).id(image.hdu.index)
+            ImagePane(viewer: model, model: image).id(ObjectIdentifier(image))
         } else if let table = model.table {
-            TablePane(viewer: model, model: table).id(table.hdu.index)
+            TablePane(viewer: model, model: table).id(ObjectIdentifier(table))
         } else if model.isLoading {
             ProgressView()
         } else if let hdu = model.selected {
@@ -249,7 +335,7 @@ struct InspectorView: View {
     let model: ViewerModel
 
     var body: some View {
-        if model.isConverted { ColumnsView(model: model) } else { HeaderView(model: model) }
+        if model.current.isConverted { ColumnsView(model: model) } else { HeaderView(model: model) }
     }
 }
 

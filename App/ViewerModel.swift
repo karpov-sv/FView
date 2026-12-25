@@ -20,14 +20,11 @@ final class FileReader: @unchecked Sendable {
 /// What a window shows.
 @MainActor @Observable
 final class ViewerModel: Identifiable {
-    /// Of the file.
-    let name: String
-    let url: URL
-    let hdus: [FITSHDU]
-    /// Whether the file is not a FITS one, and has nothing but tables.
-    let isConverted: Bool
-    let problem: String?
-    let reader: FileReader
+    private(set) var files: [OpenFile]
+    /// The one with the selected HDU.
+    private(set) var current: OpenFile {
+        didSet { if current !== oldValue { onFileChange?() } }
+    }
     /// The selected HDU as an image, if it is one and is not shown as a spectrum.
     private(set) var image: ImageModel? {
         didSet { if let image { catalogue?.show(on: image) } }
@@ -51,11 +48,16 @@ final class ViewerModel: Identifiable {
         let image: ImageModel?
         let table: TableModel?
     }
-    /// By HDU. Stay when going from one to another.
-    @ObservationIgnored private var rowSelections: [Int: RowSelection] = [:]
-    @ObservationIgnored private var plotWindows: [Int: PlotWindow] = [:]
-    /// Adds a window to the document, to be closed together with it.
-    @ObservationIgnored var addWindow: ((NSWindowController) -> Void)?
+    @ObservationIgnored private var plotWindows: [HDUReference: PlotWindow] = [:]
+    /// For the window to be of the current file.
+    @ObservationIgnored var onFileChange: (() -> Void)?
+    /// What the list of the files asks of the window.
+    @ObservationIgnored var openHere: (([URL]) -> Void)?
+    @ObservationIgnored var close: ((OpenFile) -> Void)?
+    /// With the point of the screen for its corner, if any.
+    @ObservationIgnored var moveToNewWindow: ((OpenFile, NSPoint?) -> Void)?
+    /// From wherever it is to a place in this list, as counted with the file still in it.
+    @ObservationIgnored var moveHere: ((OpenFile, Int) -> Void)?
     /// The view of the image, for the menu commands to act on.
     @ObservationIgnored weak var canvas: ImageCanvas?
 
@@ -84,58 +86,92 @@ final class ViewerModel: Identifiable {
         didSet { UserDefaults.standard.set(showsPanner, forKey: "showsPanner") }
     }
 
-    var selection: Int? {
-        didSet { if selection != oldValue { select() } }
-    }
-
-    var selected: FITSHDU? { selection.map { hdus[$0] } }
-
-    /// Those to choose from.
-    var listed: [FITSHDU] { isConverted ? Array(hdus.dropFirst()) : hdus }
-
-    /// With the number, if it has one in the file.
-    func title(of hdu: FITSHDU) -> String {
-        isConverted ? self.name(of: hdu) : "\(hdu.index)  \(hdu.name ?? (hdu.isTable ? "Table" : ""))"
-    }
-
-    /// In a menu, under the name of the file.
-    func menuTitle(of hdu: FITSHDU) -> String { isConverted && listed.count == 1 ? "Table" : title(of: hdu) }
-
-    /// The only table of a file is known by the name of the file.
-    func name(of hdu: FITSHDU) -> String {
-        isConverted && listed.count == 1 ? name : hdu.name ?? "HDU \(hdu.index)"
-    }
-
-    init(file: FITSFile, name: String) {
-        self.name = name
-        url = file.url
-        hdus = file.hdus
-        isConverted = file.isConverted
-        problem = file.problem
-        reader = FileReader(file)
-        // Property observers do not run in an initializer
-        guard let first = hdus.firstIndex(where: \.hasData), !hdus[first].isImage else {
-            selection = hdus.firstIndex(where: \.hasData) ?? listed.first?.index ?? 0
+    var selection: HDUReference? {
+        didSet {
+            guard selection != oldValue else { return }
+            if let selection, let file = files.first(where: { $0.id == selection.file }) {
+                file.selection = selection.index
+                current = file
+            }
             select()
+        }
+    }
+
+    var selected: FITSHDU? { selection.map { current.hdus[$0.index] } }
+
+    init(file: OpenFile) {
+        files = [file]
+        current = file
+        select(file)
+    }
+
+    // MARK: Files
+
+    func add(_ file: OpenFile) {
+        files.append(file)
+        select(file)
+    }
+
+    /// There has to be another one left.
+    func remove(_ file: OpenFile) {
+        guard files.count > 1, let i = files.firstIndex(where: { $0 === file }) else { return }
+        closePlotWindows(of: file)
+        files.remove(at: i)
+        if file === current { select(files[min(i, files.count - 1)]) }
+    }
+
+    /// With the folder, if there is another one of the same name.
+    func title(of file: OpenFile) -> String {
+        files.contains { $0 !== file && $0.name == file.name } ? "\(file.name) – \(file.url.deletingLastPathComponent().lastPathComponent)" : file.name
+    }
+
+    /// From an HDU to the name of a file by the arrow keys, which is not to stop there.
+    func step(to file: OpenFile) {
+        guard let i = files.firstIndex(where: { $0 === file }), let before = files.firstIndex(where: { $0 === current }) else { return }
+        if before < i, file.isExpanded, let first = file.listed.first {
+            selection = file.reference(first.index)
+        } else if before > i || !file.isExpanded {
+            select(file)
+        } else if i > 0 {
+            let previous = files[i - 1]
+            if previous.isExpanded, let last = previous.listed.last { selection = previous.reference(last.index) } else { select(previous) }
+        }
+    }
+
+    /// Puts the same files in another order.
+    func arrange(_ new: [OpenFile]) { files = new }
+
+    /// Goes to what was shown of it last, or to what is worth showing first.
+    func select(_ file: OpenFile) {
+        guard file !== current || selection == nil else { return }
+        if let known = file.selection {
+            selection = file.reference(known)
             return
         }
+        let first = file.hdus.firstIndex(where: \.hasData)
+        guard let first, !file.hdus[first].isImage else {
+            selection = file.reference(first ?? file.listed.first?.index ?? 0)
+            return
+        }
+        selection = nil
+        current = file
         isLoading = true
-        Task { await selectFirst(startingAt: first) }
+        Task { await selectFirst(of: file, startingAt: first) }
     }
 
     /// Selects the first image, spectrum or light curve, whichever is met first.
-    private func selectFirst(startingAt first: Int) async {
+    private func selectFirst(of file: OpenFile, startingAt first: Int) async {
         var found = first
-        for hdu in hdus[first...] where hdu.hasData {
+        for hdu in file.hdus[first...] where hdu.hasData {
             let isShown: Bool
-            if hdu.isImage { isShown = true } else { isShown = (try? await reader.read { $0.plot(for: hdu) != nil }) ?? false }
+            if hdu.isImage { isShown = true } else { isShown = (try? await file.reader.read { $0.plot(for: hdu) != nil }) ?? false }
             if isShown {
                 found = hdu.index
                 break
             }
         }
         // Unless something was selected by hand meanwhile
-        if selection == nil { selection = found }
+        if selection == nil, current === file { selection = file.reference(found) }
     }
 
     private func select() {
@@ -148,37 +184,31 @@ final class ViewerModel: Identifiable {
         isLoading = false
         guard let hdu = selected, hdu.hasData else { return }
         isLoading = true
+        let asked = selection, reader = current.reader
         Task {
             // For images it takes the header only to tell that they are no spectra
             let plot = try? await reader.read { $0.plot(for: hdu) }
-            guard hdu.index == selected?.index else { return }
+            guard asked == selection else { return }
             isLoading = false
             if let plot { spectrum = SpectrumModel(plot, marks: lineMarks) } else { openData() }
         }
     }
 
     private func openData() {
-        guard image == nil, table == nil, let hdu = selected, hdu.hasData else { return }
-        if let window = plotWindows[hdu.index] {
+        guard image == nil, table == nil, let selection, let hdu = selected, hdu.hasData else { return }
+        if let window = plotWindows[selection] {
             image = window.image
             table = window.table
         } else if hdu.isImage {
-            image = ImageModel(hdu: hdu, primary: hdus.first, reader: reader, display: display)
+            image = ImageModel(hdu: hdu, primary: current.hdus.first, reader: current.reader, display: display)
         } else if case .table(let rows, let columns) = hdu.content {
-            table = TableModel(hdu: hdu, rowCount: rows, columns: columns, reader: reader, selection: rowSelection(of: hdu))
+            table = TableModel(hdu: hdu, rowCount: rows, columns: columns, reader: current.reader, selection: current.rowSelection(of: hdu))
         }
     }
 
-    func rowSelection(of hdu: FITSHDU) -> RowSelection {
-        if let selection = rowSelections[hdu.index] { return selection }
-        let selection = RowSelection()
-        rowSelections[hdu.index] = selection
-        return selection
-    }
-
     /// As a table, even if it is a spectrum too.
-    func show(table index: Int) {
-        selection = index
+    func show(table index: Int, of file: OpenFile) {
+        selection = file.reference(index)
         showsData = true
     }
 
@@ -188,17 +218,18 @@ final class ViewerModel: Identifiable {
     func togglePlotWindow(of table: TableModel) {
         // The view that the pointer was over goes away without telling that it left
         table.plot?.hovered = nil
-        if closePlotWindow(table.hdu) {
+        let of = reference(of: table.reader, table.hdu)
+        if closePlotWindow(of) {
             table.isPlotDetached = false
             return
         }
         guard let plot = table.plot else { return }
         table.isPlotDetached = true
-        table.onPlotRemoved = { [weak self, hdu = table.hdu] in self?.closePlotWindow(hdu) }
+        table.onPlotRemoved = { [weak self] in self?.closePlotWindow(of) }
         let content = ColumnPlotPane(model: plot, isDetached: true) { [weak self, weak table] in
             if let table { self?.togglePlotWindow(of: table) }
         }
-        openPlotWindow(table.hdu, content, table: table) { [weak table] in
+        openPlotWindow(of, content, table: table) { [weak table] in
             guard let table, table.isPlotDetached else { return }
             table.isPlotDetached = false
             if table.plot != nil { table.togglePlot() }
@@ -207,38 +238,49 @@ final class ViewerModel: Identifiable {
 
     func togglePlotWindow(of image: ImageModel) {
         image.marked = nil
-        if closePlotWindow(image.hdu) {
+        let of = reference(of: image.reader, image.hdu)
+        if closePlotWindow(of) {
             image.isPlotDetached = false
             return
         }
         guard image.cut != nil else { return }
         image.isPlotDetached = true
-        image.onPlotRemoved = { [weak self, hdu = image.hdu] in self?.closePlotWindow(hdu) }
-        openPlotWindow(image.hdu, ProfilePane(viewer: self, model: image), image: image) { [weak image] in
+        image.onPlotRemoved = { [weak self] in self?.closePlotWindow(of) }
+        openPlotWindow(of, ProfilePane(viewer: self, model: image), image: image) { [weak image] in
             guard let image, image.isPlotDetached else { return }
             image.isPlotDetached = false
             image.cut = nil
         }
     }
 
-    private func openPlotWindow(_ hdu: FITSHDU, _ content: some View, image: ImageModel? = nil, table: TableModel? = nil,
+    /// The reader is what a model knows its file by.
+    private func reference(of reader: FileReader, _ hdu: FITSHDU) -> HDUReference {
+        (files.first { $0.reader === reader } ?? current).reference(hdu.index)
+    }
+
+    private func openPlotWindow(_ of: HDUReference, _ content: some View, image: ImageModel? = nil, table: TableModel? = nil,
                                 onClose: @escaping () -> Void) {
-        let controller = PlotWindowController(name(of: hdu), content) { [weak self] in
+        guard let file = files.first(where: { $0.id == of.file }) else { return }
+        let controller = PlotWindowController(viewer: self, fileName: file.name, name: file.name(of: file.hdus[of.index]), content) { [weak self] in
             // First, for removing the plot not to close the window once more
-            self?.plotWindows[hdu.index] = nil
+            self?.plotWindows[of] = nil
             onClose()
         }
-        plotWindows[hdu.index] = PlotWindow(controller: controller, image: image, table: table)
-        addWindow?(controller)
+        plotWindows[of] = PlotWindow(controller: controller, image: image, table: table)
+        controller.showWindow(nil)
     }
 
     /// Whether there was one.
     @discardableResult
-    private func closePlotWindow(_ hdu: FITSHDU) -> Bool {
-        guard let controller = plotWindows[hdu.index]?.controller else { return false }
+    private func closePlotWindow(_ of: HDUReference) -> Bool {
+        guard let controller = plotWindows[of]?.controller else { return false }
         // What closes it may be a button in it
         DispatchQueue.main.async { controller.close() }
         return true
+    }
+
+    func closePlotWindows(of file: OpenFile) {
+        for (of, window) in plotWindows where of.file == file.id { window.controller.close() }
     }
 }
 

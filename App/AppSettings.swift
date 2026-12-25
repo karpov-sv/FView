@@ -21,6 +21,11 @@ final class AppSettings {
         didSet { defaults.set(reopensWindows, forKey: "reopensWindows") }
     }
 
+    /// Whether files are opened in the window that is there, and not each in its own.
+    var opensTogether: Bool {
+        didSet { defaults.set(opensTogether, forKey: "opensTogether") }
+    }
+
     /// Whether new windows have the pane on the right open.
     var showsInspector: Bool {
         didSet { defaults.set(showsInspector, forKey: "showsInspector") }
@@ -59,6 +64,7 @@ final class AppSettings {
         let defaults = UserDefaults.standard
         func choice<T: RawRepresentable<String>>(_ key: String, _ other: T) -> T { defaults.string(forKey: key).flatMap(T.init) ?? other }
         reopensWindows = defaults.bool(forKey: "reopensWindows")
+        opensTogether = defaults.object(forKey: "opensTogether") as? Bool ?? true
         showsInspector = defaults.bool(forKey: "showsInspector")
         showsGrid = defaults.bool(forKey: "defaultGrid")
         showsCompass = defaults.bool(forKey: "defaultCompass")

@@ -39,34 +39,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         }
     }
 
+    /// Those chosen together go together.
+    @objc func openInNewWindow(_ sender: Any?) {
+        guard let documents = NSDocumentController.shared as? DocumentController else { return }
+        documents.beginOpenPanel { urls in
+            if let urls, !urls.isEmpty { documents.open(urls, in: .init()) }
+        }
+    }
+
     // MARK: Saving
 
     /// The one in front, which may be of a plot.
     private var window: NSWindow? { NSApp.mainWindow ?? NSApp.orderedWindows.first }
-    private var document: Document? { window?.windowController?.document as? Document }
+    private var viewer: ViewerModel? {
+        (window?.windowController as? DocumentWindowController)?.viewer ?? (window?.windowController as? PlotWindowController)?.viewer
+    }
+    private var fileName: String { (window?.windowController as? PlotWindowController)?.fileName ?? viewer?.current.name ?? "" }
 
     @objc func saveTable(_ sender: Any?) {
-        guard let window, let document, let table = document.viewer?.table else { return }
-        SavePanel.save(table, name: document.displayName, over: window)
+        guard let window, let table = viewer?.table else { return }
+        SavePanel.save(table, name: fileName, over: window)
     }
 
     @objc func savePlot(_ sender: Any?) {
-        guard let window, let document, let plot = PlotView.first(in: window) else { return }
-        SavePanel.save(plot, name: document.displayName, over: window)
+        guard let window, let plot = PlotView.first(in: window) else { return }
+        SavePanel.save(plot, name: fileName, over: window)
     }
 
     @objc func saveImage(_ sender: Any?) {
-        guard let window, let document, let image = document.viewer?.image, let canvas else { return }
-        SavePanel.save(image, from: canvas, name: document.displayName, over: window)
+        guard let window, let image = viewer?.image, let canvas else { return }
+        SavePanel.save(image, from: canvas, name: fileName, over: window)
     }
 
     /// The one with an image in it now, if there is one.
-    private var canvas: ImageCanvas? { document?.viewer?.canvas.flatMap { $0.window == nil ? nil : $0 } }
+    private var canvas: ImageCanvas? { viewer?.canvas.flatMap { $0.window == nil ? nil : $0 } }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {
-        case #selector(saveTable(_:)): return document?.viewer?.table != nil && window?.attachedSheet == nil
-        case #selector(saveImage(_:)): return document?.viewer?.image?.overview != nil && canvas?.window == window && window?.attachedSheet == nil
+        case #selector(saveTable(_:)): return viewer?.table != nil && window?.attachedSheet == nil
+        case #selector(saveImage(_:)): return viewer?.image?.overview != nil && canvas?.window == window && window?.attachedSheet == nil
         case #selector(savePlot(_:)): return window.map { PlotView.first(in: $0) != nil && $0.attachedSheet == nil } ?? false
         default: return true
         }
@@ -106,9 +117,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         // AppKit adds Open Recent by itself, after the item with openDocument
         add("File", [
             item("Open…", #selector(NSDocumentController.openDocument(_:)), "o"),
+            item("Open in New Window…", #selector(openInNewWindow(_:)), "o", [.command, .option]),
             item("Open Folder…", #selector(openFolder(_:)), "o", [.command, .shift]),
             .separator(),
-            item("Close", #selector(NSWindow.performClose(_:)), "w"),
+            item("Move File to New Window", #selector(DocumentWindowController.moveFileToNewWindow(_:))),
+            item("Close File", #selector(DocumentWindowController.closeFile(_:)), "w", [.command, .shift]),
+            item("Close Window", #selector(NSWindow.performClose(_:)), "w"),
             .separator(),
             item("Save Image…", #selector(saveImage(_:)), "s", [.command, .option]),
             item("Save Table…", #selector(saveTable(_:)), "s"),
@@ -148,8 +162,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     /// Fills the menu of the catalogues with those of the files that are open now.
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
-        let controller = window?.windowController?.document.flatMap { $0 as? NSDocument }?.windowControllers.lazy.compactMap { $0 as? DocumentWindowController }.first
-        let current = controller?.viewer
+        let current = viewer, controller = DocumentWindowController.all.first { $0.viewer === current }
         func add(_ title: String, _ action: Selector) -> NSMenuItem {
             let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
             item.target = controller
@@ -157,9 +170,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         }
         for source in current?.catalogueSources ?? [] {
             menu.addItem(.sectionHeader(title: source.title))
-            for hdu in source.viewer.catalogues {
-                add(source.viewer.menuTitle(of: hdu), #selector(DocumentWindowController.markCatalogue(_:))).representedObject = { [weak current, weak viewer = source.viewer] in
-                    if let viewer { current?.mark(hdu, of: viewer) }
+            for hdu in source.file.catalogues {
+                add(source.file.menuTitle(of: hdu), #selector(DocumentWindowController.markCatalogue(_:))).representedObject = { [weak current, weak file = source.file] in
+                    if let file { current?.mark(hdu, of: file) }
                 }
             }
         }

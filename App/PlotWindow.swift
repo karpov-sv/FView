@@ -5,11 +5,14 @@ import SwiftUI
 /// A plot in a window of its own, apart from the table or the image it is of.
 @MainActor
 final class PlotWindowController: NSWindowController, NSWindowDelegate {
-    private let name: String
+    /// Of the window it came from.
+    private(set) weak var viewer: ViewerModel?
+    let fileName: String
     private let onClose: () -> Void
 
-    init(_ name: String, _ content: some View, onClose: @escaping () -> Void) {
-        self.name = name
+    init(viewer: ViewerModel, fileName: String, name: String, _ content: some View, onClose: @escaping () -> Void) {
+        self.viewer = viewer
+        self.fileName = fileName
         self.onClose = onClose
         let controller = NSHostingController(rootView: content)
         controller.sizingOptions = []
@@ -19,7 +22,8 @@ final class PlotWindowController: NSWindowController, NSWindowDelegate {
         window.setContentSize(NSSize(width: 760, height: 480))
         window.contentMinSize = NSSize(width: 480, height: 240)
         window.center()
-        // Its state would be given to the main window of the document, the plot itself not being saved
+        window.title = fileName == name ? name : "\(fileName) – \(name)"
+        // The plot itself is not saved
         window.isRestorable = false
         super.init(window: window)
         window.delegate = self
@@ -29,9 +33,11 @@ final class PlotWindowController: NSWindowController, NSWindowDelegate {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    override func windowTitle(forDocumentDisplayName displayName: String) -> String { "\(displayName) – \(name)" }
-
-    func windowWillClose(_ notification: Notification) { onClose() }
+    func windowWillClose(_ notification: Notification) {
+        onClose()
+        // Nothing else may hold it now, and the window is still closing
+        DispatchQueue.main.async { withExtendedLifetime(self) {} }
+    }
 }
 
 /// Moves a plot to a window of its own, and back.

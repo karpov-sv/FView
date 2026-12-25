@@ -108,6 +108,16 @@
 	<array>
 		<dict>
 			<key>UTTypeIdentifier</key>
+			<string>io.github.karpov-sv.fview.open-file</string>
+			<key>UTTypeDescription</key>
+			<string>File open in FView</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key>
 			<string>io.github.karpov-sv.fview.fits-other</string>
 			<key>UTTypeDescription</key>
 			<string>FITS file</string>

@@ -24,7 +24,9 @@ xcodebuild -project FView.xcodeproj -scheme FView -derivedDataPath build/Derived
 
 - `Vendor/cfitsio`: CFITSIO sources, built as a static library. The only change is in `ffgttb` of `getkey.c`, where three errors were compared and not assigned (`return(*status == BAD_NAXES)`), and a damaged header gave a random number of columns: to be made again after an update, unless it has it. Swift mostly sees the short function names (`ffgpxvll`, not `fits_read_pixll`), the long ones being macros. Always pass a real `anynul` pointer: CFITSIO crashes on NaN pixels without it.
 - `FITSKit`: reading and mathematics, with no interface code; this is what the tests cover, with synthetic files.
-- `App`: the interface. `Document` opens the file, `ViewerModel` has the selected HDU, `ImageModel` the plane, cuts and readout of an image, `SpectrumModel` a spectrum or a light curve, `TableModel` the rows of a table.
+- `App`: the interface. `Document` opens the file, `OpenFile` has its HDUs and reader, `ViewerModel` the files of a window and the selected HDU, `ImageModel` the plane, cuts and readout of an image, `SpectrumModel` a spectrum or a light curve, `TableModel` the rows of a table.
+
+A window (`DocumentWindowController`) may have several files, each with a `Document` of its own. AppKit wants a window to be of one document: it is given that of the current file each time this changes, for the title, and the window itself closes the others. `DocumentController.place` decides where a file goes. HDUs are known by `HDUReference`, their numbers being the same in different files. Windows of plots belong to `ViewerModel` and not to the documents, as AppKit closes a document with its last window.
 
 `FITSFile` is not thread safe. Once a document is open, it is used only through `FileReader`, which has a serial queue.
 
@@ -39,7 +41,7 @@ How an image gets to the screen:
 - `SkyOverlay` draws the grid of coordinates and the arrows to the north and the east. `FITSKit/SkyGrid.swift` finds its lines as contours of the positions of the pixels, for it to work with all the projections and at the poles.
 - Lines over the image and the mark of the pointer are `CAShapeLayer`s of the canvas. The rings of a catalogue, which may be a million, are drawn by the shader.
 - `CatalogueModel` belongs to `ViewerModel`, not to the image, for the marks to stay when going from one image to another. Its table may be of another file. `CatalogueMarks` in `FITSKit` finds the positions in the image.
-- `RowSelection` has the rows selected in a table, by those of the file. `ViewerModel` keeps one per HDU, and the `TableModel`, the `CatalogueModel` and the canvas all use the same one: that is how clicking a mark selects its row, and the other way round.
+- `RowSelection` has the rows selected in a table, by those of the file. `OpenFile` keeps one per HDU, and the `TableModel`, the `CatalogueModel` and the canvas all use the same one: that is how clicking a mark selects its row, and the other way round.
 - Local cuts are of the part in sight (`ImageModel.visible`, told by the canvas), computed once it stops moving from what `FITSFile.readPart` reads: the overview is too coarse for that in large images, averaging the noise away.
 - Statistics (`FITSKit/ImageStatistics.swift`) are read from the file a piece at a time, each a separate job of the `FileReader`, and only while `ViewerModel.showsInspector`. The median is of a sample in larger images.
 - The readout is always from the file, as the pixels on the screen may be averaged.

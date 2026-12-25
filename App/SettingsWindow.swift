@@ -19,7 +19,7 @@ final class SettingsWindowController: NSWindowController {
             tabs.addTabViewItem(item)
         }
         let settings = AppSettings.shared
-        add("General", "gearshape", 175, GeneralSettings(settings: settings))
+        add("General", "gearshape", 225, GeneralSettings(settings: settings))
         add("Images", "photo", 390, ImageSettings(settings: settings))
         add("Spectral Lines", "waveform.path.ecg", 380, LineSettings(settings: settings))
 
@@ -40,6 +40,10 @@ private struct GeneralSettings: View {
 
     var body: some View {
         Form {
+            Toggle(isOn: $settings.opensTogether) {
+                Text("Open files in the same window")
+                Text("Otherwise each gets a window of its own")
+            }
             Toggle(isOn: $settings.reopensWindows) {
                 Text("Reopen windows when starting")
                 Text("Those that were open when FView was quit")
