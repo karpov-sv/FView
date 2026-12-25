@@ -129,6 +129,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             item("Zoom to Fit", #selector(DocumentWindowController.zoomImageToFit(_:)), "0"),
             item("Actual Pixels", #selector(DocumentWindowController.zoomImageToActualPixels(_:)), "1"),
             item("Show Panner", #selector(DocumentWindowController.togglePanner(_:)), "p", [.command, .option]),
+            item("Show Coordinate Grid", #selector(DocumentWindowController.toggleSkyGrid(_:)), "g", [.command, .option]),
+            item("Show North and East", #selector(DocumentWindowController.toggleCompass(_:)), "n", [.command, .option]),
             catalogues,
             .separator(),
             item("Toggle Sidebar", #selector(NSSplitViewController.toggleSidebar(_:)), "s", [.command, .control]),

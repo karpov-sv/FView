@@ -26,6 +26,14 @@ final class AppSettings {
         didSet { defaults.set(showsInspector, forKey: "showsInspector") }
     }
 
+    /// Whether images are first shown with the grid of coordinates, and with the arrows to the north and the east.
+    var showsGrid: Bool {
+        didSet { defaults.set(showsGrid, forKey: "defaultGrid") }
+    }
+    var showsCompass: Bool {
+        didSet { defaults.set(showsCompass, forKey: "defaultCompass") }
+    }
+
     /// How the images of a file are shown at first.
     var display: DisplaySettings {
         didSet {
@@ -52,6 +60,8 @@ final class AppSettings {
         func choice<T: RawRepresentable<String>>(_ key: String, _ other: T) -> T { defaults.string(forKey: key).flatMap(T.init) ?? other }
         reopensWindows = defaults.bool(forKey: "reopensWindows")
         showsInspector = defaults.bool(forKey: "showsInspector")
+        showsGrid = defaults.bool(forKey: "defaultGrid")
+        showsCompass = defaults.bool(forKey: "defaultCompass")
         display = DisplaySettings(interval: choice("defaultCuts", DisplayInterval.zscale), isLocal: defaults.bool(forKey: "defaultLocal"), stretch: choice("defaultStretch", .linear),
                                   colormap: choice("defaultColours", .grey), isInverted: defaults.bool(forKey: "defaultInverted"))
         lines = defaults.data(forKey: "customLines").flatMap { try? JSONDecoder().decode([Line].self, from: $0) } ?? []

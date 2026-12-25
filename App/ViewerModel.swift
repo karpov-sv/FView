@@ -73,6 +73,10 @@ final class ViewerModel: Identifiable {
         didSet { UserDefaults.standard.set(isCentering, forKey: "centersOnSource") }
     }
 
+    /// Of the coordinates on the sky.
+    var showsGrid = AppSettings.shared.showsGrid
+    /// Where north and east are.
+    var showsCompass = AppSettings.shared.showsCompass
     /// Remembered for the windows opened later.
     var showsPanner = UserDefaults.standard.object(forKey: "showsPanner") as? Bool ?? true {
         didSet { UserDefaults.standard.set(showsPanner, forKey: "showsPanner") }

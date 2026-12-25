@@ -75,6 +75,48 @@ final class Tests: XCTestCase {
         XCTAssertNil(try sky(["CTYPE1  = 'WAVE'"] + scale))
     }
 
+    func testSkyGrid() throws {
+        func sky(_ longitude: Double, _ latitude: Double, _ kind: String = "RA---TAN DEC--TAN", _ matrix: [Double] = [-0.001, 0, 0, 0.001]) throws -> SkyCoordinates {
+            let types = kind.split(separator: " "), names = ["CD1_1", "CD1_2", "CD2_1", "CD2_2"]
+            let url = try write(UUID().uuidString) {
+                self.image($0, [4, 4], (0..<16).map(Double.init), ["CTYPE1  = '\(types[0])'", "CTYPE2  = '\(types[1])'", "CRVAL1  = \(longitude)", "CRVAL2  = \(latitude)",
+                                                                   "CRPIX1  = 500.0", "CRPIX2  = 400.0"] + zip(names, matrix).map { "\($0)   = \($1)" }, &$1)
+            }
+            return try XCTUnwrap(SkyCoordinates(try FITSFile(url: url).hdus[0].header))
+        }
+        let area = CGRect(x: 0, y: 0, width: 1000, height: 800)
+        for sky in [try sky(0.1, 20), try sky(200, -60), try sky(30, 90), try sky(120, -89.8), try sky(359.9, 0, "GLON-TAN GLAT-TAN"), try sky(83, 22, "RA---SIN DEC--SIN", [0.0007, 0.0007, -0.0007, 0.0007])] {
+            let grid = SkyGrid(sky, area: area, spacing: 150, cell: 25)
+            XCTAssertTrue((2...12).contains(grid.lines.filter { !$0.isLongitude }.count))
+            XCTAssertTrue((2...24).contains(grid.lines.filter(\.isLongitude).count))
+            for line in grid.lines {
+                XCTAssertFalse(line.segments.isEmpty)
+                for point in line.segments.flatMap({ [$0.from, $0.to] }) + [line.anchor.point] {
+                    let at = try XCTUnwrap(sky.position(x: point.x + 0.5, y: point.y + 0.5))
+                    // Within a third of a pixel
+                    let error = line.isLongitude ? SkyGrid.wrapped(at.longitude - line.value) * cos(at.latitude * .pi / 180) : at.latitude - line.value
+                    XCTAssertEqual(error, 0, accuracy: 0.0003)
+                }
+            }
+        }
+        // Across midnight, with no line twice
+        let labels = SkyGrid(try sky(0.1, 20), area: area, spacing: 150, cell: 25).lines.map(\.label)
+        XCTAssertEqual(Set(labels).count, labels.count)
+        XCTAssertTrue(labels.contains("00h00m") && labels.contains("23h59m") && labels.contains("+20°00′"), "\(labels)")
+
+        // Turned by 45 degrees, not flipped
+        let (north, east) = try XCTUnwrap(sky(83, 22, "RA---TAN DEC--TAN", [-0.0007, 0.0007, 0.0007, 0.0007]).directions(at: CGPoint(x: 499.5, y: 399.5)))
+        XCTAssertEqual(north.dx, 0.5.squareRoot(), accuracy: 1e-6)
+        XCTAssertEqual(north.dy, 0.5.squareRoot(), accuracy: 1e-6)
+        XCTAssertEqual(east.dx, -0.5.squareRoot(), accuracy: 1e-6)
+        XCTAssertEqual(east.dy, 0.5.squareRoot(), accuracy: 1e-6)
+        XCTAssertNil(try sky(30, 90).directions(at: CGPoint(x: 499.5, y: 399.5)))
+
+        XCTAssertEqual(SkyGrid.Step(atLeast: 0.4 / 3600, isSexagesimal: true, isLongitude: true).label(1201), "00h01m00.05s")
+        XCTAssertEqual(SkyGrid.Step(atLeast: 0.9 / 3600, isSexagesimal: true, isLongitude: false).label(-61), "-00°01′01″")
+        XCTAssertEqual(SkyGrid.Step(atLeast: 0.03, isSexagesimal: false, isLongitude: false).label(7), "+0.35°")
+    }
+
     func testCubeShowsMiddlePlane() throws {
         let url = try write { self.image($0, [4, 4, 3], (0..<48).map { Double($0 / 16) }, [], &$1) }
         let file = try FITSFile(url: url)

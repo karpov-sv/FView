@@ -134,6 +134,8 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
     @objc func zoomImageToActualPixels(_ sender: Any?) { model.canvas?.zoomToActualPixels() }
 
     @objc func togglePanner(_ sender: Any?) { model.showsPanner.toggle() }
+    @objc func toggleSkyGrid(_ sender: Any?) { model.showsGrid.toggle() }
+    @objc func toggleCompass(_ sender: Any?) { model.showsCompass.toggle() }
 
     // MARK: Catalogues
 
@@ -144,6 +146,10 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         if item.action == #selector(removeCatalogue(_:)), model.catalogue == nil { return false }
         if item.action == #selector(togglePanner(_:)) { item.state = model.showsPanner ? .on : .off }
+        if item.action == #selector(toggleSkyGrid(_:)) || item.action == #selector(toggleCompass(_:)) {
+            item.state = (item.action == #selector(toggleSkyGrid(_:)) ? model.showsGrid : model.showsCompass) ? .on : .off
+            return model.canvas != nil && model.image?.sky != nil
+        }
         return model.canvas != nil
     }
 }

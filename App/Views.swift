@@ -125,6 +125,15 @@ struct ImagePane: View {
                 Picker("Stretch", selection: $model.display.stretch) { StretchChoices() }
                 Picker("Colours", selection: $model.display.colormap) { ColourChoices() }
                 Toggle("Invert", isOn: $model.display.isInverted)
+                if model.sky != nil {
+                    Group {
+                        Toggle(isOn: $viewer.showsGrid) { Image(systemName: "grid") }
+                            .help("Lines of the coordinates on the sky").accessibilityLabel("Coordinate Grid")
+                        Toggle(isOn: $viewer.showsCompass) { Image(systemName: "safari") }
+                            .help("Where north and east are").accessibilityLabel("North and East")
+                    }
+                    .toggleStyle(.button)
+                }
                 CatalogueMenu(viewer: viewer)
                 Spacer(minLength: 0)
             }

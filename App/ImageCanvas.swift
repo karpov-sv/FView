@@ -16,6 +16,7 @@ struct ImageCanvasView: NSViewRepresentable {
         // Reading them here is what makes SwiftUI call this when they change
         canvas.update(overview: model.overview, cuts: model.cuts, display: model.display, showsPanner: viewer.showsPanner)
         canvas.update(lines: model.markers(viewer.lineMarks))
+        canvas.update(showsGrid: viewer.showsGrid, showsCompass: viewer.showsCompass)
         canvas.update(marks: viewer.catalogue?.marks, selected: viewer.catalogue?.selection.rows ?? [])
         canvas.update(tool: viewer.tool, line: model.cut?.line, aperture: model.centeredAperture,
                       marked: model.marked.flatMap { model.profile?.point($0)?.position })
@@ -66,6 +67,8 @@ final class ImageCanvas: MTKView {
     /// Spectral ones, by the pixel along the spectrum.
     private var spectralLines: [(pixel: CGFloat, marker: PlotData.Marker)] = []
     private let lineOverlay = LineOverlay()
+    private let skyOverlay = SkyOverlay()
+    private var showsGrid = false, showsCompass = false
     private let lineLayer = CAShapeLayer(), markLayer = CAShapeLayer()
 
     private enum LineDrag {
@@ -136,8 +139,10 @@ final class ImageCanvas: MTKView {
             sublayer.shadowOffset = .zero
             layer?.addSublayer(sublayer)
         }
-        lineOverlay.autoresizingMask = [.width, .height]
-        addSubview(lineOverlay)
+        for overlay in [skyOverlay, lineOverlay] {
+            overlay.autoresizingMask = [.width, .height]
+            addSubview(overlay)
+        }
         panner.isHidden = true
         addSubview(panner)
     }
@@ -165,6 +170,18 @@ final class ImageCanvas: MTKView {
         panner.update(texture: overview, binning: overviewBinning, cuts: cuts, display: display)
         placePanner()
         needsDisplay = true
+    }
+
+    func update(showsGrid: Bool, showsCompass: Bool) {
+        guard showsGrid != self.showsGrid || showsCompass != self.showsCompass else { return }
+        (self.showsGrid, self.showsCompass) = (showsGrid, showsCompass)
+        placeSky()
+    }
+
+    private func placeSky() {
+        let low = imagePoint(.zero), high = imagePoint(CGPoint(x: bounds.maxX, y: bounds.maxY))
+        let part = CGRect(x: low.x, y: low.y, width: high.x - low.x, height: high.y - low.y).intersection(CGRect(x: 0, y: 0, width: model.width, height: model.height))
+        skyOverlay.update(model.sky, showsGrid: showsGrid, showsCompass: showsCompass, part: part, scale: scale) { [unowned self] in viewPoint($0) }
     }
 
     func update(lines: [PlotData.Marker]) {
@@ -475,6 +492,7 @@ final class ImageCanvas: MTKView {
         placePanner()
         placeCuts()
         placeLines()
+        placeSky()
         needsDisplay = true
     }
 
@@ -642,6 +660,7 @@ final class ImageCanvas: MTKView {
         context.scaleBy(x: backing, y: backing)
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
+        skyOverlay.draw(in: context)
         lineOverlay.draw(in: context)
         NSGraphicsContext.restoreGraphicsState()
         if let path = lineLayer.path, let colour = lineLayer.strokeColor {

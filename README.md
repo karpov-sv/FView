@@ -40,6 +40,7 @@ Any of these may also be compressed by gzip.
 - Statistics of the plane shown, from all of its pixels, are over the header. Open that pane by the button on the right of the title bar, or by ⌥⌘I.
 - Two-dimensional spectra have an axis of wavelengths along their side, and the wavelength under the pointer, when the header tells them. Spectral lines can be marked over them, and a line cut along the spectrum is plotted by wavelength.
 - Position, value and sky coordinates of the pixel under the pointer, always from the file itself. Undefined pixels are cross-hatched.
+- **Coordinate grid** (⌥⌘G) and arrows to the north and the east (⌥⌘N), by the coordinates in the header with their distortions.
 - Scroll to move, pinch or ⌘-scroll to zoom, double-click to fit. A panner in the corner shows the whole image.
 - **Line cut**: values along a line, which may be averaged over a width.
 - **Radial profile**: centred on the source, with a Moffat fit. Option-click takes the point as it is.
@@ -76,7 +77,7 @@ Any plot can be moved to a window of its own.
 
 ## Settings
 
-**FView → Settings…** (⌘,) has the cuts, local or not, stretch and colours that images are first shown with, a list of your own spectral lines, and whether to reopen the last windows when starting and to show the header in new windows, which are both off by default.
+**FView → Settings…** (⌘,) has the cuts, local or not, stretch and colours that images are first shown with, whether they have the coordinate grid and the arrows, a list of your own spectral lines, and whether to reopen the last windows when starting and to show the header in new windows, which are both off by default.
 
 ## Limitations
 

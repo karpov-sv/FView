@@ -20,7 +20,7 @@ final class SettingsWindowController: NSWindowController {
         }
         let settings = AppSettings.shared
         add("General", "gearshape", 175, GeneralSettings(settings: settings))
-        add("Images", "photo", 290, ImageSettings(settings: settings))
+        add("Images", "photo", 390, ImageSettings(settings: settings))
         add("Spectral Lines", "waveform.path.ecg", 380, LineSettings(settings: settings))
 
         let window = NSWindow(contentViewController: tabs)
@@ -67,6 +67,10 @@ private struct ImageSettings: View {
                 Picker("Stretch", selection: $settings.display.stretch) { StretchChoices() }
                 Picker("Colours", selection: $settings.display.colormap) { ColourChoices() }
                 Toggle("Invert", isOn: $settings.display.isInverted)
+            }
+            Section {
+                Toggle("Coordinate grid", isOn: $settings.showsGrid)
+                Toggle("North and east arrows", isOn: $settings.showsCompass)
             } footer: {
                 Text("For files opened from now on").font(.callout).foregroundStyle(.secondary)
             }

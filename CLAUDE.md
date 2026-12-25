@@ -36,6 +36,7 @@ How an image gets to the screen:
 - When the zoom needs more, `ImageCanvas` asks `readTile` for 512 pixel tiles, binned by a power of two, and draws them over the overview. They are read one at a time, for the pixel readout to get in between.
 - Textures have the values themselves (`r32Float`). The shader in `ImageRenderer` applies the cuts, stretch and colours, so changing those reads nothing.
 - `PannerView`, over a corner of the canvas, draws the same overview texture whenever a part of the image is out of sight.
+- `SkyOverlay` draws the grid of coordinates and the arrows to the north and the east. `FITSKit/SkyGrid.swift` finds its lines as contours of the positions of the pixels, for it to work with all the projections and at the poles.
 - Lines over the image and the mark of the pointer are `CAShapeLayer`s of the canvas. The rings of a catalogue, which may be a million, are drawn by the shader.
 - `CatalogueModel` belongs to `ViewerModel`, not to the image, for the marks to stay when going from one image to another. Its table may be of another file. `CatalogueMarks` in `FITSKit` finds the positions in the image.
 - `RowSelection` has the rows selected in a table, by those of the file. `ViewerModel` keeps one per HDU, and the `TableModel`, the `CatalogueModel` and the canvas all use the same one: that is how clicking a mark selects its row, and the other way round.
