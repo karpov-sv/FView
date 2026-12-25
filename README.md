@@ -82,3 +82,7 @@ xcodebuild -project FView.xcodeproj -scheme FView -derivedDataPath build/Derived
 ```
 
 `FITSKit` has the reading and the mathematics, `App` the interface, and `Vendor/cfitsio` the unmodified sources of CFITSIO, under [their own licence](Vendor/cfitsio/License.txt). `CLAUDE.md` describes the architecture.
+
+## Licence
+
+FView is under the [MIT licence](LICENSE).
