@@ -74,6 +74,11 @@ public struct CatalogueMarks: Sendable {
         }
     }
 
+    /// Those of the given rows.
+    public func indices(of selected: IndexSet) -> [Int] {
+        selected.isEmpty ? [] : rows.indices.filter { selected.contains(rows[$0]) }
+    }
+
     /// The closest one, if there is any near enough.
     public func nearest(to point: CGPoint, within reach: Double) -> Int? {
         let at = SIMD2(Float(point.x), Float(point.y))

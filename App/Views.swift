@@ -252,7 +252,7 @@ struct ColumnsView: View {
             TextField("Search the columns", text: $search).textFieldStyle(.roundedBorder).padding(8)
             Table(rows) {
                 TableColumn("Column") { Text($0.name).fontWeight(.medium).textSelection(.enabled).help($0.name) }.width(min: 60, ideal: 100)
-                TableColumn("Type") { Text($0.type).foregroundStyle(.secondary) }.width(min: 40, ideal: 60)
+                TableColumn("Type") { Text($0.type).foregroundStyle(.secondary) }.width(min: 40, ideal: 76)
                 TableColumn("Unit") { Text($0.unit).help($0.unit) }.width(min: 30, ideal: 50)
                 TableColumn("Description") { Text($0.comment).foregroundStyle(.secondary).help($0.comment) }
             }

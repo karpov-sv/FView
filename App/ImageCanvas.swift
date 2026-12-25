@@ -15,7 +15,7 @@ struct ImageCanvasView: NSViewRepresentable {
     func updateNSView(_ canvas: ImageCanvas, context: Context) {
         // Reading them here is what makes SwiftUI call this when they change
         canvas.update(overview: model.overview, cuts: model.cuts, display: model.display, showsPanner: viewer.showsPanner)
-        canvas.update(marks: viewer.catalogue?.marks)
+        canvas.update(marks: viewer.catalogue?.marks, selected: viewer.catalogue?.selection.rows ?? [])
         canvas.update(tool: viewer.tool, line: model.cut?.line, aperture: model.centeredAperture,
                       marked: model.marked.flatMap { model.profile?.point($0)?.position })
     }
@@ -51,6 +51,11 @@ final class ImageCanvas: MTKView {
     private var marked: CGPoint?
     /// Of the catalogue, and how far apart they are on average, in pixels.
     private var marks: (id: UUID, buffer: MTLBuffer, count: Int, spacing: Double)?
+    /// Rows of the catalogue, and the rings around their marks.
+    private var selectedRows = IndexSet()
+    private var selected: (buffer: MTLBuffer, count: Int)?
+    /// Where the button was pressed, while it may still be a click.
+    private var pressed: CGPoint?
     /// The mark under the pointer.
     private var hoveredMark: CGPoint?
     private var lineDrag: LineDrag?
@@ -167,15 +172,35 @@ final class ImageCanvas: MTKView {
         placeCuts()
     }
 
-    func update(marks new: CatalogueMarks?) {
-        guard new?.id != marks?.id else { return }
-        marks = new.flatMap { new in
-            guard let buffer = renderer?.buffer(new.points) else { return nil }
-            return (new.id, buffer, new.points.count, (Double(model.width) * Double(model.height) / Double(new.points.count)).squareRoot())
+    func update(marks new: CatalogueMarks?, selected rows: IndexSet) {
+        let isSame = new?.id == marks?.id, isSelected = rows == selectedRows
+        guard !isSame || !isSelected else { return }
+        if !isSame {
+            marks = new.flatMap { new in
+                guard let buffer = renderer?.buffer(new.points) else { return nil }
+                return (new.id, buffer, new.points.count, (Double(model.width) * Double(model.height) / Double(new.points.count)).squareRoot())
+            }
+            hoveredMark = nil
+            placeCuts()
         }
-        hoveredMark = nil
-        placeCuts()
+        selectedRows = rows
+        let points = new.map { new in new.indices(of: rows).map { new.points[$0] } } ?? []
+        selected = renderer?.buffer(points).map { ($0, points.count) }
+        // Selected in the table, and out of sight here
+        if !isSelected, !isFitted, let first = points.first {
+            let isSeen = points.contains { bounds.contains(viewPoint(CGPoint(x: Double($0.x), y: Double($0.y)))) }
+            // SwiftUI is updating now, when its state is not to be changed
+            if !isSeen { DispatchQueue.main.async { [weak self] in self?.move(to: CGPoint(x: Double(first.x), y: Double(first.y))) } }
+        }
         needsDisplay = true
+    }
+
+    /// Selects the row of the mark, if this was a click and not a drag.
+    private func endClick(_ event: NSEvent) {
+        guard pressed != nil else { return }
+        pressed = nil
+        let isExtending = !event.modifierFlags.isDisjoint(with: [.command, .shift])
+        viewer.catalogue?.select(at: imagePoint(location(event)), within: (markRadius + 3) / scale, isExtending: isExtending)
     }
 
     /// Smaller where there would be no place for them.
@@ -375,6 +400,7 @@ final class ImageCanvas: MTKView {
     }
 
     override func mouseUp(with event: NSEvent) {
+        endClick(event)
         endZoomDrag()
         endCircleDrag()
         guard lineDrag != nil else { return }
@@ -384,7 +410,9 @@ final class ImageCanvas: MTKView {
 
     override func keyDown(with event: NSEvent) {
         // Escape and both kinds of Delete
-        if [53, 51, 117].contains(event.keyCode), model.cut != nil { model.cut = nil } else { super.keyDown(with: event) }
+        if [53, 51, 117].contains(event.keyCode), model.cut != nil { model.cut = nil }
+        else if event.keyCode == 53, let selection = viewer.catalogue?.selection, !selection.rows.isEmpty { selection.rows = [] }
+        else { super.keyDown(with: event) }
     }
 
     override func resetCursorRects() {
@@ -495,6 +523,8 @@ final class ImageCanvas: MTKView {
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
         if event.clickCount == 2 { zoomToFit() }
+        // With the tool for circles a click makes one
+        pressed = event.clickCount == 1 && tool != .radial ? location(event) : nil
         switch tool {
         case .pan: grabbed = imagePoint(location(event))
         case .zoom: zoomDrag = (location(event), location(event))
@@ -505,6 +535,7 @@ final class ImageCanvas: MTKView {
 
     /// Keeps the grabbed point under the pointer.
     override func mouseDragged(with event: NSEvent) {
+        if let start = pressed, hypot(location(event).x - start.x, location(event).y - start.y) > 3 { pressed = nil }
         if zoomDrag != nil {
             zoomDrag?.end = location(event)
             placeCuts()
@@ -572,12 +603,14 @@ final class ImageCanvas: MTKView {
                 }
             }
         }
-        let drawn = marks.map {
-            ImageRenderer.Marks(buffer: $0.buffer, count: $0.count, center: [Float(center.x), Float(center.y)],
+        func rings(_ buffer: MTLBuffer, _ count: Int, radius: CGFloat, width: CGFloat, _ colour: SIMD4<Float>) -> ImageRenderer.Marks {
+            ImageRenderer.Marks(buffer: buffer, count: count, center: [Float(center.x), Float(center.y)],
                                 scale: [Float(scale / bounds.width * 2), Float(scale / bounds.height * 2)],
                                 pixel: [Float(2 / (bounds.width * backing)), Float(2 / (bounds.height * backing))],
-                                radius: Float(markRadius * backing), width: Float(min(1.25, markRadius * 0.6) * backing))
+                                radius: Float(radius * backing), width: Float(width * backing), colour: colour)
         }
+        var drawn = marks.map { [rings($0.buffer, $0.count, radius: markRadius, width: min(1.25, markRadius * 0.6), [0.2, 0.85, 1, 1])] } ?? []
+        if let selected { drawn.append(rings(selected.buffer, selected.count, radius: markRadius + 2, width: 2.5, [1, 0.75, 0, 1])) }
         renderer.draw(quads, marks: drawn, cuts: cuts, display: settings, backdrop: Backdrop(for: self), pass: pass, drawable: drawable)
     }
 

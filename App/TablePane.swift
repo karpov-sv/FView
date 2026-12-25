@@ -17,6 +17,13 @@ final class TableModel {
     let hdu: FITSHDU
     let rowCount: Int
     let columns: [FITSColumn]
+    let selection: RowSelection
+    /// Those with images in their cells. Empty until it is known.
+    private(set) var imageColumns: [FITSColumn] = []
+    /// The first of those shown, of the file.
+    private var firstRow: Int?
+    /// What to show the lists and the images of: the first row selected, or else the first one there is.
+    var currentRow: Int? { selection.rows.first ?? firstRow }
     /// Of the first rows, in characters. Nil until they are read.
     private(set) var widths: [Int]?
     private(set) var isSorting = false
@@ -53,24 +60,56 @@ final class TableModel {
     @ObservationIgnored private var blocks: [Block: [String]] = [:]
     @ObservationIgnored private var wanted: [Block] = []
     @ObservationIgnored private var isReading = false
-    private let reader: FileReader
+    let reader: FileReader
 
-    init(hdu: FITSHDU, rowCount: Int, columns: [FITSColumn], reader: FileReader) {
+    init(hdu: FITSHDU, rowCount: Int, columns: [FITSColumn], reader: FileReader, selection: RowSelection) {
         self.hdu = hdu
         self.rowCount = rowCount
         shownCount = rowCount
         self.columns = columns
         self.reader = reader
+        self.selection = selection
+        firstRow = rowCount > 0 ? 0 : nil
         Task {
             let rows = Array(0..<min(rowCount, 50))
             let sample = try? await reader.read { try $0.readText(hdu, columns: columns, rows: rows) }
             widths = sample?.map { $0.map(\.count).max() ?? 0 } ?? columns.map { _ in 0 }
             if sample == nil { message = "The table cannot be read" }
+            imageColumns = (try? await reader.read { $0.imageColumns(of: hdu) }) ?? []
         }
     }
 
     /// The row of the file, from 0.
     func fileRow(_ row: Int) -> Int { order?[row] ?? row }
+
+    // MARK: Selection
+
+    /// Takes the rows selected in the view.
+    func select(shown: IndexSet) {
+        guard order != nil else {
+            selection.rows = shown
+            return
+        }
+        var rows = IndexSet()
+        // One after another these are added at once, and otherwise each looks for its place
+        for row in shown.map(fileRow).sorted() { rows.insert(row) }
+        selection.rows = rows
+    }
+
+    /// Where the selected rows are among those shown.
+    func shownSelection() -> IndexSet {
+        let rows = selection.rows
+        guard let order, !rows.isEmpty else { return rows }
+        if rows.count == 1, let row = rows.first { return order.firstIndex(of: row).map { [$0] } ?? [] }
+        return IndexSet(order.indices.lazy.filter { rows.contains(order[$0]) })
+    }
+
+    /// Tells that a row selected elsewhere is not among those shown.
+    func tellHidden() {
+        message = selection.rows.count == 1 ? "Row \((selection.rows.first ?? 0) + 1) does not satisfy the filter" : "The selected rows do not satisfy the filter"
+    }
+
+    // MARK: Cells
 
     /// The text of a cell, or nil if it is only going to be read.
     func text(column: Int, row: Int) -> String? {
@@ -155,6 +194,8 @@ final class TableModel {
     private func rearrange() {
         if let passing { order = (sorted ?? Array(0..<rowCount)).filter { passing[$0] } } else { order = sorted }
         shownCount = order?.count ?? rowCount
+        firstRow = shownCount > 0 ? fileRow(0) : nil
+        if let passing, !selection.rows.isEmpty { selection.rows = selection.rows.filteredIndexSet { passing[$0] } }
         generation += 1
         blocks = [:]
         wanted = []
@@ -164,7 +205,7 @@ final class TableModel {
 
     // MARK: Plot
 
-    var plottable: [FITSColumn] { columns.filter(\.isNumber) }
+    var plottable: [FITSColumn] { columns.filter { $0.isNumber || $0.isList } }
 
     func togglePlot() {
         plot = plot == nil ? ColumnPlotModel(table: self, reader: reader) : nil
@@ -193,6 +234,7 @@ struct TablePane: View {
     @Bindable var viewer: ViewerModel
     let model: TableModel
     @State private var filter: String
+    @AppStorage("showsCutouts") private var showsCutouts = true
 
     init(viewer: ViewerModel, model: TableModel) {
         self.viewer = viewer
@@ -228,6 +270,11 @@ struct TablePane: View {
                     .buttonStyle(.borderless)
                     .help("Show all the rows")
                 }
+                if !model.imageColumns.isEmpty {
+                    Toggle("Cutouts", systemImage: "photo.on.rectangle", isOn: $showsCutouts)
+                        .toggleStyle(.button)
+                        .help("Show the images in the cells of the selected row")
+                }
                 Toggle("Plot", systemImage: "chart.dots.scatter", isOn: Binding(get: { model.plot != nil }, set: { _ in model.togglePlot() }))
                     .toggleStyle(.button)
                     .disabled(model.plottable.isEmpty)
@@ -239,6 +286,9 @@ struct TablePane: View {
             if let widths = model.widths {
                 VSplitView {
                     DataTable(model: model, widths: widths).frame(minHeight: 80, maxHeight: .infinity)
+                    if showsCutouts, !model.imageColumns.isEmpty {
+                        CutoutsPane(model: model).frame(minHeight: 180, idealHeight: 240, maxHeight: 520)
+                    }
                     if let plot = model.plot, !model.isPlotDetached {
                         ColumnPlotPane(model: plot, isDetached: false) { viewer.togglePlotWindow(of: model) }
                             .frame(minHeight: 280, maxHeight: .infinity)
@@ -316,11 +366,10 @@ private struct DataTable: NSViewRepresentable {
                 }
             }
         }
-        model.onRearrange = { [weak table, weak model] in
-            guard let table, let model else { return }
-            // The selection is by place, and would be of other rows
-            table.deselectAll(nil)
-            table.noteNumberOfRowsChanged()
+        model.onRearrange = { [weak table, weak model, weak coordinator] in
+            guard let table, let model, let coordinator else { return }
+            // The selection of the view is by place, and would be of other rows
+            coordinator.show(in: table) { table.noteNumberOfRowsChanged() }
             model.onChange?(0..<model.shownCount)
         }
         model.onSelect = { [weak table] row in
@@ -330,14 +379,43 @@ private struct DataTable: NSViewRepresentable {
         return scroll
     }
 
-    func updateNSView(_ view: NSScrollView, context: Context) {}
+    func updateNSView(_ view: NSScrollView, context: Context) {
+        // Reading it here is what makes SwiftUI call this when it changes
+        let rows = model.selection.rows, coordinator = context.coordinator
+        guard rows != coordinator.known, let table = view.documentView as? NSTableView else { return }
+        // Once it has its place in the window, and the model may be changed
+        DispatchQueue.main.async { [model] in
+            guard model.selection.rows != coordinator.known else { return }
+            coordinator.show(in: table)
+            if let first = table.selectedRowIndexes.first { table.scrollRowToVisible(first) } else if !model.selection.rows.isEmpty { model.tellHidden() }
+        }
+    }
 
     @MainActor
     final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate {
         static let font = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
         private let model: TableModel
+        /// The rows of the file that are selected in the view, or that it was asked to select.
+        private(set) var known = IndexSet()
+        private var isShowing = false
 
         init(_ model: TableModel) { self.model = model }
+
+        /// Selects the rows of the model in the view.
+        func show(in table: NSTableView, after change: () -> Void = {}) {
+            isShowing = true
+            defer { isShowing = false }
+            table.deselectAll(nil)
+            change()
+            known = model.selection.rows
+            table.selectRowIndexes(model.shownSelection(), byExtendingSelection: false)
+        }
+
+        func tableViewSelectionDidChange(_ notification: Notification) {
+            guard !isShowing, let table = notification.object as? NSTableView else { return }
+            model.select(shown: table.selectedRowIndexes)
+            known = model.selection.rows
+        }
 
         func numberOfRows(in tableView: NSTableView) -> Int { model.shownCount }
 

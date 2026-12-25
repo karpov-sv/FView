@@ -5,7 +5,7 @@ import SwiftUI
 @objc(Document)
 final class Document: NSDocument {
     private var file: FITSFile?
-    private var viewer: ViewerModel?
+    private(set) var viewer: ViewerModel?
 
     override class var autosavesInPlace: Bool { false }
 
@@ -14,6 +14,18 @@ final class Document: NSDocument {
 
     override func read(from url: URL, ofType typeName: String) throws {
         file = try FITSFile(url: url)
+    }
+
+    /// Shows a file that is only in the memory.
+    static func show(_ file: FITSFile, name: String) {
+        let document = Document()
+        document.file = file
+        document.displayName = name
+        NSDocumentController.shared.addDocument(document)
+        document.makeWindowControllers()
+        // There would be nothing to open next time
+        document.windowControllers.forEach { $0.window?.isRestorable = false }
+        document.showWindows()
     }
 
     override func makeWindowControllers() {

@@ -22,6 +22,7 @@ final class FileReader: @unchecked Sendable {
 final class ViewerModel: Identifiable {
     /// Of the file.
     let name: String
+    let url: URL
     let hdus: [FITSHDU]
     /// Whether the file is not a FITS one, and has nothing but tables.
     let isConverted: Bool
@@ -50,6 +51,8 @@ final class ViewerModel: Identifiable {
         let image: ImageModel?
         let table: TableModel?
     }
+    /// By HDU. Stay when going from one to another.
+    @ObservationIgnored private var rowSelections: [Int: RowSelection] = [:]
     @ObservationIgnored private var plotWindows: [Int: PlotWindow] = [:]
     /// Adds a window to the document, to be closed together with it.
     @ObservationIgnored var addWindow: ((NSWindowController) -> Void)?
@@ -96,6 +99,7 @@ final class ViewerModel: Identifiable {
 
     init(file: FITSFile, name: String) {
         self.name = name
+        url = file.url
         hdus = file.hdus
         isConverted = file.isConverted
         problem = file.problem
@@ -152,8 +156,21 @@ final class ViewerModel: Identifiable {
         } else if hdu.isImage {
             image = ImageModel(hdu: hdu, reader: reader, display: display)
         } else if case .table(let rows, let columns) = hdu.content {
-            table = TableModel(hdu: hdu, rowCount: rows, columns: columns, reader: reader)
+            table = TableModel(hdu: hdu, rowCount: rows, columns: columns, reader: reader, selection: rowSelection(of: hdu))
         }
+    }
+
+    func rowSelection(of hdu: FITSHDU) -> RowSelection {
+        if let selection = rowSelections[hdu.index] { return selection }
+        let selection = RowSelection()
+        rowSelections[hdu.index] = selection
+        return selection
+    }
+
+    /// As a table, even if it is a spectrum too.
+    func show(table index: Int) {
+        selection = index
+        showsData = true
     }
 
     // MARK: Plot windows
@@ -246,7 +263,9 @@ extension FITSHDU {
 extension FITSColumn {
     /// Of a column in a table that was converted, which has only these.
     var typeName: String {
-        let name = ["J": "int32", "K": "int64", "E": "float32", "D": "float64", "L": "logical", "A": "text"][format.suffix(1)] ?? format
-        return isText || repeatCount == 1 ? name : "\(name) × \(repeatCount)"
+        if isBinary { return "binary" }
+        let type = format.prefix { $0 != "(" }.suffix(1), isList = format.contains("Q")
+        let name = ["J": "int32", "K": "int64", "E": "float32", "D": "float64", "L": "logical", "A": "text"][type] ?? format
+        return isList ? "\(name) list" : isText || repeatCount == 1 ? name : "\(name) × \(repeatCount)"
     }
 }

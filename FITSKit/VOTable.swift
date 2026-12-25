@@ -22,8 +22,9 @@ struct VOTable {
             case "boolean", "bit": kind = .logical
             default: kind = .text
             }
-            // Lists of any length are shown as they are written
-            guard let count, count > 0 else { return NewColumn(name: name, unit: unit, comment: comment, kind: .text) }
+            guard let count, count > 0 || kind == .text else {
+                return NewColumn(name: name, unit: unit, comment: comment, kind: kind == .logical ? .integer : kind, isList: kind != .text, null: null)
+            }
             return NewColumn(name: name, unit: unit, comment: comment, kind: kind, count: type.hasSuffix("Complex") ? 2 * count : count, null: null)
         }
     }
@@ -132,6 +133,14 @@ struct VOTable {
     }
 
     private func append(_ text: Bytes, _ field: Field, _ column: NewColumn) {
+        if column.isList {
+            for value in text.split(whereSeparator: isSpace) {
+                let value = Bytes(rebasing: value)
+                if field.type == "boolean" { column.append(parseLogical(value).map { $0 ? 1 : 0 }) } else { column.append(parsing: value) }
+            }
+            column.endList()
+            return
+        }
         guard column.count > 1 else {
             column.append(parsing: text)
             return
@@ -203,11 +212,9 @@ struct VOTable {
         case ("double", false), ("doubleComplex", false): for i in 0..<values { column.append(double(i)) }
         case ("boolean", false), ("bit", false): for i in 0..<values { column.append(logical(i).map { $0 ? 1 : 0 }) }
         case (_, false): for i in 0..<values { column.append(integer(i)) }
-        case ("float", true), ("floatComplex", true): column.append(text: (0..<values).map { "\(float($0))" }.joined(separator: " ").utf8)
-        case ("double", true), ("doubleComplex", true): column.append(text: (0..<values).map { "\(double($0))" }.joined(separator: " ").utf8)
-        case ("boolean", true), ("bit", true): column.append(text: (0..<values).map { logical($0) == true ? "1" : "0" }.joined(separator: " ").utf8)
         case (_, true): column.append(text: (0..<values).map { "\(integer($0))" }.joined(separator: " ").utf8)
         }
+        if column.isList { column.endList() }
     }
 
     private static func withoutPadding(_ text: some BidirectionalCollection<UInt8>) -> some Collection<UInt8> {

@@ -10,11 +10,22 @@ final class OpenFiles {
     var viewers: [ViewerModel] = []
 }
 
+/// The rows selected in a table, shared by all that shows it.
+@MainActor @Observable
+final class RowSelection {
+    /// Rows of the file, from 0.
+    var rows = IndexSet()
+}
+
 /// Positions from a table, marked over an image.
 @MainActor @Observable
 final class CatalogueModel {
     let name: String
     let hdu: FITSHDU
+    /// Of the file with the table.
+    let url: URL
+    /// Of the table, wherever it is shown.
+    var selection: RowSelection
     let columns: [FITSColumn]
     let rowCount: Int
     var kind: PositionKind {
@@ -38,8 +49,10 @@ final class CatalogueModel {
     private(set) var problem: String?
     /// What is in the row of the mark under the pointer.
     private(set) var readout = ""
+    /// The same for the selected one.
+    private(set) var selectedReadout = ""
 
-    @ObservationIgnored private let reader: FileReader
+    @ObservationIgnored let reader: FileReader
     /// Of the image they are over.
     @ObservationIgnored private var sky: SkyCoordinates?
     @ObservationIgnored private var size = (width: 0, height: 0)
@@ -55,10 +68,12 @@ final class CatalogueModel {
 
     private var isEquatorial: Bool { sky?.equatorial ?? true }
 
-    init?(name: String, hdu: FITSHDU, reader: FileReader, image: ImageModel) {
+    init?(name: String, hdu: FITSHDU, url: URL, reader: FileReader, selection: RowSelection, image: ImageModel) {
         guard case .table(let rows, let columns) = hdu.content else { return nil }
         self.name = name
         self.hdu = hdu
+        self.url = url
+        self.selection = selection
         self.reader = reader
         self.columns = columns
         rowCount = rows
@@ -160,14 +175,43 @@ final class CatalogueModel {
     }
 
     private func describe(_ row: Int) {
-        // The positions are seen as they are
-        let shown = Array(columns.enumerated().filter { $0.offset != x && $0.offset != y && $0.element.isScalar }.map(\.element).prefix(8)), hdu = hdu
         Task {
             // Passing over many of them, only the last one is worth reading
             try? await Task.sleep(for: .milliseconds(50))
-            guard row == hoveredRow, let texts = try? await reader.read({ try $0.readText(hdu, columns: shown, rows: [row]) }), row == hoveredRow else { return }
-            readout = (["row \(row + 1)"] + zip(shown, texts).filter { !$1[0].isEmpty }.map { "\($0.name) = \($1[0])" }).joined(separator: "   ")
+            guard row == hoveredRow, let text = await text(of: row), row == hoveredRow else { return }
+            readout = text
         }
+    }
+
+    private func text(of row: Int) async -> String? {
+        // The positions are seen as they are
+        let shown = Array(columns.enumerated().filter { $0.offset != x && $0.offset != y && $0.element.isScalar }.map(\.element).prefix(8)), hdu = hdu
+        guard let texts = try? await reader.read({ try $0.readText(hdu, columns: shown, rows: [row]) }) else { return nil }
+        return (["row \(row + 1)"] + zip(shown, texts).filter { !$1[0].isEmpty }.map { "\($0.name) = \($1[0])" }).joined(separator: "   ")
+    }
+
+    // MARK: Selection
+
+    /// Selects the row of the mark at a point of the image, or none if there is no mark.
+    ///
+    /// - Parameter isExtending: Whether to add it to those selected, or to take it from them.
+    func select(at point: CGPoint, within reach: Double, isExtending: Bool) {
+        guard let marks, let i = marks.nearest(to: point, within: reach) else {
+            if !isExtending, !selection.rows.isEmpty { selection.rows = [] }
+            return
+        }
+        let row = marks.rows[i]
+        if !isExtending { selection.rows = [row] } else if selection.rows.contains(row) { selection.rows.remove(row) } else { selection.rows.insert(row) }
+    }
+
+    func describeSelection() async {
+        let rows = selection.rows
+        guard rows.count == 1, let row = rows.first else {
+            selectedReadout = rows.isEmpty ? "" : "\(rows.count) rows selected"
+            return
+        }
+        let text = await text(of: row)
+        if rows == selection.rows { selectedReadout = text ?? "" }
     }
 }
 
@@ -187,7 +231,29 @@ extension ViewerModel {
     func mark(_ hdu: FITSHDU, of viewer: ViewerModel) {
         guard let image else { return }
         let table = viewer.name(of: hdu)
-        catalogue = CatalogueModel(name: viewer === self || table == viewer.name ? table : "\(viewer.name) – \(table)", hdu: hdu, reader: viewer.reader, image: image)
+        catalogue = CatalogueModel(name: viewer === self || table == viewer.name ? table : "\(viewer.name) – \(table)", 
+                                   hdu: hdu, url: viewer.url, reader: viewer.reader, selection: viewer.rowSelection(of: hdu), image: image)
+    }
+
+    /// Goes to the table that the marks are of, opening its file if needed.
+    func showCatalogueTable() {
+        guard let catalogue else { return }
+        guard catalogue.reader !== reader else {
+            show(table: catalogue.hdu.index)
+            return
+        }
+        NSDocumentController.shared.openDocument(withContentsOf: catalogue.url, display: true) { document, _, error in
+            if let error { NSApp.presentError(error) }
+            guard let viewer = (document as? Document)?.viewer, viewer.hdus.indices.contains(catalogue.hdu.index) else { return }
+            let hdu = viewer.hdus[catalogue.hdu.index], selection = viewer.rowSelection(of: hdu)
+            guard hdu.isTable else { return }
+            if selection !== catalogue.selection {
+                // It was marked without opening the file
+                selection.rows = catalogue.selection.rows
+                catalogue.selection = selection
+            }
+            viewer.show(table: hdu.index)
+        }
     }
 
     /// Takes a catalogue from a file without showing the file itself.
@@ -204,7 +270,7 @@ extension ViewerModel {
                     }.value
                     guard let self, let image = self.image else { return }
                     let tables = hdus.filter { $0.isTable && $0.hasData }.compactMap {
-                        CatalogueModel(name: url.lastPathComponent, hdu: $0, reader: reader, image: image)
+                        CatalogueModel(name: url.lastPathComponent, hdu: $0, url: url, reader: reader, selection: RowSelection(), image: image)
                     }
                     guard let first = tables.first(where: { $0.x != nil }) ?? tables.first else { throw NoTable() }
                     self.catalogue = first
@@ -278,6 +344,10 @@ struct CatalogueBar: View {
                 Text(verbatim: "\(marks.rows.count) of \(model.rowCount)").monospacedDigit().foregroundStyle(.secondary).lineLimit(1).fixedSize()
                     .help("Rows with positions in the image, of all in the table")
             }
+            Button { viewer.showCatalogueTable() } label: { Image(systemName: "tablecells") }
+                .buttonStyle(.borderless)
+                .help("Go to the table. Clicking a mark selects its row there, and the rows selected there are highlighted here")
+                .accessibilityLabel("Show Table")
             Button { viewer.catalogue = nil } label: { Image(systemName: "xmark") }
                 .buttonStyle(.borderless)
                 .help("Remove the marks")
@@ -299,5 +369,9 @@ struct CatalogueBar: View {
 struct CatalogueReadout: View {
     let model: CatalogueModel
 
-    var body: some View { Text(model.readout).help(model.readout).truncationMode(.tail) }
+    var body: some View {
+        let text = model.readout.isEmpty ? model.selectedReadout : model.readout
+        Text(text).help(text).truncationMode(.tail)
+            .task(id: model.selection.rows) { await model.describeSelection() }
+    }
 }

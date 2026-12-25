@@ -12,8 +12,10 @@ struct PlotData {
         /// Not a number where undefined.
         var y: [Double]
         var style = Style.line
-        /// Shown as a band around the line.
+        /// Shown as a band around the line, or as a bar of each point.
         var error: [Double]?
+        /// Nil for one of those that series take in turn.
+        var colour: NSColor?
         /// Dimmed, and not taken into account for the range.
         var isFlagged = false
         /// Whether the pointer finds the points of it.
@@ -37,6 +39,7 @@ struct PlotData {
     var isLogarithmicX = false
     /// Whether to colour the points of the first series by their density, once there are too many to tell apart.
     var showsDensity = false
+    var pointSize = 3.0
     var markers: [Marker] = []
     var xLabel: String
     var yLabel: String
@@ -388,7 +391,7 @@ final class PlotView: NSView {
                 context.interpolationQuality = .none
                 context.draw(image, in: CGRect(origin: area.origin, size: shading.size))
             } else {
-                draw(series, colours[i % colours.count], area, context)
+                draw(series, series.colour ?? colours[i % colours.count], area, context)
             }
         }
         drawMarkers(area, context)
@@ -453,6 +456,7 @@ final class PlotView: NSView {
     private func draw(_ series: PlotData.Series, _ colour: NSColor, _ area: CGRect, _ context: CGContext) {
         let points = zip(series.x, series.y).map { place($0, $1) }
         if series.style == .points {
+            if let error = series.error { drawBars(series, error, colour, area, context) }
             context.setFillColor((series.isFlagged ? colour : colour.withAlphaComponent(0.6)).cgColor)
             // Those falling on the same place are drawn once, as there may be millions
             let visible = area.insetBy(dx: -2, dy: -2), columns = Int(visible.width * 2) + 1
@@ -461,7 +465,8 @@ final class PlotView: NSView {
                 let place = Int((point.y - visible.minY) * 2) * columns + Int((point.x - visible.minX) * 2)
                 if isTaken[place] { continue }
                 isTaken[place] = true
-                context.fillEllipse(in: CGRect(x: point.x - 1.5, y: point.y - 1.5, width: 3, height: 3))
+                let size = data.pointSize
+                context.fillEllipse(in: CGRect(x: point.x - size / 2, y: point.y - size / 2, width: size, height: size))
             }
             return
         }
@@ -486,6 +491,17 @@ final class PlotView: NSView {
                 context.addLine(to: point)
             }
             context.strokePath()
+        }
+    }
+
+    private func drawBars(_ series: PlotData.Series, _ error: [Double], _ colour: NSColor, _ area: CGRect, _ context: CGContext) {
+        context.setStrokeColor(colour.withAlphaComponent(0.5).cgColor)
+        context.setLineWidth(1)
+        for i in series.x.indices where error[i].isFinite {
+            let high = place(series.x[i], series.y[i] + error[i]), low = place(series.x[i], series.y[i] - error[i])
+            guard high.y.isFinite, high.x >= area.minX, high.x <= area.maxX else { continue }
+            // On a logarithmic scale the lower limit may have no place
+            context.strokeLineSegments(between: [high, CGPoint(x: high.x, y: low.y.isFinite ? low.y : (data.isInverted ? area.maxY : area.minY))])
         }
     }
 

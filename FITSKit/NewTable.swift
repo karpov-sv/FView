@@ -13,9 +13,11 @@ struct NewTable {
 }
 
 final class NewColumn {
-    enum Kind { case integer, real, float, logical, text }
+    enum Kind { case integer, real, float, logical, text, bytes }
 
     private static let longestText = 10_000
+    /// Of a list of them, which takes only as much place as it needs.
+    private static let longestTexts = 28_000
 
     let name: String
     let unit: String?
@@ -23,20 +25,23 @@ final class NewColumn {
     let kind: Kind
     /// Values in a cell; always one for a text.
     let count: Int
+    /// Whether there may be any number of values in a cell. These are not to be logical.
+    let isList: Bool
     /// The value that the file has for undefined ones.
     let null: Int64?
     /// Of integers, and of logical values as 0 or 1. The undefined ones are the lowest possible.
     private var integers: [Int64] = []
     private var reals: [Double] = []
-    /// Of all the texts together, and where each of them ends.
+    /// Of all the texts together, and where each of them ends. For lists of numbers it is where these end.
     private var text: [UInt8] = [], ends: [Int] = []
 
-    init(name: String, unit: String? = nil, comment: String? = nil, kind: Kind, count: Int = 1, null: Int64? = nil) {
+    init(name: String, unit: String? = nil, comment: String? = nil, kind: Kind, count: Int = 1, isList: Bool = false, null: Int64? = nil) {
         self.name = name
         self.unit = unit
         self.comment = comment
         self.kind = kind
-        self.count = kind == .text ? 1 : count
+        self.count = kind == .text || kind == .bytes || isList ? 1 : count
+        self.isList = isList
         self.null = null
     }
 
@@ -59,6 +64,24 @@ final class NewColumn {
         ends.append(text.count)
     }
 
+    /// Ends a list, of the numbers added since the last one.
+    func endList() { ends.append(max(integers.count, reals.count)) }
+
+    func append(list: [[UInt8]]) {
+        let start = text.count
+        for (i, item) in list.enumerated() {
+            guard text.count - start + item.count < Self.longestTexts else { break }
+            if i > 0 { text.append(10) }
+            text.append(contentsOf: item.lazy.map { $0 == 10 || $0 == 0 ? 32 : $0 })
+        }
+        ends.append(text.count)
+    }
+
+    func append(bytes: some Sequence<UInt8>) {
+        text.append(contentsOf: bytes)
+        ends.append(text.count)
+    }
+
     /// A single value as it is written, undefined if it cannot be understood.
     func append(parsing bytes: Bytes) {
         switch kind {
@@ -66,21 +89,23 @@ final class NewColumn {
         case .real, .float: append(parseReal(bytes) ?? .nan)
         case .logical: append(parseLogical(bytes).map { $0 ? 1 : 0 })
         case .text: append(text: bytes)
+        case .bytes: append(bytes: bytes)
         }
     }
 
     /// An undefined cell.
     func appendUndefined() {
+        if isList, kind != .text { return endList() }
         switch kind {
         case .integer, .logical: integers.append(contentsOf: repeatElement(.min, count: count))
         case .real, .float: reals.append(contentsOf: repeatElement(.nan, count: count))
-        case .text: ends.append(text.count)
+        case .text, .bytes: ends.append(text.count)
         }
     }
 
     // MARK: Writing
 
-    var rowCount: Int { (kind == .text ? ends.count : max(integers.count, reals.count)) / count }
+    var rowCount: Int { (isInHeap || kind == .text ? ends.count : max(integers.count, reals.count)) / count }
 
     /// How it is in the binary table: the format, bytes in a cell and what stands for undefined integers.
     struct Layout {
@@ -89,23 +114,91 @@ final class NewColumn {
         var null: Int64?
     }
 
+    /// Whether the rows only tell where the values are.
+    var isInHeap: Bool { isList || kind == .bytes }
+
     var layout: Layout {
+        if isInHeap { return heapLayout }
         switch kind {
         case .real: return Layout(format: "\(count)D", width: 8 * count)
         case .float: return Layout(format: "\(count)E", width: 4 * count)
         case .logical: return Layout(format: "\(count)L", width: count)
         case .integer:
-            let hasNull = integers.contains(.min), defined = integers.lazy.filter { $0 != .min }
-            let isShort = defined.allSatisfy { $0 > Int64(Int32.min) && $0 <= Int64(Int32.max) }
+            let hasNull = integers.contains(.min)
             return isShort ? Layout(format: "\(count)J", width: 4 * count, null: hasNull ? Int64(Int32.min) : nil)
                 : Layout(format: "\(count)K", width: 8 * count, null: hasNull ? .min : nil)
-        case .text:
-            var longest = 1, start = 0
-            for end in ends {
-                longest = max(longest, end - start)
-                start = end
+        case .text, .bytes: return Layout(format: "\(max(longest, 1))A", width: max(longest, 1))
+        }
+    }
+
+    private var isShort: Bool { integers.allSatisfy { $0 == .min || $0 > Int64(Int32.min) && $0 <= Int64(Int32.max) } }
+
+    private var longest: Int {
+        var longest = 0, start = 0
+        for end in ends {
+            longest = max(longest, end - start)
+            start = end
+        }
+        return longest
+    }
+
+    private var heapLayout: Layout {
+        let type: String, null: Int64?
+        switch kind {
+        case .integer, .logical:
+            type = isShort ? "J" : "K"
+            null = !integers.contains(.min) ? nil : isShort ? Int64(Int32.min) : .min
+        case .real: (type, null) = ("D", nil)
+        case .float: (type, null) = ("E", nil)
+        case .text: (type, null) = ("A", nil)
+        case .bytes: (type, null) = ("B", nil)
+        }
+        return Layout(format: "1Q\(type)(\(longest))", width: 16, null: null)
+    }
+
+    /// In bytes, of all the rows.
+    var heapSize: Int {
+        guard isInHeap else { return 0 }
+        return elementSize * (kind == .text || kind == .bytes ? text.count : max(integers.count, reals.count))
+    }
+
+    private var elementSize: Int {
+        switch kind {
+        case .text, .bytes: return 1
+        case .float: return 4
+        case .real: return 8
+        case .integer, .logical: return isShort ? 4 : 8
+        }
+    }
+
+    /// Takes the values out, as they are in the heap.
+    func heap() -> [UInt8] {
+        func store<T>(_ values: some Sequence<T>, size: Int, count: Int) -> [UInt8] {
+            [UInt8](unsafeUninitializedCapacity: size * count) { buffer, filled in
+                let bytes = UnsafeMutableRawBufferPointer(buffer)
+                for (i, value) in values.enumerated() { bytes.storeBytes(of: value, toByteOffset: i * size, as: T.self) }
+                filled = size * count
             }
-            return Layout(format: "\(longest)A", width: longest)
+        }
+        defer { (integers, reals, text) = ([], [], []) }
+        switch kind {
+        case .text, .bytes: return text
+        case .real: return store(reals.lazy.map { $0.bitPattern.bigEndian }, size: 8, count: reals.count)
+        case .float: return store(reals.lazy.map { Float($0).bitPattern.bigEndian }, size: 4, count: reals.count)
+        case .integer, .logical:
+            return isShort ? store(integers.lazy.map { ($0 == .min ? .min : Int32($0)).bigEndian }, size: 4, count: integers.count)
+                : store(integers.lazy.map { $0.bigEndian }, size: 8, count: integers.count)
+        }
+    }
+
+    /// Puts where the values are in the rows: how many, and from which byte of the heap.
+    func fillPlaces(_ rows: UnsafeMutableRawBufferPointer, at offset: Int, stride: Int, from first: Int) {
+        let size = elementSize
+        var start = 0
+        for (row, end) in ends.enumerated() where end > start {
+            rows.storeBytes(of: Int64(end - start).bigEndian, toByteOffset: row * stride + offset, as: Int64.self)
+            rows.storeBytes(of: Int64(first + start * size).bigEndian, toByteOffset: row * stride + offset + 8, as: Int64.self)
+            start = end
         }
     }
 
@@ -123,6 +216,7 @@ final class NewColumn {
         case .logical: store(integers.lazy.map { $0 == .min ? 0 : $0 == 0 ? UInt8(ascii: "F") : UInt8(ascii: "T") }, size: 1)
         case .integer where layout.width == 4 * count: store(integers.lazy.map { ($0 == .min ? .min : Int32($0)).bigEndian }, size: 4)
         case .integer: store(integers.lazy.map { $0.bigEndian }, size: 8)
+        case .bytes: break
         case .text:
             text.withUnsafeBytes { text in
                 var start = 0
@@ -160,22 +254,32 @@ func makeFITS(_ tables: [NewTable]) throws -> UnsafeMutablePointer<fitsfile>? {
             if let null = layouts[i].null { ffpkyj(fptr, "TNULL\(i + 1)", null, nil, &status) }
             if let comment = column.comment, !comment.isEmpty { ffpkys(fptr, "TCOMM\(i + 1)", plain(comment), nil, &status) }
         }
+        let heapSizes = table.columns.map(\.heapSize), heapSize = heapSizes.reduce(0, +)
+        ffmkyj(fptr, "PCOUNT", Int64(heapSize), nil, &status)
         ffrdef(fptr, &status)
         guard count > 0 else { continue }
         // The cells of a column all take as much as its longest text
-        guard Double(count) * Double(stride) < Double(ProcessInfo.processInfo.physicalMemory) else {
+        guard Double(count) * Double(stride) + Double(heapSize) < Double(ProcessInfo.processInfo.physicalMemory) else {
             ffclos(fptr, &status)
             throw FITSError("The table is too large to be opened: \(count) rows of \(stride) bytes")
         }
         var rows = [UInt8](repeating: 0, count: count * stride)
         rows.withUnsafeMutableBytes { rows in
-            var offset = 0
-            for (column, layout) in zip(table.columns, layouts) {
-                column.fill(rows, at: offset, stride: stride, layout)
-                offset += layout.width
+            var offset = 0, first = 0
+            for (i, column) in table.columns.enumerated() {
+                if column.isInHeap { column.fillPlaces(rows, at: offset, stride: stride, from: first) } else { column.fill(rows, at: offset, stride: stride, layouts[i]) }
+                offset += layouts[i].width
+                first += heapSizes[i]
             }
         }
         ffptbb(fptr, 1, 1, Int64(rows.count), &rows, &status)
+        // The heap goes right after the rows
+        var first = rows.count
+        for (i, column) in table.columns.enumerated() where heapSizes[i] > 0 {
+            var heap = column.heap()
+            ffpextn(fptr, Int64(first), Int64(heap.count), &heap, &status)
+            first += heapSizes[i]
+        }
     }
     guard status == 0 else {
         let error = FITSError(status: status)

@@ -2,19 +2,31 @@ import FITSKit
 import Observation
 import SwiftUI
 
-/// One column of a table against another, for the rows that are shown.
+/// One column of a table against another: the values of the rows that are shown, or the lists in the cells of a single row.
 @MainActor @Observable
 final class ColumnPlotModel {
     let columns: [FITSColumn]
     /// Indices in `columns`.
-    var x: Int { didSet { if x != oldValue { load() } } }
+    var x: Int {
+        didSet {
+            guard x != oldValue else { return }
+            // Those that do not go together bring the other one with them, which then loads both
+            if columns[x].isAlong(columns[y]) { load() } else { y = partner(of: x) }
+        }
+    }
     var y: Int {
         didSet {
             guard y != oldValue else { return }
-            isInverted = Self.isMagnitude(columns[y])
-            load()
+            isInverted = columns[y].isMagnitude
+            if columns[y].isAlong(columns[x]) { load() } else { x = partner(of: y) }
         }
     }
+    /// Whether it is of the lists in the cells of a row.
+    var isOfLists: Bool { columns[x].isList }
+    /// The row that these lists are in.
+    var row: Int? { isOfLists ? table?.currentRow : nil }
+    /// What the series are of, for lists.
+    private(set) var bands: [String] = []
     var isInverted: Bool
     var isFlippedX = false
     var isLogarithmicX = false
@@ -40,22 +52,37 @@ final class ColumnPlotModel {
         self.reader = reader
         let columns = table.plottable
         self.columns = columns
-        // The first two that are likely to be measurements
-        let likely = columns.indices.filter { columns[$0].isReal } + columns.indices.filter { !columns[$0].isReal }
-        x = likely[0]
-        y = likely[min(1, likely.count - 1)]
-        isInverted = Self.isMagnitude(columns[likely[min(1, likely.count - 1)]])
+        // A light curve, or the first two that are likely to be measurements
+        let numbers = columns.indices.filter { !columns[$0].isList }, first: (x: Int, y: Int)
+        if let curve = FITSColumn.lightCurve(in: columns) {
+            first = (columns.firstIndex { $0.index == curve.x.index } ?? 0, columns.firstIndex { $0.index == curve.y.index } ?? 0)
+        } else if numbers.isEmpty {
+            first = (0, columns.indices.dropFirst().first { columns[$0].isAlong(columns[0]) } ?? 0)
+        } else {
+            let likely = numbers.filter { columns[$0].isReal } + numbers.filter { !columns[$0].isReal }
+            first = (likely[0], likely[min(1, likely.count - 1)])
+        }
+        (x, y) = first
+        isInverted = columns[first.y].isMagnitude
         load()
     }
 
-    private static func isMagnitude(_ column: FITSColumn) -> Bool {
-        column.unit?.lowercased().hasPrefix("mag") == true || column.name.lowercased().hasPrefix("mag")
+    /// What to plot against a column, when the other one is a value and this is a list, or the other way round.
+    private func partner(of i: Int) -> Int {
+        let others = columns.indices.filter { $0 != i && columns[$0].isAlong(columns[i]) }
+        if columns[i].isList, let curve = FITSColumn.lightCurve(in: columns, along: columns[i]) {
+            let index = curve.x.index == columns[i].index ? curve.y.index : curve.x.index
+            if let found = others.first(where: { columns[$0].index == index }) { return found }
+        }
+        return others.first { columns[$0].isReal } ?? others.first ?? i
     }
 
     private static func title(_ column: FITSColumn) -> String { column.name + (column.unit.map { ", \($0)" } ?? "") }
 
-    private func load() {
+    func load() {
         generation += 1
+        if isOfLists { return loadLists() }
+        bands = []
         let asked = generation, hdu = hdu, x = x, y = y
         Task {
             do {
@@ -77,8 +104,37 @@ final class ColumnPlotModel {
         }
     }
 
+    private func loadLists() {
+        values = [:]
+        guard let row, let table else {
+            plot = nil
+            return
+        }
+        let asked = generation, hdu = hdu, x = columns[x], y = columns[y], all = table.columns
+        Task {
+            do {
+                let new = try await reader.read { try $0.plotLists(of: hdu, row: row, x: x, y: y, columns: all) }
+                guard asked == generation else { return }
+                hovered = nil
+                problem = nil
+                plot = new.plot
+                bands = new.bands
+                shownRow = row
+                typicalRange = new.plot.typicalRange
+                pointCount = new.plot.series.reduce(0) { $0 + zip($1.x, $1.y).reduce(0) { $0 + ($1.0.isFinite && $1.1.isFinite ? 1 : 0) } }
+                hasNonPositive = (new.plot.series.contains { $0.x.contains { $0 <= 0 } }, new.plot.series.contains { $0.y.contains { $0 <= 0 } })
+            } catch {
+                guard asked == generation else { return }
+                problem = "Row \(row + 1): \(error.localizedDescription)"
+                plot = nil
+                bands = []
+            }
+        }
+    }
+
     /// Takes the points of the rows as they are shown now, in the same order.
     func arrange() {
+        if isOfLists { return load() }
         // Still being read, and to come here once it is
         guard let table, let xs = values[x], let ys = values[y] else { return }
         generation += 1
@@ -100,25 +156,54 @@ final class ColumnPlotModel {
     }
 
     private var typicalRange: ClosedRange<Double>?
+    /// The one that the lists plotted are of.
+    private var shownRow = 0
     /// Whether there are values with no place on a logarithmic scale.
     private var hasNonPositive = (x: false, y: false)
 
     var data: PlotData {
         guard let plot else { return PlotData(series: [], xLabel: "", yLabel: "") }
-        var data = PlotData(series: plot.series.map { .init(x: $0.x, y: $0.y, style: .points) }, xLabel: plot.xLabel, yLabel: plot.yLabel)
+        var data = PlotData(series: plot.series.map { .init(x: $0.x, y: $0.y, style: .points, error: $0.error) }, xLabel: plot.xLabel, yLabel: plot.yLabel)
+        if isOfLists {
+            for i in bands.indices { data.series[i].colour = Self.colour(of: bands[i], i) }
+            // Alerts have the times without detections too
+            let xs = plot.series.lazy.flatMap { zip($0.x, $0.y) }.filter { $0.0.isFinite && $0.1.isFinite }.map(\.0)
+            if !isLogarithmicX, let low = xs.min(), let high = xs.max(), low < high {
+                // For the points at the ends not to be on the frame
+                data.xRange = (low - (high - low) * 0.02)...(high + (high - low) * 0.02)
+            }
+        }
         data.yRange = typicalRange
         data.isInverted = isInverted
-        data.showsDensity = true
+        data.showsDensity = !isOfLists
+        if isOfLists, pointCount < 1000 { data.pointSize = 5 }
         data.isFlippedX = isFlippedX
         data.isLogarithmicX = isLogarithmicX
         return data
     }
 
-    func select(_ point: PlotPoint) { table?.onSelect?(point.index) }
+    /// The usual ones for the filters, those of ZTF being numbers, and any for others.
+    static func colour(of band: String, _ i: Int) -> NSColor {
+        let own: [String: NSColor] = ["u": .systemPurple, "g": .systemGreen, "r": .systemRed, "i": .systemOrange, "z": .systemBrown, "y": .labelColor,
+                                      "1": .systemGreen, "2": .systemRed, "3": .systemOrange]
+        let others: [NSColor] = [.controlAccentColor, .systemPink, .systemTeal, .systemIndigo, .systemYellow, .systemMint]
+        return own[band.count == 1 ? band.lowercased() : String(band.suffix(1)).lowercased()] ?? others[i % others.count]
+    }
+
+    func select(_ point: PlotPoint) { if !isOfLists { table?.onSelect?(point.index) } }
 
     var readout: String {
         if let problem { return problem }
         guard let plot, let table else { return "" }
+        if isOfLists {
+            let row = "row \(shownRow + 1)   "
+            guard let hovered, hovered.series < plot.series.count, hovered.index < plot.series[hovered.series].x.count else {
+                return row + (pointCount == 0 ? "nothing in the lists" : "\(pointCount) points" + (typicalRange == nil || isLogarithmicY ? "" : "   far values are out of the range"))
+            }
+            let series = plot.series[hovered.series], i = hovered.index, error = series.error.map { String(format: " ± %.3g", $0[i]) } ?? ""
+            return row + String(format: "%@ = %.10g   %@ = %.8g", columns[x].name, series.x[i], columns[y].name, series.y[i]) + error
+                + (bands.isEmpty ? "" : "   " + bands[hovered.series])
+        }
         guard let i = hovered?.index, i < plot.series[0].x.count else {
             return "\(pointCount) points" + (typicalRange == nil || isLogarithmicY ? "" : "   far values are out of the range")
                 + (isLogarithmicX && hasNonPositive.x || isLogarithmicY && hasNonPositive.y ? "   values not above zero are not shown" : "")
@@ -154,14 +239,29 @@ struct ColumnPlotPane: View {
             .padding(8)
             PlotPane(data: model.data, zoom: model.zoom, isLogarithmic: model.isLogarithmicY, showsGrid: showsGrid, tool: model.tool,
                      onClick: { model.select($0) }, onHover: { model.hovered = $0 })
-            ColumnReadout(model: model)
+            HStack {
+                ColumnReadout(model: model)
+                ForEach(Array(model.bands.enumerated()), id: \.element) { i, band in
+                    HStack(spacing: 3) {
+                        Circle().fill(Color(nsColor: ColumnPlotModel.colour(of: band, i))).frame(width: 7, height: 7)
+                        Text(verbatim: band).font(.callout)
+                    }
+                    .fixedSize()
+                }
+            }
+            .padding(.trailing, 8)
         }
+        .onChange(of: model.row) { if model.isOfLists { model.load() } }
     }
 
     @ViewBuilder
     private func axis(_ title: String, _ selection: Binding<Int>, isLogarithmic: Binding<Bool>, isFlipped: Binding<Bool>) -> some View {
         Picker(title, selection: selection) {
-            ForEach(model.columns.indices, id: \.self) { Text(model.columns[$0].name) }
+            let lists = model.columns.indices.filter { model.columns[$0].isList }
+            ForEach(model.columns.indices.filter { !model.columns[$0].isList }, id: \.self) { Text(model.columns[$0].name) }
+            if !lists.isEmpty {
+                Section("Lists of the selected row") { ForEach(lists, id: \.self) { Text(model.columns[$0].name) } }
+            }
         }
         .frame(maxWidth: 170)
         Toggle("Log", isOn: isLogarithmic).toggleStyle(.button).help("Logarithmic \(title) axis").accessibilityLabel("Log \(title)")

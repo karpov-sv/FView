@@ -36,7 +36,7 @@ func readOtherFormat(_ url: URL) throws -> [NewTable]? {
 }
 
 /// What is in a file of gzip, which may have several parts one after another.
-private func decompressed(_ data: Data) throws -> Data {
+func decompressed(_ data: Data, atMost limit: Int = .max) throws -> Data {
     let damaged = FITSError("The compressed file is damaged")
     var stream = z_stream(), result = Data(), buffer = [UInt8](repeating: 0, count: 1 << 20)
     // The number is for the format of gzip and the largest window
@@ -59,6 +59,7 @@ private func decompressed(_ data: Data) throws -> Data {
                 }
                 guard status == Z_OK || status == Z_STREAM_END || status == Z_BUF_ERROR else { throw damaged }
                 result.append(contentsOf: buffer[..<(buffer.count - Int(stream.avail_out))])
+                guard result.count <= limit else { throw FITSError("The compressed data are too large") }
             } while status == Z_OK && (stream.avail_in > 0 || stream.avail_out == 0)
             start += piece - Int(stream.avail_in)
             if status == Z_STREAM_END {

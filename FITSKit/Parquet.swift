@@ -2,7 +2,7 @@ import Foundation
 
 /// Reads the tables of Parquet files.
 ///
-/// Fields of structures become columns of their own. Lists that are of the same length everywhere become arrays, and others text.
+/// Fields of structures become columns of their own. Lists that are of the same length everywhere become arrays.
 struct Parquet {
     /// How the values are to be understood.
     private enum Meaning {
@@ -152,14 +152,14 @@ struct Parquet {
         let entries = leaf.defined > 0 ? defined.count : values.count
         guard leaf.repeated > 0 ? repeated.first ?? 0 == 0 && repeated.lazy.filter({ $0 == 0 }).count == rowCount : entries == rowCount else { throw Self.damaged }
 
-        let kind = Self.kind(leaf.meaning, values)
-        func new(_ kind: NewColumn.Kind, count: Int = 1) -> NewColumn {
-            NewColumn(name: leaf.name, unit: known?.unit, comment: known?.comment, kind: kind, count: count)
+        let texts = Texts(leaf.meaning, values), kind = texts.isBinary ? .bytes : Self.kind(leaf.meaning, values)
+        func new(_ kind: NewColumn.Kind, count: Int = 1, isList: Bool = false) -> NewColumn {
+            NewColumn(name: leaf.name, unit: known?.unit, comment: known?.comment, kind: kind, count: count, isList: isList)
         }
-        let texts = Texts(leaf.meaning, values)
         func append(_ i: Int, to column: NewColumn) {
             switch column.kind {
             case .text: column.append(text: texts[i])
+            case .bytes: column.append(bytes: values.slice(i))
             case .integer, .logical: column.append(Self.integer(values.integers[i], leaf.meaning))
             case .real, .float: column.append(Self.real(values, i, leaf.meaning))
             }
@@ -183,7 +183,7 @@ struct Parquet {
         var starts = repeated.indices.filter { repeated[$0] == 0 }
         starts.append(repeated.count)
         let length = rowCount > 0 ? starts[1] - starts[0] : 0
-        let isRegular = kind != .text && (2...1000).contains(length) && defined.allSatisfy { $0 >= leaf.listed }
+        let isRegular = kind != .text && kind != .bytes && (2...1000).contains(length) && defined.allSatisfy { $0 >= leaf.listed }
             && zip(starts, starts.dropFirst()).allSatisfy { $1 - $0 == length }
         if isRegular {
             let column = new(kind, count: length)
@@ -200,19 +200,17 @@ struct Parquet {
             }
             return column
         }
-        let column = new(.text), shown = 16
+        let isText = kind == .text || kind == .bytes, column = new(isText ? .text : kind == .logical ? .integer : kind, isList: true)
         for (start, end) in zip(starts, starts.dropFirst()) {
-            var text: [UInt8] = [], count = 0
+            var list: [[UInt8]] = []
             for level in defined[start..<end] where level >= leaf.listed {
-                if count < shown {
-                    if count > 0 { text.append(contentsOf: ", ".utf8) }
-                    text.append(contentsOf: level == leaf.defined ? texts[i] : Array("null".utf8))
+                let isDefined = level == leaf.defined
+                if isText { list.append(isDefined ? texts[i] : []) } else if isDefined { append(i, to: column) } else {
+                    column.append(parsing: Bytes(start: nil, count: 0))
                 }
-                if level == leaf.defined { i += 1 }
-                count += 1
+                if isDefined { i += 1 }
             }
-            if count > shown { text.append(contentsOf: ", ... [\(count)]".utf8) }
-            column.append(text: text)
+            if isText { column.append(list: list) } else { column.endList() }
         }
         return column
     }
@@ -256,7 +254,7 @@ struct Parquet {
         /// Of seconds, as many as all the times need.
         private var digits = 0
         /// Whether what is not told to be text is not.
-        private var isBinary = false
+        private(set) var isBinary = false
 
         init(_ meaning: Meaning, _ values: Values) {
             self.meaning = meaning

@@ -109,12 +109,14 @@ final class ImageRenderer {
         let pixel: SIMD2<Float>
         /// In pixels of the screen.
         let radius, width: Float
+        let colour: SIMD4<Float>
     }
 
     /// The layout has to match the one in the source below.
     private struct MarkUniforms {
         var center, scale, pixel: SIMD2<Float>
         var radius, width: Float
+        var colour: SIMD4<Float>
     }
 
     struct Quad {
@@ -126,7 +128,7 @@ final class ImageRenderer {
     }
 
     @MainActor
-    func draw(_ quads: [Quad], marks: Marks? = nil, cuts: (low: Double, high: Double), display: DisplaySettings, backdrop: Backdrop,
+    func draw(_ quads: [Quad], marks: [Marks] = [], cuts: (low: Double, high: Double), display: DisplaySettings, backdrop: Backdrop,
               pass: MTLRenderPassDescriptor, drawable: MTLDrawable) {
         let clear = SIMD4<Double>(backdrop.background)
         pass.colorAttachments[0].clearColor = MTLClearColor(red: clear.x, green: clear.y, blue: clear.z, alpha: 1)
@@ -144,8 +146,8 @@ final class ImageRenderer {
             encoder.setFragmentTexture(quad.texture, index: 0)
             encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
         }
-        if let marks {
-            var uniforms = MarkUniforms(center: marks.center, scale: marks.scale, pixel: marks.pixel, radius: marks.radius, width: marks.width)
+        for marks in marks {
+            var uniforms = MarkUniforms(center: marks.center, scale: marks.scale, pixel: marks.pixel, radius: marks.radius, width: marks.width, colour: marks.colour)
             encoder.setRenderPipelineState(markPipeline)
             encoder.setVertexBytes(&uniforms, length: MemoryLayout<MarkUniforms>.stride, index: 0)
             encoder.setVertexBuffer(marks.buffer, offset: 0, index: 1)
@@ -206,7 +208,7 @@ final class ImageRenderer {
         return colours.read(uint2(uint(round(t * 255)), 0));
     }
 
-    struct MarkUniforms { float2 center, scale, pixel; float radius, width; };
+    struct MarkUniforms { float2 center, scale, pixel; float radius, width; float4 colour; };
     struct MarkPoint { float4 position [[position]]; float2 offset; };
 
     vertex MarkPoint markCorner(uint i [[vertex_id]], uint n [[instance_id]], constant MarkUniforms &u [[buffer(0)]],
@@ -219,7 +221,7 @@ final class ImageRenderer {
     fragment float4 ring(MarkPoint in [[stage_in]], constant MarkUniforms &u [[buffer(0)]]) {
         float distance = abs(length(in.offset) - u.radius) - u.width / 2;
         float line = saturate(0.5 - distance), edge = saturate(1.5 - distance) * 0.5;
-        return float4(float3(0.2, 0.85, 1) * line, max(line, edge));
+        return float4(u.colour.rgb * line, max(line, edge));
     }
     """
 }

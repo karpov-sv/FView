@@ -834,6 +834,8 @@ final class Tests: XCTestCase {
         XCTAssertEqual(marks([0], [0], .pixelsFromZero).points, [[0.5, 0.5]])
         let some = marks([1, 2, 3], [1, 2, 3], .pixels, passing: [false, true, true])
         XCTAssertEqual(some.rows, [1, 2])
+        XCTAssertEqual(some.indices(of: [0, 2, 7]), [1])
+        XCTAssertEqual(some.indices(of: []), [])
         XCTAssertEqual(some.nearest(to: CGPoint(x: 2.4, y: 2.6), within: 1), 1)
         XCTAssertNil(some.nearest(to: CGPoint(x: 10, y: 10), within: 1))
         XCTAssertEqual(marks([30, 31], [0, 0], .sky).points, [[0.5, 0.5]])
@@ -932,8 +934,8 @@ final class Tests: XCTestCase {
         }
         // Values of any length, and undefined integers with a number for them
         let lists = try other("b.xml", "<VOTABLE><TABLE><FIELD name='n' datatype='int'><VALUES null='-1'/></FIELD><FIELD name='s' datatype='char' arraysize='*'/><FIELD name='v' datatype='short' arraysize='*'/><DATA><BINARY><STREAM encoding='base64'>/////wAAAAJhYgAAAAIAAQAC</STREAM></BINARY></DATA></TABLE></VOTABLE>")
-        XCTAssertEqual(lists.columns, ["n 1J", "s 2A", "v 3A"])
-        XCTAssertEqual(lists.rows, [["", "ab", "1 2"]].map { [lists.rows[0][0]] + $0.dropFirst() })
+        XCTAssertEqual(lists.columns, ["n 1J", "s 2A", "v 1QJ(2)"])
+        XCTAssertEqual(lists.rows, [["", "ab", "1, 2"]].map { [lists.rows[0][0]] + $0.dropFirst() })
         XCTAssertEqual(try lists.file.rows(of: lists.file.hdus[1], matching: "isnull(n)"), [true])
         XCTAssertEqual(lists.file.hdus[1].name, "Table 1")
         XCTAssertThrowsError(try other("c.vot", file("<BINARY><STREAM encoding='base64'>QAAA</STREAM></BINARY>")))
@@ -966,7 +968,7 @@ final class Tests: XCTestCase {
         }
         // Written by pyarrow: compressed by Snappy, in two groups of rows, with structures and lists
         let some = try open("some.parquet", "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")
-        XCTAssertEqual(some.columns.map { "\($0.name) \($0.format)" }, ["id 1K", "ra 1D", "name 3A", "flag 1L", "when 23A", "day 10A", "big 20A", "pair 2D", "some 62A", "obj.mag 1D", "obj.band 1A", "lc.mjd 16A", "blob 9A"])
+        XCTAssertEqual(some.columns.map { "\($0.name) \($0.format)" }, ["id 1K", "ra 1D", "name 3A", "flag 1L", "when 23A", "day 10A", "big 20A", "pair 2D", "some 1QJ(18)", "obj.mag 1D", "obj.band 1A", "lc.mjd 1QD(2)", "blob 1QB(3)"])
         XCTAssertEqual(some.hdu.name, "some")
         let rows = try some.file.readText(some.hdu, columns: some.columns, rows: [0, 1, 2, 3, 11])
         XCTAssertEqual(rows, [
@@ -976,8 +978,8 @@ final class Tests: XCTestCase {
             ["1960-02-29", "1960-03-01", "1960-03-02", "1960-03-03", "1960-03-11"],
             ["18446744073709551615", "18446744073709551614", "18446744073709551613", "18446744073709551612", "18446744073709551604"],
             ["0.0, nan", "1.0, 1.5", "2.0, 2.5", "3.0, nan", "11.0, 11.5"],
-            ["-", "0, 1, 2, 3, 4, 5, 6, 7, 8", "0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, ... [18]", "-", "-"],
-            ["0.0", "0.1", "0.2", "0.3", "1.1"], ["g", "r", "i", "g", "i"], ["-", "60000.5", "60000.5, 60001.5", "-", "60000.5, 60001.5"],
+            ["", "0, 1, 2, … [9]", "0, 1, 2, … [18]", "", ""],
+            ["0.0", "0.1", "0.2", "0.3", "1.1"], ["g", "r", "i", "g", "i"], ["", "60000.5", "60000.5, 60001.5", "", "60000.5, 60001.5"],
             [String](repeating: "[3 bytes]", count: 5),
         ])
 
@@ -1036,6 +1038,54 @@ final class Tests: XCTestCase {
         // Numbers are taken first, and VizieR tells what the text is
         let both = try other("b.tsv", "RA\tDEC\tRAdeg\tDEdeg\n\"h:m:s\"\td:m:s\tdeg\tdeg\n--------\t---------\t------\t-----\n10 00 36\t-02 30 00\t150.15\t-2.5\n").file.hdus[1].content.columns
         XCTAssertEqual(PositionKind.sky.columns(in: both).map { [$0.x, $0.y] }, [2, 3])
+    }
+
+    func testListsInCells() throws {
+        // Written by pyarrow
+        let url = directory.appendingPathComponent("lists.parquet")
+        try XCTUnwrap(Data(base64Encoded: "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")).write(to: url)
+        let file = try FITSFile(url: url), hdu = try XCTUnwrap(file.hdus.last), columns = hdu.content.columns
+        XCTAssertEqual(try file.readText(hdu, columns: columns, rows: [0, 1, 2]), [
+            ["1", "2", "3"], ["1.5, 2.5, 3.5", "", "4.5"], ["10.0, 20.0, nan", "", "7.0"], ["1.0, 2.0, 3.0", "", "0.5"], ["r, g, r", "", "i"],
+            ["a b, , c, … [4]", "", "x"], ["", "5760 bytes", "\(try file.cellLength(columns[6], of: hdu, row: 2)) bytes"].map { $0.isEmpty ? "" : "[\($0)]" },
+            ["[2 bytes]", "[1 bytes]", ""],
+        ])
+
+        let found = try XCTUnwrap(FITSColumn.lightCurve(in: columns))
+        XCTAssertEqual([found.x.name, found.y.name], ["lc.jd", "lc.cflux"])
+        let curve = try file.plotLists(of: hdu, row: 0, x: found.x, y: found.y, columns: columns)
+        XCTAssertEqual(curve.bands, ["g", "r"])
+        XCTAssertEqual(curve.plot.series.map(\.x), [[2.5], [1.5, 3.5]])
+        XCTAssertEqual(curve.plot.series[0].y, [20])
+        XCTAssertEqual(curve.plot.series.map(\.error), [[2], [1, 3]])
+        XCTAssertEqual(try file.plotLists(of: hdu, row: 1, x: found.x, y: found.y, columns: columns).plot.pointCount, 0)
+
+        XCTAssertEqual(file.imageColumns(of: hdu).map(\.name), ["cutout"])
+        XCTAssertNil(try file.readImage(columns[6], of: hdu, row: 0))
+        XCTAssertEqual(try file.readImage(columns[6], of: hdu, row: 1)?.pixels, [0, 1, 2, 3, 4, 5])
+        // Compressed
+        XCTAssertEqual(try file.readImage(columns[6], of: hdu, row: 2)?.pixels, [10, 11, 12, 13, 14, 15])
+        XCTAssertThrowsError(try file.readImage(columns[7], of: hdu, row: 0))
+        // The other columns are still to be filtered by
+        XCTAssertEqual(try file.rows(of: hdu, matching: "id > 1"), [false, true, true])
+    }
+
+    func testNamesOfLists() throws {
+        func columns(_ names: String...) -> [FITSColumn] {
+            names.enumerated().map { FITSColumn(index: $0.offset + 1, name: $0.element, format: "1QD", unit: nil, typeCode: -82, repeatCount: 0) }
+        }
+        let ztf = columns("p.jd", "p.fid", "p.diffmaglim", "p.magpsf", "p.sigmapsf", "p.magap", "p.sigmagap", "p.aimage")
+        XCTAssertEqual(FITSColumn.lightCurve(in: ztf)?.y.name, "p.magpsf")
+        XCTAssertEqual(ztf[3].errors(in: ztf)?.name, "p.sigmapsf")
+        XCTAssertEqual(ztf[5].errors(in: ztf)?.name, "p.sigmagap")
+        XCTAssertNil(ztf[2].errors(in: ztf))
+        XCTAssertTrue(ztf[3].isMagnitude)
+        XCTAssertFalse(ztf[7].isMagnitude)
+        let rubin = columns("a.time", "s.timeProcessedMjdTai", "s.midpointMjdTai", "s.apFlux", "s.apFluxErr", "s.psfFlux", "s.psfFluxErr", "f.psfFluxErr")
+        let found = try XCTUnwrap(FITSColumn.lightCurve(in: rubin))
+        XCTAssertEqual([found.x.name, found.y.name, found.y.errors(in: rubin)?.name], ["s.midpointMjdTai", "s.psfFlux", "s.psfFluxErr"])
+        let fink = columns("cjd", "cmagpsf", "csigmapsf")
+        XCTAssertEqual(fink[1].errors(in: fink)?.name, "csigmapsf")
     }
 }
 

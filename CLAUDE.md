@@ -28,7 +28,7 @@ xcodebuild -project FView.xcodeproj -scheme FView -derivedDataPath build/Derived
 
 `FITSFile` is not thread safe. Once a document is open, it is used only through `FileReader`, which has a serial queue.
 
-Tables of other formats (`FITSKit/OtherFormats.swift`: `TextTable`, `VOTable`, `Parquet`) become FITS files in the memory of CFITSIO when opened (`NewTable.swift`), so reading them is the same as for any other. The interface hides the made-up HDUs and headers (`FITSFile.isConverted`, `ViewerModel.listed`). A new format only has to fill `NewColumn`s. Nothing read from a file may be trusted there: a wrong count is a crash in Swift.
+Tables of other formats (`FITSKit/OtherFormats.swift`: `TextTable`, `VOTable`, `Parquet`) become FITS files in the memory of CFITSIO when opened (`NewTable.swift`), so reading them is the same as for any other. The interface hides the made-up HDUs and headers (`FITSFile.isConverted`, `ViewerModel.listed`). A new format only has to fill `NewColumn`s. Nothing read from a file may be trusted there: a wrong count is a crash in Swift. Lists of any length and binary cells go to the heap of the FITS table, as variable-length columns; texts of a list are separated by line ends.
 
 How an image gets to the screen:
 
@@ -38,9 +38,12 @@ How an image gets to the screen:
 - `PannerView`, over a corner of the canvas, draws the same overview texture whenever a part of the image is out of sight.
 - Lines over the image and the mark of the pointer are `CAShapeLayer`s of the canvas. The rings of a catalogue, which may be a million, are drawn by the shader.
 - `CatalogueModel` belongs to `ViewerModel`, not to the image, for the marks to stay when going from one image to another. Its table may be of another file. `CatalogueMarks` in `FITSKit` finds the positions in the image.
+- `RowSelection` has the rows selected in a table, by those of the file. `ViewerModel` keeps one per HDU, and the `TableModel`, the `CatalogueModel` and the canvas all use the same one: that is how clicking a mark selects its row, and the other way round.
 - The readout is always from the file, as the pixels on the screen may be averaged.
 
 A plot of a table or of an image profile can move to a window of its own (`PlotWindowController`); `ViewerModel` then keeps the model it is of when another HDU is selected. The zoom is in `PlotZoom`, for it to stay as the view is made anew.
+
+For the row selected in a table, `ColumnPlotModel` also plots lists in its cells against each other, with errors and bands found by the names of the columns (`FITSKit/Lists.swift`), and `CutoutsPane` shows the images in its cells, each being a FITS file in memory.
 
 Crowded points of a table are coloured by their density (`FITSKit/PointDensity.swift`), decided anew for each range shown.
 

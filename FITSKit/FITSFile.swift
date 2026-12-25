@@ -90,6 +90,25 @@ public final class FITSFile {
     /// What stopped the reading of further HDUs, for a truncated or damaged file.
     public private(set) var problem: String?
 
+    /// Of a file that is in the memory, which CFITSIO has to find in the same places.
+    private var memory: (address: UnsafeMutablePointer<UnsafeMutableRawPointer?>, size: UnsafeMutablePointer<Int>)?
+
+    /// A file that is in the memory already.
+    init(data: Data, name: String) throws {
+        url = URL(fileURLWithPath: name)
+        isConverted = false
+        let address = UnsafeMutablePointer<UnsafeMutableRawPointer?>.allocate(capacity: 1), size = UnsafeMutablePointer<Int>.allocate(capacity: 1)
+        let bytes = UnsafeMutableRawBufferPointer.allocate(byteCount: max(data.count, 1), alignment: 16)
+        data.copyBytes(to: bytes)
+        address.initialize(to: bytes.baseAddress)
+        size.initialize(to: data.count)
+        memory = (address, size)
+        var status: Int32 = 0
+        ffomem(&fptr, "memory", READONLY, address, size, 0, nil, &status)
+        guard status == 0 else { throw FITSError(status: status) }
+        try readHDUs(maxHDUs: .max)
+    }
+
     public init(url: URL, maxHDUs: Int = .max) throws {
         self.url = url
         var status: Int32 = 0
@@ -102,8 +121,12 @@ public final class FITSFile {
             ffdkopn(&fptr, url.path, READONLY, &status)
         }
         guard status == 0 else { throw FITSError(status: status) }
+        try readHDUs(maxHDUs: maxHDUs)
+        problem = problem ?? tables?.lazy.compactMap(\.problem).first
+    }
 
-        var total: Int32 = 0
+    private func readHDUs(maxHDUs: Int) throws {
+        var total: Int32 = 0, status: Int32 = 0
         ffthdu(fptr, &total, &status)
         if status != 0 {
             problem = FITSError(status: status).message
@@ -122,10 +145,14 @@ public final class FITSFile {
                 break
             }
         }
-        problem = problem ?? tables?.lazy.compactMap(\.problem).first
     }
 
-    deinit { close() }
+    deinit {
+        close()
+        memory?.address.pointee?.deallocate()
+        memory?.address.deallocate()
+        memory?.size.deallocate()
+    }
 
     private func close() {
         guard fptr != nil else { return }
@@ -213,6 +240,13 @@ public final class FITSFile {
         return values
     }
 
+    func readBytes(_ column: FITSColumn, of hdu: FITSHDU, row: Int, count: Int) throws -> [UInt8] {
+        try select(hdu)
+        var values = [UInt8](repeating: 0, count: count)
+        try check { ffgcvb(fptr, Int32(column.index), Int64(row + 1), 1, Int64(count), 0, &values, &anyNull, &$0) }
+        return values
+    }
+
     /// The first elements of the cells as they are, with undefined ones as nil.
     func readIntegers(_ column: FITSColumn, of hdu: FITSHDU, count: Int) throws -> [Int64?] {
         guard count > 0 else { return [] }
@@ -243,7 +277,7 @@ public final class FITSFile {
         try select(hdu)
         var length: Int64 = 0, offset: Int64 = 0
         try check { ffgdesll(fptr, Int32(column.index), Int64(row + 1), &length, &offset, &$0) }
-        return Int(length)
+        return max(Int(length), 0)
     }
 
     /// The value of a scalar cell as text, or the number of elements in an array one.

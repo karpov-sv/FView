@@ -30,8 +30,13 @@ extension FITSFile {
     }
 
     private func text(_ column: FITSColumn, of hdu: FITSHDU, row: Int, hasFormat: Bool) -> String {
+        if column.isTextList {
+            let texts = readTexts(column, of: hdu, row: row)
+            return texts.prefix(Self.elementsShown).joined(separator: ", ") + (texts.count > Self.elementsShown ? ", … [\(texts.count)]" : "")
+        }
         if column.isText { return cellText(column, of: hdu, row: row) }
         guard let length = try? cellLength(column, of: hdu, row: row), length > 0 else { return "" }
+        if column.isBinary, isConverted { return "[\(length) bytes]" }
         let isReal = [TFLOAT, TDOUBLE].contains(abs(column.typeCode)) && !hasFormat
         let shown = min(length, Self.elementsShown)
         var parts: [String]
