@@ -134,6 +134,13 @@ struct ImagePane: View {
                 HistogramView(model: model)
                 CutField(value: model.cuts.high) { model.setCuts(low: model.cuts.low, high: $0) }
             }
+            if model.hasLines {
+                HStack {
+                    LineButtons(marks: viewer.lineMarks, isVacuum: model.spectral?.axis.isVacuum ?? false)
+                    Spacer(minLength: 0)
+                }
+                if viewer.lineMarks.isShiftable { ShiftControls(marks: viewer.lineMarks) }
+            }
             if let catalogue = viewer.catalogue { CatalogueBar(viewer: viewer, model: catalogue).id(ObjectIdentifier(catalogue)) }
             if model.planeCount > 1 {
                 HStack {

@@ -126,8 +126,13 @@ struct ProfilePane: View {
     private var data: PlotData {
         var data = PlotData(series: [], xLabel: "Distance, pixels", yLabel: model.unit ?? "Value")
         switch model.profile {
-        case .line(_, let distances, let values):
+        case .line(let line, let distances, let values):
             data.series = [.init(x: distances, y: values)]
+            if let axis = model.spectral?.axis, let wavelengths = model.wavelengths(along: line, at: distances) {
+                data.xLabel = axis.title
+                data.series[0].x = wavelengths
+                data.markers = model.markers(viewer.lineMarks)
+            }
         case .radial(let aperture, let profile):
             data.xLabel = "Radius, pixels"
             data.xRange = 0...aperture.radius
@@ -144,7 +149,11 @@ struct ProfilePane: View {
     /// The point under the pointer, or the results.
     private var description: String {
         if let i = model.marked, let point = model.profile?.point(i) {
-            return String(format: "%.1f px   ", point.distance) + Self.text(point.position, digits: 1)
+            var wavelength = ""
+            if case .line(let line, _, _)? = model.profile, let value = model.wavelengths(along: line, at: [point.distance])?.first {
+                wavelength = String(format: "   %.7g", value) + (model.spectral?.axis.unitName.map { " " + $0 } ?? "")
+            }
+            return String(format: "%.1f px   ", point.distance) + Self.text(point.position, digits: 1) + wavelength
                 + "   = " + (point.value.isFinite ? String(format: "%.7g", point.value) : "undefined")
         }
         switch model.profile {

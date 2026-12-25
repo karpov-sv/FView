@@ -283,6 +283,26 @@ final class ImageModel {
         try await Task.detached { try ImagePicture.write(image, to: url) }.value
     }
 
+    // MARK: Wavelengths
+
+    /// Whether spectral lines can be marked on it.
+    var hasLines: Bool { spectral?.axis.wavelengthUnit.map(LineMarks.canMark) ?? false }
+
+    func markers(_ marks: LineMarks) -> [PlotData.Marker] {
+        guard let axis = spectral?.axis, let unit = axis.wavelengthUnit else { return [] }
+        return marks.markers(unit: unit, isVacuum: axis.isVacuum)
+    }
+
+    /// Along a line that goes more along the spectrum than across it. Nil for others.
+    func wavelengths(along line: LineCut, at distances: [Double]) -> [Double]? {
+        guard let spectral, line.length > 0 else { return nil }
+        let dx = line.to.x - line.from.x, dy = line.to.y - line.from.y
+        guard spectral.isHorizontal ? abs(dx) >= abs(dy) : abs(dy) >= abs(dx) else { return nil }
+        let start = spectral.isHorizontal ? line.from.x : line.from.y, step = (spectral.isHorizontal ? dx : dy) / line.length
+        // FITS has the centre of the first pixel at 1
+        return distances.map { spectral.axis.value(pixel: start + $0 * step + 0.5) }
+    }
+
     // MARK: Statistics
 
     private(set) var statistics: ImageStatistics?

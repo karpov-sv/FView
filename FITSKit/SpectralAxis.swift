@@ -12,7 +12,7 @@ public struct SpectralAxis: Sendable {
     /// Whether the header says so, and it is not only guessed from the numbers.
     let isExplicit: Bool
     /// Whether the header tells that the wavelengths are the vacuum ones, as SDSS does in its own ways.
-    let isVacuum: Bool
+    public let isVacuum: Bool
     private let reference, step, pixel: Double
     private let scale: Scale
 
@@ -56,7 +56,7 @@ public struct SpectralAxis: Sendable {
         case _ where type.hasPrefix("VELO") || type.hasPrefix("VRAD") || type.hasPrefix("VOPT"): quantity = "Velocity"
         default: quantity = "Wavelength"
         }
-        isVacuum = type.contains("LOG-LINEAR")
+        isVacuum = type.contains("LOG-LINEAR") || FITSFile.isVacuum(header)
         isExplicit = quantity != "Wavelength"
             || type.contains("LOG-LINEAR")
             || ["WAV", "LAMBDA", "ANGSTROM"].contains(where: type.contains)
@@ -87,6 +87,9 @@ public struct SpectralAxis: Sendable {
 
     /// The unit of the values, or the likely one.
     public var unitName: String? { unit.map(Units.pretty) ?? (quantity == "Wavelength" ? Units.guess([value(pixel: 1)]) : nil) }
+
+    /// Nil for frequencies and alike.
+    public var wavelengthUnit: String? { quantity == "Wavelength" ? unitName : nil }
 
     public var title: String { quantity + (unitName.map { ", " + $0 } ?? "") }
 

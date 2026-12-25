@@ -5,17 +5,10 @@ import SwiftUI
 /// A spectrum or a light curve, and what is marked on it.
 @MainActor @Observable
 final class SpectrumModel {
-    enum Shift: String, CaseIterable { case velocity, redshift }
-
-    static let lightSpeed = 299_792.458
-
     let plot: Plot
     private let data: PlotData
     var hovered: PlotPoint?
-    /// Names of the groups of lines shown.
-    var lines: Set<String> = []
-    var redshift = 0.0
-    var shift = Shift.velocity
+    let marks: LineMarks
     /// Of the line to fit, with the number of its series.
     private var fitted: (series: Int, range: ClosedRange<Double>)?
     private(set) var fit: LineFit?
@@ -23,8 +16,9 @@ final class SpectrumModel {
         didSet { refit() }
     }
 
-    init(_ plot: Plot) {
+    init(_ plot: Plot, marks: LineMarks) {
         self.plot = plot
+        self.marks = marks
         var data = PlotData(series: plot.series.map { series in
             PlotData.Series(x: series.x, y: series.y, style: plot.style == .line ? .line : plot.style == .steps ? .steps : .points,
                             error: plot.style == .line ? series.error : nil, isFlagged: series.isFlagged)
@@ -41,14 +35,7 @@ final class SpectrumModel {
         self.data = data
     }
 
-    var hasLines: Bool { plot.wavelengthUnit.flatMap { SpectralLines.all[0].positions(unit: $0, isVacuum: false, redshift: 0) } != nil }
-    /// Whether there are lines that move with the object.
-    var isShiftable: Bool { AppSettings.shared.lineGroups.contains { lines.contains($0.name) && !$0.isSky } }
-
-    var showsAllLines: Bool {
-        get { AppSettings.shared.lineGroups.allSatisfy { lines.contains($0.name) } }
-        set { lines = newValue ? Set(AppSettings.shared.lineGroups.map(\.name)) : [] }
-    }
+    var hasLines: Bool { plot.wavelengthUnit.map(LineMarks.canMark) ?? false }
 
     // MARK: Fit
 
@@ -88,7 +75,7 @@ final class SpectrumModel {
         }
         let unit = plot.wavelengthUnit
         var parts = [text(fit.center, unit: unit), "FWHM " + text(fit.fwhm, unit: unit)]
-        if unit != nil { parts[1] += String(format: ", %.4g km/s", fit.fwhm.value / fit.center.value * Self.lightSpeed) }
+        if unit != nil { parts[1] += String(format: ", %.4g km/s", fit.fwhm.value / fit.center.value * LineMarks.lightSpeed) }
         if plot.style == .line, let width = fit.equivalentWidth { parts.append("EW " + text(width, unit: unit)) }
         parts.append((plot.style == .line ? "flux " : "area ") + text(fit.flux, unit: nil))
         return parts.joined(separator: "   ")
@@ -105,13 +92,7 @@ final class SpectrumModel {
             data.series.append(.init(x: xs, y: xs.map(fit.value), isReadable: false))
             data.series.append(.init(x: [low, high], y: [low, high].map(fit.continuum), isReadable: false))
         }
-        if let unit = plot.wavelengthUnit {
-            data.markers = AppSettings.shared.lineGroups.filter { lines.contains($0.name) }.flatMap { group in
-                (group.positions(unit: unit, isVacuum: plot.isVacuum, redshift: redshift) ?? []).map {
-                    PlotData.Marker(x: $0.position, label: $0.label, isDimmed: group.isSky)
-                }
-            }
-        }
+        if let unit = plot.wavelengthUnit { data.markers = marks.markers(unit: unit, isVacuum: plot.isVacuum) }
         return data
     }
 
@@ -148,21 +129,13 @@ struct SpectrumPane: View {
                     .labelsHidden()
                     .fixedSize()
                     if model.hasLines {
-                        Text("Lines")
-                        Toggle("All", isOn: $model.showsAllLines).toggleStyle(.button)
-                        ForEach(AppSettings.shared.lineGroups, id: \.name) { group in
-                            Toggle(group.name, isOn: Binding(get: { model.lines.contains(group.name) }, set: { isOn in
-                                if isOn { model.lines.insert(group.name) } else { model.lines.remove(group.name) }
-                            }))
-                            .toggleStyle(.button)
-                        }
-                        .help("Laboratory wavelengths in \(model.plot.isVacuum ? "vacuum" : "air")")
+                        LineButtons(marks: model.marks, isVacuum: model.plot.isVacuum)
                     }
                     Spacer(minLength: 0)
                     Toggle("Grid", isOn: $showsGrid)
                     Toggle("Log", isOn: $isLogarithmic)
                 }
-                if model.isShiftable { ShiftControls(model: model) }
+                if model.hasLines, model.marks.isShiftable { ShiftControls(marks: model.marks) }
                 if viewer.plotTool == .fit || model.hasFit { FitControls(model: model) }
             }
             .controlSize(.small)
@@ -214,38 +187,6 @@ private struct FitControls: View {
                     .buttonStyle(.borderless)
                     .help("Remove the fit")
             }
-        }
-    }
-}
-
-/// Moves the lines of the object, by a velocity or by a redshift.
-private struct ShiftControls: View {
-    @Bindable var model: SpectrumModel
-
-    var body: some View {
-        HStack {
-            Picker("Shift", selection: $model.shift) {
-                Text("Velocity").tag(SpectrumModel.Shift.velocity)
-                Text("Redshift").tag(SpectrumModel.Shift.redshift)
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .fixedSize()
-            if model.shift == .velocity {
-                let velocity = Binding(get: { model.redshift * SpectrumModel.lightSpeed }, set: { model.redshift = $0 / SpectrumModel.lightSpeed })
-                Slider(value: Binding(get: { min(max(velocity.wrappedValue, -3000), 3000) }, set: { velocity.wrappedValue = $0 }), in: -3000...3000)
-                TextField("Velocity", value: velocity, format: .number.precision(.fractionLength(0)).grouping(.never))
-                    .labelsHidden().frame(width: 70)
-                Stepper("Velocity", value: velocity, step: 10).labelsHidden()
-                Text("km/s")
-            } else {
-                // The square root makes room for small redshifts
-                Slider(value: Binding(get: { max(model.redshift, 0).squareRoot() }, set: { model.redshift = $0 * $0 }), in: 0...(7.0.squareRoot()))
-                TextField("Redshift", value: $model.redshift, format: DecimalStyle(digits: 6))
-                    .labelsHidden().frame(width: 70)
-                Stepper("Redshift", value: $model.redshift, step: 0.0005).labelsHidden()
-            }
-            Button("Reset") { model.redshift = 0 }.disabled(model.redshift == 0)
         }
     }
 }

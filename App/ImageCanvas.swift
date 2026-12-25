@@ -15,6 +15,7 @@ struct ImageCanvasView: NSViewRepresentable {
     func updateNSView(_ canvas: ImageCanvas, context: Context) {
         // Reading them here is what makes SwiftUI call this when they change
         canvas.update(overview: model.overview, cuts: model.cuts, display: model.display, showsPanner: viewer.showsPanner)
+        canvas.update(lines: model.markers(viewer.lineMarks))
         canvas.update(marks: viewer.catalogue?.marks, selected: viewer.catalogue?.selection.rows ?? [])
         canvas.update(tool: viewer.tool, line: model.cut?.line, aperture: model.centeredAperture,
                       marked: model.marked.flatMap { model.profile?.point($0)?.position })
@@ -62,6 +63,9 @@ final class ImageCanvas: MTKView {
     private var circleDrag: CircleDrag?
     /// The box to zoom into, in the view.
     private var zoomDrag: (start: CGPoint, end: CGPoint)?
+    /// Spectral ones, by the pixel along the spectrum.
+    private var spectralLines: [(pixel: CGFloat, marker: PlotData.Marker)] = []
+    private let lineOverlay = LineOverlay()
     private let lineLayer = CAShapeLayer(), markLayer = CAShapeLayer()
 
     private enum LineDrag {
@@ -132,6 +136,8 @@ final class ImageCanvas: MTKView {
             sublayer.shadowOffset = .zero
             layer?.addSublayer(sublayer)
         }
+        lineOverlay.autoresizingMask = [.width, .height]
+        addSubview(lineOverlay)
         panner.isHidden = true
         addSubview(panner)
     }
@@ -159,6 +165,21 @@ final class ImageCanvas: MTKView {
         panner.update(texture: overview, binning: overviewBinning, cuts: cuts, display: display)
         placePanner()
         needsDisplay = true
+    }
+
+    func update(lines: [PlotData.Marker]) {
+        guard let axis = model.spectral?.axis else { return }
+        spectralLines = lines.map { (axis.pixel(value: $0.x) - 0.5, $0) }.filter { $0.0.isFinite }
+        placeLines()
+    }
+
+    private func placeLines() {
+        guard let isHorizontal = model.spectral?.isHorizontal else { return }
+        let low = viewPoint(.zero), high = viewPoint(CGPoint(x: model.width, y: model.height))
+        lineOverlay.update(spectralLines.map { pixel, marker in
+            let at = viewPoint(CGPoint(x: pixel, y: pixel))
+            return .init(position: isHorizontal ? at.x : at.y, label: marker.label, isDimmed: marker.isDimmed)
+        }, over: CGRect(x: low.x, y: low.y, width: high.x - low.x, height: high.y - low.y), isHorizontal: isHorizontal)
     }
 
     func update(tool: ImageTool, line: LineCut?, aperture: Aperture?, marked: CGPoint?) {
@@ -453,6 +474,7 @@ final class ImageCanvas: MTKView {
         if !bounds.isEmpty { model.visible = .init(x: range(low.x, high.x, model.width), y: range(low.y, high.y, model.height)) }
         placePanner()
         placeCuts()
+        placeLines()
         needsDisplay = true
     }
 
@@ -617,8 +639,12 @@ final class ImageCanvas: MTKView {
               let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: image.colorSpace!,
                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
         context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        context.scaleBy(x: backing, y: backing)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
+        lineOverlay.draw(in: context)
+        NSGraphicsContext.restoreGraphicsState()
         if let path = lineLayer.path, let colour = lineLayer.strokeColor {
-            context.scaleBy(x: backing, y: backing)
             context.setShadow(offset: .zero, blur: 2 * backing, color: NSColor.black.withAlphaComponent(0.8).cgColor)
             context.setStrokeColor(colour)
             context.setLineWidth(lineLayer.lineWidth)

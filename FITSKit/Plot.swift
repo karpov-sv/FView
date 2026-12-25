@@ -331,7 +331,7 @@ extension FITSFile {
         return plot
     }
 
-    private static func isVacuum(_ header: FITSHeader) -> Bool {
+    static func isVacuum(_ header: FITSHeader) -> Bool {
         header.double("VACUUM") == 1 || header.string("VACUUM") == "T"
             || (header.string("AIRORVAC") ?? "").lowercased().hasPrefix("vac")
     }

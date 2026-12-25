@@ -61,6 +61,7 @@ final class ViewerModel: Identifiable {
 
     /// Whether the pane on the right is open.
     var showsInspector = false
+    let lineMarks = LineMarks()
     var tool = ImageTool.pan
     var plotTool = PlotTool.zoom
     /// Of the next line: the last one used.
@@ -146,7 +147,7 @@ final class ViewerModel: Identifiable {
             let plot = try? await reader.read { $0.plot(for: hdu) }
             guard hdu.index == selected?.index else { return }
             isLoading = false
-            if let plot { spectrum = SpectrumModel(plot) } else { openData() }
+            if let plot { spectrum = SpectrumModel(plot, marks: lineMarks) } else { openData() }
         }
     }
 
