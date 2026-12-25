@@ -402,9 +402,11 @@ final class Tests: XCTestCase {
         let ids: [Int64] = [4_611_686_018_427_387_904, 4_611_686_018_427_387_905, 4_611_686_018_427_387_906, 12]
         let url = try write { fptr, status in
             self.table(fptr, [("SOURCE_ID", "K", "", []), ("MAG", "E", "mag", [12, .nan, 18, 20]), ("DEC", "D", "deg", [-5, 5, 10, 20]),
-                              ("NAME", "8A", "", []), ("B-V", "D", "", [0, 1, 2, 3])], rows: 4, &status)
+                              ("NAME", "8A", "", []), ("B-V", "D", "", [0, 1, 2, 3]),
+                              ("a.mag", "D", "", [1, 2, 3, 4]), ("a.b.list", "2D", "", [1, 2, 3, 4, 5, 6, 7, 8]), ("2MASS", "D", "", [4, 3, 2, 1]), ("a.id", "K", "", [])], rows: 4, &status)
             var ids = ids
             ffpcljj(fptr, 1, 1, 1, 4, &ids, &status)
+            ffpcljj(fptr, 9, 1, 1, 4, &ids, &status)
             "Vega".withCString { text in
                 var pointer: UnsafeMutablePointer<CChar>? = UnsafeMutablePointer(mutating: text)
                 _ = ffpcls(fptr, 4, 3, 1, 1, &pointer, &status)
@@ -421,6 +423,13 @@ final class Tests: XCTestCase {
         XCTAssertEqual(try rows("NAME == 'Vega'"), [2])
         XCTAssertEqual(try rows("$B-V$ >= 2"), [2, 3])
         XCTAssertEqual(try rows("SOURCE_ID == 12"), [3])
+        // Names that need dollars get them by themselves
+        XCTAssertEqual(try rows("a.mag>2.5&&A.MAG<4"), [2])
+        XCTAssertEqual(try rows("$a.mag$ > 2 && (2MASS)*2 == 4"), [2])
+        XCTAssertEqual(try rows("a.b.list[2] >= 6.0"), [2, 3])
+        XCTAssertEqual(try rows("NAME == 'a.mag' || MAG .gt. 19."), [3])
+        XCTAssertEqual(try rows("a.id == 4611686018427387905"), [1])
+        XCTAssertThrowsError(try rows("a.none > 1"))
         XCTAssertEqual(try rows("1 == 2"), [])
         // Only the row itself, and not those next to it
         XCTAssertEqual(try rows("SOURCE_ID == 4611686018427387905"), [1])
@@ -434,7 +443,7 @@ final class Tests: XCTestCase {
         }
         // And still works after those
         XCTAssertEqual(try rows("DEC > 0"), [1, 2, 3])
-        XCTAssertEqual(try file.readValues(XCTUnwrap(hdu.content.columns.last), of: hdu), [0, 1, 2, 3])
+        XCTAssertEqual(try file.readValues(XCTUnwrap(hdu.content.columns.first { $0.name == "B-V" }), of: hdu), [0, 1, 2, 3])
     }
 
     // MARK: Line fits

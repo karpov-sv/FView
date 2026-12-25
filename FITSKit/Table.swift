@@ -79,7 +79,19 @@ extension FITSFile {
     public func rows(of hdu: FITSHDU, matching expression: String) throws -> [Bool] {
         guard case .table(let count, let columns) = hdu.content, count > 0 else { return [] }
         if let rows = try rowsByInteger(hdu, count: count, columns: columns, expression) { return rows }
-        return try evaluate(expression, on: hdu, count: count)
+        return try evaluate(Self.quoted(expression, columns), on: hdu, count: count)
+    }
+
+    /// Puts dollars around the names of columns that CFITSIO would not take for names otherwise, as those with dots.
+    /// Names with signs in them are left as they are, as B-V may be a difference too.
+    private static func quoted(_ expression: String, _ columns: [FITSColumn]) -> String {
+        let names = Set(columns.map { $0.name.lowercased() })
+        // Strings, what is in dollars already and keywords of the header stay the same
+        return expression.replacing(#/'[^']*'|"[^"]*"|\$[^$]*\$|#?[\p{L}\p{N}_.]+/#) { match in
+            let word = String(match.0)
+            guard names.contains(word.lowercased()), Double(word) == nil, word.wholeMatch(of: #/[A-Za-z_][A-Za-z0-9_]*/#) == nil else { return word }
+            return "$" + word + "$"
+        }
     }
 
     /// CFITSIO compares integers of 64 bits as floating point, and would find the neighbours of a long identifier too.

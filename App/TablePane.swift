@@ -250,6 +250,7 @@ struct TablePane: View {
         abs(PMRA) > 10 && !isnull(MAG)
         near(RA, 180, 0.5)
         PSF[3] > 0
+        candidate.magpsf < 18
         Names with spaces or signs in them go between dollars: $B-V$ > 1
         """
 
