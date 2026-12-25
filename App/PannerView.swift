@@ -5,13 +5,12 @@ import MetalKit
 final class PannerView: MTKView {
     private let renderer = ImageRenderer.shared
     private let frameLayer = CAShapeLayer()
-    private let imageSize: CGSize
+    private var imageSize: CGSize { CGSize(width: layout.width, height: layout.height) }
     /// Takes the point of the layout to have in the middle of the main view.
     private let onMove: (CGPoint) -> Void
 
     private var texture: MTLTexture?
-    /// Extent of the image in the pixels of the texture.
-    private var span = SIMD2<Float>(1, 1)
+    private var binning = 1
     private var cuts: (low: Double, high: Double) = (0, 1)
     private var settings = DisplaySettings()
     /// As in the main view.
@@ -25,7 +24,6 @@ final class PannerView: MTKView {
 
     init(layout: ImageLayout, onMove: @escaping (CGPoint) -> Void) {
         self.layout = layout
-        imageSize = CGSize(width: layout.width, height: layout.height)
         self.onMove = onMove
         super.init(frame: .zero, device: renderer?.device)
         colorPixelFormat = .bgra8Unorm
@@ -47,17 +45,16 @@ final class PannerView: MTKView {
 
     func update(texture: MTLTexture?, binning: Int, cuts: (low: Double, high: Double), display: DisplaySettings) {
         self.texture = texture
-        span = [Float(imageSize.width) / Float(binning), Float(imageSize.height) / Float(binning)]
+        self.binning = binning
         self.cuts = cuts
         settings = display
         needsDisplay = true
     }
 
     /// Fits the view into a corner of the main one, and frames the visible part of the image.
-    func place(in area: CGRect, center: CGPoint, sight: CGSize, layout: ImageLayout) {
-        if layout !== self.layout || mesh == nil {
-            self.layout = layout
-            mesh = renderer?.mesh(layout, CGRect(origin: .zero, size: imageSize))
+    func place(in area: CGRect, center: CGPoint, sight: CGSize, layout: ImageLayout, mesh: ImageRenderer.Mesh?) {
+        if layout !== self.layout || self.mesh == nil {
+            (self.layout, self.mesh) = (layout, mesh)
             needsDisplay = true
         }
         (self.center, self.sight) = (center, sight)
@@ -113,7 +110,9 @@ final class PannerView: MTKView {
 
     override func draw(_ dirtyRect: NSRect) {
         guard let renderer, let pass = currentRenderPassDescriptor, let drawable = currentDrawable else { return }
-        let perPixel = span.x / Float(imageSize.width), scale = SIMD2(Float(2 / extent.width), Float(2 / extent.height))
+        // Of the image, in the pixels of the texture and of the screen
+        let span = SIMD2(Float(imageSize.width) / Float(binning), Float(imageSize.height) / Float(binning)), perPixel = Float(1 / layout.pixelSize) / Float(binning)
+        let scale = SIMD2(Float(2 / extent.width), Float(2 / extent.height))
         var quads: [ImageRenderer.Quad] = []
         if let texture, let mesh {
             let origin = SIMD2(Float((mesh.origin.x - extent.midX) / extent.width * 2), Float((mesh.origin.y - extent.midY) / extent.height * 2))

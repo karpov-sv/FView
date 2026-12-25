@@ -4,7 +4,7 @@ import Foundation
 import Observation
 
 /// Choices that stay when going from one image to another.
-struct DisplaySettings {
+struct DisplaySettings: Equatable {
     /// Nil when the cuts are set by hand.
     var interval: DisplayInterval? = .zscale
     /// Whether the cuts are for the part of the image that is in sight, and follow it.
@@ -48,6 +48,7 @@ final class ImageModel {
     /// Side of the reduced image that is always in memory.
     private nonisolated static let overviewSize = 2048
 
+    let id = UUID()
     let hdu: FITSHDU
     let width, height, planeCount: Int
     let sky: SkyCoordinates?
@@ -108,6 +109,7 @@ final class ImageModel {
     var zoom = 1.0
 
     @ObservationIgnored private var isLoading = false
+    @ObservationIgnored private var loading: Task<Void, Never>?
     @ObservationIgnored private var pointer: (x: Double, y: Double)?
     @ObservationIgnored private var isReadingPixel = false
     @ObservationIgnored private var isReadingProfile = false
@@ -138,7 +140,7 @@ final class ImageModel {
     private func load() {
         guard !isLoading else { return }
         isLoading = true
-        Task {
+        loading = Task {
             var done: Int?
             while done != plane {
                 let wanted = plane
@@ -148,6 +150,11 @@ final class ImageModel {
             isLoading = false
         }
     }
+
+    /// Whether there is something to show, be it an error.
+    var isReady: Bool { overview != nil || problem != nil }
+
+    func wait() async { await loading?.value }
 
     private func load(plane: Int) async {
         let interval = display.interval, current = cuts, region = display.isLocal ? visible : nil

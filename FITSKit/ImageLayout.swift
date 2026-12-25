@@ -31,13 +31,17 @@ public struct SkyPlane: Equatable, Sendable {
 
 /// How the pixels of an image are laid out for the screen: as they are, or as they are on the sky.
 ///
-/// The layout has units of its own, which are the pixels in the middle of the image. The screen only moves and scales it.
+/// The layout has units of its own, which are the pixels in the middle of the image, or of the one that it is to match. The screen only moves and scales it.
 public final class ImageLayout {
     private enum Kind {
         case plain, turned(Orientation), sky(SkyPlane)
+        /// As the pixels of another image are, given how that one is on the sky.
+        case pixels(ImageLayout)
     }
 
     public let width, height: Int
+    /// Of a pixel in the middle of the image, in the units of the layout. It is 1 unless these are of another image.
+    public private(set) var pixelSize = 1.0
     /// What the image takes.
     public private(set) var extent = CGRect.zero
     private let kind: Kind
@@ -49,7 +53,12 @@ public final class ImageLayout {
     private var guess: (origin: CGPoint, xx: Double, xy: Double, yx: Double, yy: Double) = (.zero, 1, 0, 0, 1)
 
     /// Whether straight lines remain straight, and circles circles.
-    public var isStraight: Bool { if case .sky = kind { return false } else { return true } }
+    public var isStraight: Bool {
+        switch kind {
+        case .plain, .turned: return true
+        case .sky, .pixels: return false
+        }
+    }
 
     private init(_ kind: Kind, _ sky: SkyCoordinates?, _ width: Int, _ height: Int) {
         (self.kind, self.sky, self.width, self.height) = (kind, sky, width, height)
@@ -84,8 +93,18 @@ public final class ImageLayout {
     }
 
     /// On a given map. Nil if the image does not fit it, or folds over itself, as polynomials may do far from the stars they were made for.
-    public static func on(_ plane: SkyPlane, _ sky: SkyCoordinates, width: Int, height: Int) -> ImageLayout? {
-        let layout = ImageLayout(.sky(plane), sky, width, height), n = cells
+    public static func on(_ plane: SkyPlane, _ sky: SkyCoordinates, width: Int, height: Int) -> ImageLayout? { of(.sky(plane), sky, width, height) }
+
+    /// With everything on the sky where it is in another image, as that one is with the north up, or as its pixels are.
+    ///
+    /// - Parameter other: The other image with the north up. Nil if it is only turned for that.
+    public static func matching(_ other: ImageLayout, isNorthUp: Bool, _ sky: SkyCoordinates, width: Int, height: Int) -> ImageLayout? {
+        guard case .sky(let plane) = other.kind, let its = other.sky, its.isSameSystem(as: sky) else { return nil }
+        return of(isNorthUp ? .sky(plane) : .pixels(other), sky, width, height)
+    }
+
+    private static func of(_ kind: Kind, _ sky: SkyCoordinates, _ width: Int, _ height: Int) -> ImageLayout? {
+        let layout = ImageLayout(kind, sky, width, height), n = cells
         var grid: [CGPoint] = []
         grid.reserveCapacity((n + 1) * (n + 1))
         for j in 0...n {
@@ -102,6 +121,7 @@ public final class ImageLayout {
         let middle = area(n / 2, n / 2)
         guard middle != 0, (0..<n).allSatisfy({ j in (0..<n).allSatisfy { i in (0.05...20).contains(area(i, j) / middle) } }) else { return nil }
         layout.grid = grid
+        layout.pixelSize = (abs(middle) / (Double(width) / Double(n) * Double(height) / Double(n))).squareRoot()
         let xs = grid.map(\.x), ys = grid.map(\.y)
         layout.extent = CGRect(x: xs.min()!, y: ys.min()!, width: xs.max()! - xs.min()!, height: ys.max()! - ys.min()!)
 
@@ -113,9 +133,17 @@ public final class ImageLayout {
 
     /// Of a point inside of the image, on the map.
     private func exact(_ point: CGPoint) -> CGPoint? {
-        guard case .sky(let plane) = kind, let at = sky?.position(x: point.x + 0.5, y: point.y + 0.5),
-              let to = plane.place(longitude: at.longitude, latitude: at.latitude), to.x.isFinite, to.y.isFinite else { return nil }
-        return to
+        guard let at = sky?.position(x: point.x + 0.5, y: point.y + 0.5) else { return nil }
+        let to: CGPoint?
+        switch kind {
+        case .plain, .turned: return nil
+        case .sky(let plane): to = plane.place(longitude: at.longitude, latitude: at.latitude)
+        // Past the sides of the other image too, going on as it is there
+        case .pixels(let other):
+            guard case .sky(let plane) = other.kind else { return nil }
+            to = plane.place(longitude: at.longitude, latitude: at.latitude).map(other.imagePoint)
+        }
+        return to.flatMap { $0.x.isFinite && $0.y.isFinite ? $0 : nil }
     }
 
     /// Where a point of the image goes, in pixels from its corner. Past the sides distortions go on as they are there, not being defined.
@@ -125,7 +153,7 @@ public final class ImageLayout {
         case .turned(let turned):
             let to = turned.applied(CGVector(dx: point.x - Double(width) / 2, dy: point.y - Double(height) / 2))
             return CGPoint(x: to.dx, y: to.dy)
-        case .sky:
+        case .sky, .pixels:
             let inside = CGPoint(x: min(max(point.x, 0), Double(width)), y: min(max(point.y, 0), Double(height)))
             guard let at = exact(inside) else { return approximate(inside) }
             if inside == point { return at }
@@ -143,7 +171,7 @@ public final class ImageLayout {
         case .turned(let turned):
             let from = turned.reversed(CGVector(dx: point.x, dy: point.y))
             return CGPoint(x: Double(width) / 2 + from.dx, y: Double(height) / 2 + from.dy)
-        case .sky:
+        case .sky, .pixels:
             // By the method of Newton
             func linear(_ x: Double, _ y: Double) -> (Double, Double) { (guess.xx * x + guess.xy * y, guess.yx * x + guess.yy * y) }
             let start = linear(point.x - guess.origin.x, point.y - guess.origin.y), k = Double(Self.cells / 2)
@@ -206,6 +234,7 @@ public final class ImageLayout {
     /// Longitude and latitude in degrees of a point of the layout.
     public func position(_ point: CGPoint) -> (longitude: Double, latitude: Double)? {
         if case .sky(let plane) = kind { return plane.position(point) }
+        if case .pixels(let other) = kind { return other.position(other.place(point)) }
         let at = imagePoint(point)
         return sky?.position(x: at.x + 0.5, y: at.y + 0.5)
     }

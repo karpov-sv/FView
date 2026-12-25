@@ -224,6 +224,104 @@ final class Tests: XCTestCase {
         XCTAssertEqual(ImageLayout.northUp(wild, width: 4144, height: 4127)?.isStraight, true)
     }
 
+    func testMatchingLayout() throws {
+        func sky(_ cards: [String], _ axes: (String, String) = ("RA---TAN", "DEC--TAN")) throws -> SkyCoordinates {
+            let url = try write(UUID().uuidString) {
+                self.image($0, [4, 4], (0..<16).map(Double.init), ["CTYPE1  = '\(axes.0)'", "CTYPE2  = '\(axes.1)'", "CRPIX1  = 500.5", "CRPIX2  = 400.5"] + cards, &$1)
+            }
+            return try XCTUnwrap(SkyCoordinates(try FITSFile(url: url).hdus[0].header))
+        }
+        let a = try sky(["CRVAL1  = 83.0", "CRVAL2  = 22.0", "CD1_1   = -0.0003", "CD1_2   = 0.0", "CD2_1   = 0.0", "CD2_2   = 0.0003"])
+        // Turned, flipped, of pixels twice as large, and going past the sides of the first one
+        let b = try sky(["CRVAL1  = 83.1", "CRVAL2  = 22.05", "CD1_1   = 0.00048", "CD1_2   = 0.00036", "CD2_1   = -0.00036", "CD2_2   = 0.00048"])
+        let upright = try XCTUnwrap(ImageLayout.northUp(a, width: 1000, height: 800))
+        XCTAssertEqual(upright.pixelSize, 1, accuracy: 1e-4)
+        for isNorthUp in [false, true] {
+            let first = isNorthUp ? upright : .plain(a, width: 1000, height: 800)
+            let second = try XCTUnwrap(ImageLayout.matching(upright, isNorthUp: isNorthUp, b, width: 900, height: 700))
+            XCTAssertEqual(second.pixelSize, 2, accuracy: 0.001)
+            var isShared = false
+            for x in stride(from: 0.0, through: 900, by: 90) {
+                for y in stride(from: 0.0, through: 700, by: 70) {
+                    let to = second.place(CGPoint(x: x, y: y)), at = try XCTUnwrap(b.position(x: x + 0.5, y: y + 0.5)), back = second.imagePoint(to)
+                    XCTAssertEqual(back.x, x, accuracy: 1e-3)
+                    XCTAssertEqual(back.y, y, accuracy: 1e-3)
+                    // Past the sides as well
+                    XCTAssertLessThan(SkyCoordinates.separation(try XCTUnwrap(second.position(to)), at), 0.0003 * 0.05)
+                    // The same star at the same place
+                    guard let pixel = a.pixel(longitude: at.longitude, latitude: at.latitude, width: 1000, height: 800) else { continue }
+                    let same = first.place(CGPoint(x: pixel.x - 0.5, y: pixel.y - 0.5))
+                    XCTAssertEqual(to.x, same.x, accuracy: 1e-3)
+                    XCTAssertEqual(to.y, same.y, accuracy: 1e-3)
+                    isShared = true
+                }
+            }
+            XCTAssertTrue(isShared)
+        }
+        // Of another system
+        let galactic = try sky(["CRVAL1  = 83.0", "CRVAL2  = 22.0", "CD1_1   = -0.0003", "CD2_2   = 0.0003"], ("GLON-TAN", "GLAT-TAN"))
+        XCTAssertFalse(galactic.equatorial)
+        XCTAssertNil(ImageLayout.matching(upright, isNorthUp: true, galactic, width: 900, height: 700))
+    }
+
+    func testGroupsOfImages() throws {
+        final class Key {}
+        var keys: [Key] = []
+        /// Images by their names, sizes and right ascensions; the first one is in the primary HDU if it has no name.
+        func file(_ images: [(name: String?, size: Int, ra: Double?)]) throws -> (id: ObjectIdentifier, hdus: [FITSHDU]) {
+            let url = try write(UUID().uuidString) { file, status in
+                if images.first?.name != nil { ffcrim(file, 8, 0, nil, &status) }
+                for image in images {
+                    var cards = image.name.map { ["EXTNAME = '\($0)'"] } ?? []
+                    if let ra = image.ra {
+                        cards += ["CTYPE1  = 'RA---TAN'", "CTYPE2  = 'DEC--TAN'", "CRVAL1  = \(ra)", "CRVAL2  = 10.0", "CRPIX1  = 2.0", "CRPIX2  = 2.0", "CDELT1  = -0.01", "CDELT2  = 0.01"]
+                    }
+                    self.image(file, [image.size, image.size], [Double](repeating: 1, count: image.size * image.size), cards, &status)
+                }
+            }
+            keys.append(Key())
+            return (ObjectIdentifier(keys.last!), try FITSFile(url: url).hdus)
+        }
+        func ref(_ file: (id: ObjectIdentifier, hdus: [FITSHDU]), _ index: Int) -> HDUReference { HDUReference(file: file.id, index: index) }
+
+        let a = try file([("SCI", 4, nil), ("ERR", 4, nil), ("DQ", 4, nil)]), b = try file([("SCI", 4, nil), ("dq", 4, nil), ("WHT", 4, nil)]), c = try file([(nil, 4, nil)])
+        var groups = HDUGroups()
+        groups.update([a, b, c])
+        // By the names, whatever the order; the one without a name goes with the first
+        XCTAssertEqual(groups.group(of: ref(a, 1)), [ref(a, 1), ref(b, 1), ref(c, 0)])
+        XCTAssertEqual(groups.group(of: ref(c, 0)), groups.group(of: ref(b, 1)))
+        XCTAssertEqual(groups.group(of: ref(a, 3)), [ref(a, 3), ref(b, 2)])
+        XCTAssertEqual(groups.group(of: ref(a, 2)), [ref(a, 2)])
+        XCTAssertEqual(groups.group(of: ref(b, 3)), [ref(b, 3)])
+        XCTAssertEqual(groups.group(of: ref(a, 0)), [])
+
+        // By hand: taken out, it is alone
+        groups.toggle(ref(b, 1), inGroupOf: ref(a, 1))
+        XCTAssertEqual(groups.group(of: ref(a, 1)), [ref(a, 1), ref(c, 0)])
+        XCTAssertEqual(groups.group(of: ref(b, 1)), [ref(b, 1)])
+        XCTAssertTrue(groups.isManual(ref(b, 1)))
+        // Of the same file, and from another group
+        groups.toggle(ref(a, 2), inGroupOf: ref(a, 1))
+        groups.toggle(ref(b, 2), inGroupOf: ref(a, 1))
+        XCTAssertEqual(groups.group(of: ref(a, 2)), [ref(a, 1), ref(a, 2), ref(b, 2), ref(c, 0)])
+        XCTAssertEqual(groups.group(of: ref(a, 3)), [ref(a, 3)])
+        // A file opened later joins it, one closed leaves it
+        let d = try file([("SCI", 4, nil)])
+        groups.update([d, a, b])
+        XCTAssertEqual(groups.group(of: ref(a, 1)), [ref(d, 1), ref(a, 1), ref(a, 2), ref(b, 2)])
+        XCTAssertEqual(groups.group(of: ref(b, 1)), [ref(b, 1)])
+        groups.reset(ref(b, 1))
+        XCTAssertEqual(groups.group(of: ref(a, 1)), [ref(d, 1), ref(a, 1), ref(b, 1)])
+        XCTAssertFalse(groups.isManual(ref(a, 1)))
+
+        // Of other sizes only if they are of the same place on the sky. With other names, by the order
+        let e = try file([("ONE", 4, 30)]), f = try file([("TWO", 6, 30.02)]), g = try file([("THREE", 6, 50)]), h = try file([("FOUR", 5, nil)])
+        groups = HDUGroups()
+        groups.update([e, f, g, h])
+        XCTAssertEqual(groups.group(of: ref(e, 1)), [ref(e, 1), ref(f, 1)])
+        XCTAssertEqual(groups.group(of: ref(h, 1)), [ref(h, 1)])
+    }
+
     func testCubeShowsMiddlePlane() throws {
         let url = try write { self.image($0, [4, 4, 3], (0..<48).map { Double($0 / 16) }, [], &$1) }
         let file = try FITSFile(url: url)

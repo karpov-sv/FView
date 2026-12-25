@@ -57,6 +57,9 @@ final class CatalogueModel {
     @ObservationIgnored private var values: [Source: [Double]] = [:]
     @ObservationIgnored private var passing: [Bool]?
     @ObservationIgnored private var generation = 0
+    /// Those for the images seen before, to go from one to another and back.
+    @ObservationIgnored private var known: [UUID: CatalogueMarks] = [:]
+    @ObservationIgnored private var image: UUID
     @ObservationIgnored private var hoveredRow: Int?
 
     private var isEquatorial: Bool { sky?.equatorial ?? true }
@@ -71,6 +74,7 @@ final class CatalogueModel {
         self.columns = columns
         rowCount = rows
         sky = image.sky
+        self.image = image.id
         size = (image.width, image.height)
         let isEquatorial = image.sky?.equatorial ?? true
         let kinds = PositionKind.allCases.filter { ($0 != .sky || image.sky != nil) && $0.columns(in: columns, isEquatorial: isEquatorial) != nil }
@@ -82,9 +86,24 @@ final class CatalogueModel {
     }
 
     func show(on image: ImageModel) {
+        guard image.id != self.image else { return }
+        let old = self.image, before = isLoading ? nil : marks
         sky = image.sky
+        self.image = image.id
         size = (image.width, image.height)
-        load()
+        // Reading anything anew forgets them
+        var kept = known.count < 32 ? known : [:]
+        kept[old] = before
+        if let marks = kept[image.id] {
+            generation += 1
+            hover(at: nil, within: 0)
+            self.marks = marks
+            isLoading = false
+        } else {
+            self.marks = nil
+            load()
+        }
+        known = kept
     }
 
     /// Leaves the rows satisfying an expression, or all of them if it is empty.
@@ -94,6 +113,7 @@ final class CatalogueModel {
 
     private func load(filter new: String? = nil) {
         generation += 1
+        known = [:]
         hover(at: nil, within: 0)
         guard let x, let y else {
             marks = nil

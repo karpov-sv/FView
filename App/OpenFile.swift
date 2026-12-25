@@ -56,12 +56,6 @@ final class OpenFile: Identifiable {
     func reference(_ index: Int) -> HDUReference { HDUReference(file: id, index: index) }
 }
 
-/// An HDU among those of all the files.
-struct HDUReference: Hashable {
-    let file: ObjectIdentifier
-    let index: Int
-}
-
 /// All of them, to take catalogues from.
 @MainActor @Observable
 final class OpenFiles {

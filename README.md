@@ -44,6 +44,9 @@ Files opened later join the window that is there, with their HDUs in the list on
 - Position, value and sky coordinates of the pixel under the pointer, always from the file itself. Undefined pixels are cross-hatched.
 - **Coordinate grid** (⌥⌘G) and arrows to the north and the east (⌥⌘N), by the coordinates in the header with their distortions.
 - **North up** (⌥⌘U) shows images as they are on the sky, with the north up, the east to the left and no distortions, by the coordinates in the header. The pixels themselves are not resampled, and all that is measured is still of those in the file.
+- **Groups** of similar images in different files are found by the names, order, sizes and coordinates of the HDUs. Those grouped with the selected one have filled circles in the list on the left: click a circle to remove an image, or to add another one.
+- **Blinking** (⌘B) shows the images of a group one after another; ⌘] and ⌘[ go through them by hand. The controls are over the list of the files.
+- **Match** (**View → Match Images**) keeps the images of a group at the same place and zoom: by the sky, turned and scaled as the one shown, or by pixels. It is off at first, each image being seen on its own.
 - Scroll to move, pinch or ⌘-scroll to zoom, double-click to fit. A panner in the corner shows the whole image.
 - **Line cut**: values along a line, which may be averaged over a width.
 - **Radial profile**: centred on the source, with a Moffat fit. Option-click takes the point as it is.

@@ -122,6 +122,9 @@ public struct SkyCoordinates: Sendable {
         return (Self.sum(xi, x, y, r), Self.sum(eta, x, y, r))
     }
 
+    /// Whether the positions of both mean the same.
+    public func isSameSystem(as other: SkyCoordinates) -> Bool { equatorial == other.equatorial && isB1950 == other.isB1950 }
+
     /// The pixel, counted from 1, of a position in degrees. Nil if it is out of an image of this size.
     public func pixel(longitude: Double, latitude: Double, width: Int, height: Int) -> (x: Double, y: Double)? {
         let degree = Double.pi / 180, d0 = center[1] * degree, l = latitude * degree, dl = (longitude - center[0]) * degree

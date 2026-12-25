@@ -41,6 +41,8 @@ final class ViewerModel: Identifiable {
     var showsData = false {
         didSet { if showsData { openData() } }
     }
+    /// Counts the changes of the selection, for only the last one to have a say.
+    @ObservationIgnored private var request = 0
     @ObservationIgnored private var display = AppSettings.shared.display
     /// Plots in windows of their own by HDU, with the models they are of, for these to stay when another HDU is selected.
     private struct PlotWindow {
@@ -76,7 +78,9 @@ final class ViewerModel: Identifiable {
     }
 
     /// Whether images are turned for the north to be up.
-    var isNorthUp = false
+    var isNorthUp = false {
+        didSet { if isNorthUp != oldValue { forgetLayouts() } }
+    }
     /// Of the coordinates on the sky.
     var showsGrid = AppSettings.shared.showsGrid
     /// Where north and east are.
@@ -86,14 +90,164 @@ final class ViewerModel: Identifiable {
         didSet { UserDefaults.standard.set(showsPanner, forKey: "showsPanner") }
     }
 
+    // MARK: Groups of images
+
+    private(set) var groups = HDUGroups()
+    /// Those of the group shown so far, for going from one to another to read nothing.
+    @ObservationIgnored private var images: [HDUReference: ImageModel] = [:]
+    /// The one that the others of the group are matched to: the first one shown, or that shown when this was turned on.
+    private(set) var frame: ImageModel?
+    /// Told by the canvas. Nil for a group not seen yet.
+    @ObservationIgnored var groupView: GroupView?
+    @ObservationIgnored private var groupCut: GroupCut?
+    @ObservationIgnored private var matched: [UUID: ImageLayout?] = [:]
+    var matching = Matching.off {
+        didSet {
+            guard matching != oldValue else { return }
+            // From now on the others are to follow this one
+            if oldValue == .off, image != nil { frame = image }
+            forgetLayouts()
+        }
+    }
+    var isBlinking = false {
+        didSet {
+            guard isBlinking != oldValue else { return }
+            blinking?.cancel()
+            blinking = isBlinking ? Task { [weak self] in await Self.blink { self } } : nil
+        }
+    }
+    /// In seconds. Remembered for the windows opened later.
+    var blinkInterval = UserDefaults.standard.object(forKey: "blinkInterval") as? Double ?? 0.5 {
+        didSet { UserDefaults.standard.set(blinkInterval, forKey: "blinkInterval") }
+    }
+    @ObservationIgnored private var blinking: Task<Void, Never>?
+    /// Whether it is the blinking that changes the selection.
+    @ObservationIgnored private var isStepping = false
+
+    /// Adds an image to the group of the selected one, or takes it from there.
+    func toggleInGroup(_ hdu: HDUReference) {
+        guard let selection else { return }
+        groups.toggle(hdu, inGroupOf: selection)
+    }
+
+    func resetGroup(_ hdu: HDUReference) { groups.reset(hdu) }
+
+    private func updateGroups() { groups.update(files.map { ($0.id, $0.hdus) }) }
+
+    /// Without holding the window, which may be closed meanwhile.
+    private static func blink(_ viewer: @MainActor () -> ViewerModel?) async {
+        // All at once, being of different files
+        if let model = viewer() { for hdu in model.group { Task { _ = await model.image(of: hdu) } } }
+        var next = ContinuousClock.now
+        while let interval = viewer()?.blinkInterval {
+            next = max(next + .seconds(interval), .now)
+            try? await Task.sleep(until: next, clock: .continuous)
+            guard !Task.isCancelled, let model = viewer() else { return }
+            let group = model.group
+            guard let selection = model.selection, let i = group.firstIndex(of: selection) else {
+                model.isBlinking = false
+                return
+            }
+            // Those that are not images on their own are passed by
+            for n in 1..<group.count {
+                let hdu = group[(i + n) % group.count]
+                guard let image = await model.image(of: hdu) else { continue }
+                await image.wait()
+                guard !Task.isCancelled, model.selection == selection else { return }
+                model.isStepping = true
+                model.selection = hdu
+                model.isStepping = false
+                break
+            }
+        }
+    }
+
+    /// Of the group shown, being read if it was not shown yet. Nil for what is seen as a spectrum.
+    private func image(of hdu: HDUReference) async -> ImageModel? {
+        if let known = images[hdu] { return known }
+        guard let file = files.first(where: { $0.id == hdu.file }), file.hdus[hdu.index].isImage, let first = frame else { return nil }
+        let its = file.hdus[hdu.index], isPlot = (try? await file.reader.read { $0.plot(for: its) != nil }) ?? false
+        // Asked for twice, or no longer of the same group
+        if let known = images[hdu] { return known }
+        guard !isPlot, frame === first else { return nil }
+        let image = plotWindows[hdu]?.image ?? ImageModel(hdu: its, primary: file.hdus.first, reader: file.reader, display: self.image?.display ?? display)
+        images[hdu] = image
+        return image
+    }
+
+    /// Shows another image of the group as the present one is shown.
+    private func replaceImage(by new: ImageModel) {
+        if let old = image, old !== new {
+            var display = old.display
+            // Cuts set by hand are for one image only
+            if display.interval == nil || new.display.interval == nil { (display.interval, display.isLocal) = (new.display.interval, new.display.isLocal) }
+            if new.display != display { new.display = display }
+            if matching != .off {
+                if new.planeCount == old.planeCount { new.plane = old.plane }
+                carryCut(from: old, to: new)
+            }
+        }
+        spectrum = nil
+        showsData = false
+        image = new
+    }
+
+    private func carryCut(from old: ImageModel, to new: ImageModel) {
+        guard !old.isPlotDetached, !new.isPlotDetached else { return }
+        guard let cut = old.cut else {
+            groupCut = nil
+            if new.cut != nil { new.cut = nil }
+            return
+        }
+        // Unless moved meanwhile
+        if groupCut?.cuts[old.id] != cut { groupCut = GroupCut(source: old.id, cuts: [old.id: cut]) }
+        guard var shared = groupCut else { return }
+        if shared.cuts[new.id] == nil {
+            let source = images.values.first { $0.id == shared.source } ?? old
+            shared.cuts[new.id] = carry(shared.cuts[source.id] ?? cut, from: source, to: new)
+            groupCut = shared
+        }
+        if new.cut != shared.cuts[new.id] { new.cut = shared.cuts[new.id] }
+    }
+
+    /// Where an image is over the first one by the sky. Nil if it is that one, or cannot be.
+    func matchedLayout(of image: ImageModel) -> ImageLayout? {
+        guard matching == .sky, let frame, frame !== image else { return nil }
+        let isNorthUp = isNorthUp
+        if let known = matched[image.id] { return known }
+        let new = frame.northUp.flatMap { upright in
+            image.sky.flatMap { ImageLayout.matching(upright, isNorthUp: isNorthUp, $0, width: image.width, height: image.height) }
+        }
+        matched[image.id] = .some(new)
+        return new
+    }
+
+    private func forgetLayouts() {
+        matched = [:]
+        groupCut = nil
+    }
+
+    private func leaveGroup() {
+        images = [:]
+        frame = nil
+        groupView = nil
+        forgetLayouts()
+    }
+
+    /// Images that the canvas is to keep what it has of.
+    var imagesKept: Set<UUID> { Set(images.values.map(\.id)) }
+
+    // MARK: Selection
+
     var selection: HDUReference? {
         didSet {
             guard selection != oldValue else { return }
+            if !isStepping { isBlinking = false }
             if let selection, let file = files.first(where: { $0.id == selection.file }) {
                 file.selection = selection.index
                 current = file
             }
-            select()
+            select(after: oldValue)
         }
     }
 
@@ -102,6 +256,7 @@ final class ViewerModel: Identifiable {
     init(file: OpenFile) {
         files = [file]
         current = file
+        updateGroups()
         select(file)
     }
 
@@ -109,6 +264,7 @@ final class ViewerModel: Identifiable {
 
     func add(_ file: OpenFile) {
         files.append(file)
+        updateGroups()
         select(file)
     }
 
@@ -117,6 +273,8 @@ final class ViewerModel: Identifiable {
         guard files.count > 1, let i = files.firstIndex(where: { $0 === file }) else { return }
         closePlotWindows(of: file)
         files.remove(at: i)
+        updateGroups()
+        images = images.filter { $0.key.file != file.id }
         if file === current { select(files[min(i, files.count - 1)]) }
     }
 
@@ -139,7 +297,10 @@ final class ViewerModel: Identifiable {
     }
 
     /// Puts the same files in another order.
-    func arrange(_ new: [OpenFile]) { files = new }
+    func arrange(_ new: [OpenFile]) {
+        files = new
+        updateGroups()
+    }
 
     /// Goes to what was shown of it last, or to what is worth showing first.
     func select(_ file: OpenFile) {
@@ -155,7 +316,7 @@ final class ViewerModel: Identifiable {
         }
         selection = nil
         current = file
-        isLoading = true
+        _ = expect()
         Task { await selectFirst(of: file, startingAt: first) }
     }
 
@@ -174,35 +335,93 @@ final class ViewerModel: Identifiable {
         if selection == nil, current === file { selection = file.reference(found) }
     }
 
-    private func select() {
+    private func select(after old: HDUReference?) {
         // Kept for the next image
         if let image { display = image.display }
-        image = nil
-        spectrum = nil
-        table = nil
-        showsData = false
-        isLoading = false
-        guard let hdu = selected, hdu.hasData else { return }
-        isLoading = true
-        let asked = selection, reader = current.reader
-        Task {
-            // For images it takes the header only to tell that they are no spectra
-            let plot = try? await reader.read { $0.plot(for: hdu) }
-            guard asked == selection else { return }
+        // The data of a spectrum, without going back to its plot
+        if showsData {
+            spectrum = nil
+            showsData = false
+        }
+        request += 1
+        // Being looked for
+        guard let selection else { return }
+        guard let hdu = selected, hdu.hasData else {
             isLoading = false
+            clear()
+            return
+        }
+        let isGrouped = image != nil && old.map(groups.group(of: selection).contains) ?? false
+        if isGrouped, let known = images[selection], known.isReady {
+            isLoading = false
+            replaceImage(by: known)
+            return
+        }
+        let asked = expect()
+        Task {
+            if isGrouped, let new = await image(of: selection) {
+                await new.wait()
+                guard asked == request else { return }
+                isLoading = false
+                replaceImage(by: new)
+                return
+            }
+            // For images it takes the header only to tell that they are no spectra
+            let plot = try? await current.reader.read { $0.plot(for: hdu) }
+            guard asked == request else { return }
+            if plot == nil, !showsData, hdu.isImage, image != nil || spectrum != nil || table != nil {
+                let new = imageModel(of: hdu, selection)
+                await new.wait()
+                guard asked == request else { return }
+                if !showsData {
+                    isLoading = false
+                    clear(for: new)
+                    return
+                }
+            }
+            isLoading = false
+            // The data may have been asked for meanwhile
+            if !showsData { clear() }
             if let plot { spectrum = SpectrumModel(plot, marks: lineMarks) } else { openData() }
         }
     }
 
+    /// What was shown stays until there is something else, unless that takes long: going from one to another is not to flicker.
+    private func expect() -> Int {
+        isLoading = true
+        let asked = request
+        Task {
+            try? await Task.sleep(for: .milliseconds(500))
+            if asked == request, isLoading, !showsData { clear() }
+        }
+        return asked
+    }
+
+    /// For an image to come in place of another one, both are changed at once.
+    private func clear(for new: ImageModel? = nil, keepingSpectrum: Bool = false) {
+        leaveGroup()
+        if !keepingSpectrum { spectrum = nil }
+        table = nil
+        if let new, let selection {
+            images = [selection: new]
+            frame = new
+        }
+        if image !== new { image = new }
+    }
+
+    private func imageModel(of hdu: FITSHDU, _ reference: HDUReference) -> ImageModel {
+        plotWindows[reference]?.image ?? ImageModel(hdu: hdu, primary: current.hdus.first, reader: current.reader, display: display)
+    }
+
     private func openData() {
+        // Still of what was selected before
+        if isLoading { clear() }
         guard image == nil, table == nil, let selection, let hdu = selected, hdu.hasData else { return }
-        if let window = plotWindows[selection] {
-            image = window.image
-            table = window.table
-        } else if hdu.isImage {
-            image = ImageModel(hdu: hdu, primary: current.hdus.first, reader: current.reader, display: display)
+        if hdu.isImage {
+            clear(for: imageModel(of: hdu, selection), keepingSpectrum: true)
         } else if case .table(let rows, let columns) = hdu.content {
-            table = TableModel(hdu: hdu, rowCount: rows, columns: columns, reader: current.reader, selection: current.rowSelection(of: hdu))
+            table = plotWindows[selection]?.table
+                ?? TableModel(hdu: hdu, rowCount: rows, columns: columns, reader: current.reader, selection: current.rowSelection(of: hdu))
         }
     }
 

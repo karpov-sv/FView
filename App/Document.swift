@@ -271,6 +271,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSTo
 
     func windowWillClose(_ notification: Notification) {
         Self.all.removeAll { $0 === self }
+        model.isBlinking = false
         documents.compactMap(\.file).forEach(model.closePlotWindows)
         // AppKit closes the one that it knows of
         documents.filter { $0 !== document }.forEach { $0.close() }
@@ -313,6 +314,11 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSTo
     @objc func toggleSkyGrid(_ sender: Any?) { model.showsGrid.toggle() }
     @objc func toggleCompass(_ sender: Any?) { model.showsCompass.toggle() }
 
+    @objc func matchImages(_ sender: NSMenuItem) { if let matching = sender.representedObject as? Matching { model.matching = matching } }
+    @objc func toggleBlinking(_ sender: Any?) { model.isBlinking.toggle() }
+    @objc func showNextImage(_ sender: Any?) { model.step(by: 1) }
+    @objc func showPreviousImage(_ sender: Any?) { model.step(by: -1) }
+
     // MARK: Catalogues
 
     @objc func markCatalogue(_ sender: NSMenuItem) { (sender.representedObject as? () -> Void)?() }
@@ -323,6 +329,14 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSTo
         if item.action == #selector(closeFile(_:)) { return true }
         if item.action == #selector(moveFileToNewWindow(_:)) { return documents.count > 1 }
         if item.action == #selector(removeCatalogue(_:)), model.catalogue == nil { return false }
+        if item.action == #selector(matchImages(_:)) {
+            item.state = item.representedObject as? Matching == model.matching ? .on : .off
+            return true
+        }
+        if item.action == #selector(toggleBlinking(_:)) { item.state = model.isBlinking ? .on : .off }
+        if [#selector(toggleBlinking(_:)), #selector(showNextImage(_:)), #selector(showPreviousImage(_:))].contains(item.action) {
+            return model.image != nil && !model.group.isEmpty
+        }
         if item.action == #selector(togglePanner(_:)) { item.state = model.showsPanner ? .on : .off }
         if item.action == #selector(toggleNorthUp(_:)) {
             item.state = model.isNorthUp ? .on : .off

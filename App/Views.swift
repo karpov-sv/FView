@@ -8,32 +8,30 @@ struct SidebarView: View {
     @State private var dropIndex: Int?
 
     var body: some View {
+        let group = Set(model.group)
         List(selection: selection) {
             // A file alone goes without its name
             let isAlone = model.files.count == 1
             ForEach(Array(model.files.enumerated()), id: \.element.id) { number, file in
                 Group {
                     if !isAlone, file.listed.count == 1, let hdu = file.listed.first {
-                        row(hdu, of: file, title: model.title(of: file)).padding(.leading, 16).overlay(alignment: .top) { dropLine(number) }
+                        row(hdu, of: file, title: model.title(of: file), group).padding(.leading, 16).overlay(alignment: .top) { dropLine(number) }
                     } else {
                         // Not a DisclosureGroup, which adds its rows too late for the selected one to be highlighted
-                        if !isAlone { FileRow(file: file, model: model, title: model.title(of: file)).overlay(alignment: .top) { dropLine(number) } }
+                        if !isAlone { FileRow(file: file, model: model, title: model.title(of: file)).contextMenu { menu(file) }.overlay(alignment: .top) { dropLine(number) } }
                         if isAlone || file.isExpanded {
                             ForEach(file.listed, id: \.index) { hdu in
-                                row(hdu, of: file, title: file.title(of: hdu)).padding(.leading, isAlone ? 0 : 18)
+                                row(hdu, of: file, title: file.title(of: hdu), group).padding(.leading, isAlone ? 0 : 18)
                                     .overlay(alignment: .top) { if isAlone, hdu.index == file.listed.first?.index { dropLine(number) } }
                             }
                         }
                     }
                 }
-                .contextMenu {
-                    if !isAlone { Button("Move to New Window") { model.moveToNewWindow?(file, nil) } }
-                    Button("Close File") { model.close?(file) }
-                }
             }
             if dropIndex == model.files.count { dropLine(model.files.count) }
         }
         .onDrop(of: [.fileURL, FileDrag.type], delegate: FileDrop(model: model, index: $dropIndex))
+        .safeAreaInset(edge: .top, spacing: 0) { if BlinkBar.isNeeded(model) { BlinkBar(viewer: model) } }
         .safeAreaInset(edge: .bottom) {
             if let problem = model.current.problem {
                 Label(problem, systemImage: "exclamationmark.triangle").font(.caption).padding(8)
@@ -69,7 +67,36 @@ struct SidebarView: View {
         if dropIndex == index { Capsule().fill(Color.accentColor).frame(height: 2).offset(y: -3).allowsHitTesting(false) }
     }
 
-    private func row(_ hdu: FITSHDU, of file: OpenFile, title: String) -> some View {
+    @ViewBuilder private func menu(_ file: OpenFile) -> some View {
+        if model.files.count > 1 { Button("Move to New Window") { model.moveToNewWindow?(file, nil) } }
+        Button("Close File") { model.close?(file) }
+    }
+
+    private func row(_ hdu: FITSHDU, of file: OpenFile, title: String, _ group: Set<HDUReference>) -> some View {
+        let reference = file.reference(hdu.index), isImage = hdu.isImage && model.image != nil
+        let isGroupable = isImage && (reference != model.selection || !group.isEmpty)
+        return HStack(spacing: 4) {
+            label(hdu, of: file, title: title)
+            // Always has its place, for the name not to be shortened in another way when selected
+            if hdu.isImage {
+                GroupMark(isIn: group.contains(reference)) { model.toggleInGroup(reference) }
+                    .opacity(isGroupable ? 1 : 0).disabled(!isGroupable)
+            }
+        }
+        .contextMenu {
+            if isImage {
+                if isGroupable {
+                    Button(group.contains(reference) ? "Remove from Group" : "Group with the Selected Image") { model.toggleInGroup(reference) }
+                }
+                if model.groups.isManual(reference) { Button("Group Automatically") { model.resetGroup(reference) } }
+                if isGroupable || model.groups.isManual(reference) { Divider() }
+            }
+            menu(file)
+        }
+        .tag(reference)
+    }
+
+    private func label(_ hdu: FITSHDU, of file: OpenFile, title: String) -> some View {
         Label {
             VStack(alignment: .leading) {
                 Text(title).lineLimit(1).truncationMode(.middle)
@@ -81,7 +108,24 @@ struct SidebarView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .overlay { FileHandle(file: file, model: model) }
         .help(model.files.count == 1 ? "\(file.name(of: hdu))\n\(hdu.summary)" : "\(file.name)\n\(file.name(of: hdu))\n\(hdu.summary)")
-        .tag(file.reference(hdu.index))
+    }
+}
+
+/// Whether an image is in the group of the selected one. Those that are not have it under the pointer only.
+private struct GroupMark: View {
+    let isIn: Bool
+    let action: () -> Void
+    @State private var isOver = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: isIn ? "circle.fill" : "circle").font(.system(size: 8)).foregroundStyle(.secondary)
+                .opacity(isIn || isOver ? 1 : 0).frame(width: 16, height: 24).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { isOver = $0 }
+        .help(isIn ? "In the group of the selected image. Click to remove it" : "Click to group it with the selected image")
+        .accessibilityLabel(isIn ? "Remove from Group" : "Group with the Selected Image")
     }
 }
 
@@ -116,9 +160,10 @@ struct ContentView: View {
 
     var body: some View {
         if let spectrum = model.spectrum, !model.showsData {
-            SpectrumPane(viewer: model, model: spectrum).id(model.selection)
+            SpectrumPane(viewer: model, model: spectrum).id(ObjectIdentifier(spectrum))
         } else if let image = model.image {
-            ImagePane(viewer: model, model: image).id(ObjectIdentifier(image))
+            // The same view for all the images, for them to be blinked
+            ImagePane(viewer: model, model: image)
         } else if let table = model.table {
             TablePane(viewer: model, model: table).id(ObjectIdentifier(table))
         } else if model.isLoading {
@@ -157,7 +202,7 @@ struct ImagePane: View {
             if let spectral = model.spectral, spectral.isHorizontal { WavelengthAxis(model: model, axis: spectral.axis, isVertical: false) }
             if model.cut != nil, !model.isPlotDetached {
                 Divider().overlay { plotResizer }
-                ProfilePane(viewer: viewer, model: model).frame(height: plotHeight)
+                ProfilePane(viewer: viewer, model: model).id(model.id).frame(height: plotHeight)
             }
             Divider()
             HStack {
@@ -167,6 +212,10 @@ struct ImagePane: View {
                 if model.isSaving {
                     ProgressView().controlSize(.small)
                     Text("Saving")
+                }
+                if !viewer.isMatched(model) {
+                    Text("Matched by pixels").foregroundStyle(.secondary)
+                        .help("This image, or the one to match, has no coordinates on the sky that would be good enough")
                 }
                 if model.overview != nil, let problem = model.problem {
                     Label(problem, systemImage: "exclamationmark.triangle")
@@ -223,6 +272,7 @@ struct ImagePane: View {
                     }
                     .toggleStyle(.button)
                 }
+                MatchMenu(viewer: viewer)
                 CatalogueMenu(viewer: viewer)
                 Spacer(minLength: 0)
             }

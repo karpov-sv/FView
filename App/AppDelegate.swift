@@ -68,6 +68,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
 
     @objc func saveImage(_ sender: Any?) {
         guard let window, let image = viewer?.image, let canvas else { return }
+        viewer?.isBlinking = false
         SavePanel.save(image, from: canvas, name: fileName, over: window)
     }
 
@@ -137,6 +138,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         let catalogues = item("Mark Catalogue", nil)
         catalogues.submenu = NSMenu(title: "Mark Catalogue")
         catalogues.submenu?.delegate = self
+        let matching = item("Match Images", nil)
+        matching.submenu = NSMenu(title: "Match Images")
+        for way in Matching.allCases {
+            let choice = item(way.title, #selector(DocumentWindowController.matchImages(_:)))
+            choice.representedObject = way
+            matching.submenu?.addItem(choice)
+        }
         add("View", [
             item("Zoom In", #selector(DocumentWindowController.zoomImageIn(_:)), "+"),
             item("Zoom Out", #selector(DocumentWindowController.zoomImageOut(_:)), "-"),
@@ -147,6 +155,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             item("Show Coordinate Grid", #selector(DocumentWindowController.toggleSkyGrid(_:)), "g", [.command, .option]),
             item("Show North and East", #selector(DocumentWindowController.toggleCompass(_:)), "n", [.command, .option]),
             catalogues,
+            .separator(),
+            matching,
+            item("Blink Images", #selector(DocumentWindowController.toggleBlinking(_:)), "b"),
+            item("Next Image", #selector(DocumentWindowController.showNextImage(_:)), "]"),
+            item("Previous Image", #selector(DocumentWindowController.showPreviousImage(_:)), "["),
             .separator(),
             item("Toggle Sidebar", #selector(NSSplitViewController.toggleSidebar(_:)), "s", [.command, .control]),
             item("Toggle Header", #selector(NSSplitViewController.toggleInspector(_:)), "i", [.command, .option]),
