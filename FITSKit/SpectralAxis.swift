@@ -1,10 +1,10 @@
 import Foundation
 
 /// World coordinates along one image axis, as its header gives them.
-struct SpectralAxis {
+public struct SpectralAxis: Sendable {
     private enum Scale { case linear, log10, naturalLog }
 
-    let name: String?
+    public let name: String?
     let unit: String?
     /// Whether the axis is one of wavelength, frequency, energy or velocity.
     let isSpectral: Bool
@@ -68,7 +68,29 @@ struct SpectralAxis {
             || ((type.isEmpty || type == "LINEAR") && crval > 900 && crval < 60_000 && abs(delta) < 100)
     }
 
-    func pixel(value: Double) -> Double {
+    /// Of a two-dimensional spectrum, which is shown as an image, and whether it goes along its rows. Nil for other images.
+    /// The other axis is that along the slit, if the header has more for it than numbers of pixels.
+    /// - Parameter primary: The first HDU of the file, whose axis is also that of the errors or the mask next to it.
+    public static func ofImage(_ hdu: FITSHDU, primary: FITSHDU?) -> (axis: SpectralAxis, isHorizontal: Bool, slit: SpectralAxis?)? {
+        guard case .image(let axes, _) = hdu.content, axes.count >= 2 else { return nil }
+        var header = hdu.header
+        if (1...2).allSatisfy({ header.string("CTYPE\($0)") == nil && header.string("CRVAL\($0)") == nil }), let primary, case .image(let others, _) = primary.content,
+           !primary.hasData || others.prefix(2) == axes.prefix(2) { header = primary.header }
+        // Only as the header says, for a bare number not to make a spectrum of any image
+        for number in 1...2 where axes[number - 1] >= 100 {
+            guard let axis = SpectralAxis(header, axis: number), axis.isExplicit else { continue }
+            let other = SpectralAxis(header, axis: 3 - number)
+            return (axis, number == 1, ["", "LINEAR", "PIXEL"].contains(other?.name?.uppercased() ?? "") ? nil : other)
+        }
+        return nil
+    }
+
+    /// The unit of the values, or the likely one.
+    public var unitName: String? { unit.map(Units.pretty) ?? (quantity == "Wavelength" ? Units.guess([value(pixel: 1)]) : nil) }
+
+    public var title: String { quantity + (unitName.map { ", " + $0 } ?? "") }
+
+    public func pixel(value: Double) -> Double {
         switch scale {
         case .linear: return pixel + (value - reference) / step
         case .log10: return pixel + (Foundation.log10(value) - reference) / step
@@ -76,7 +98,8 @@ struct SpectralAxis {
         }
     }
 
-    func value(pixel position: Double) -> Double {
+    /// At a position where the centre of the first pixel is 1.
+    public func value(pixel position: Double) -> Double {
         let offset = (position - pixel) * step
         switch scale {
         case .linear: return reference + offset

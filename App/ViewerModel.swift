@@ -156,7 +156,7 @@ final class ViewerModel: Identifiable {
             image = window.image
             table = window.table
         } else if hdu.isImage {
-            image = ImageModel(hdu: hdu, reader: reader, display: display)
+            image = ImageModel(hdu: hdu, primary: hdus.first, reader: reader, display: display)
         } else if case .table(let rows, let columns) = hdu.content {
             table = TableModel(hdu: hdu, rowCount: rows, columns: columns, reader: reader, selection: rowSelection(of: hdu))
         }

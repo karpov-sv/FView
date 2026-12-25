@@ -444,6 +444,8 @@ final class ImageCanvas: MTKView {
         let zoom = Double(scale * backing)
         if model.zoom != zoom { model.zoom = zoom }
         let low = imagePoint(.zero), high = imagePoint(CGPoint(x: bounds.maxX, y: bounds.maxY))
+        let sight = CGRect(x: low.x, y: low.y, width: high.x - low.x, height: high.y - low.y)
+        if model.sight != sight { model.sight = sight }
         func range(_ low: CGFloat, _ high: CGFloat, _ length: Int) -> Range<Int> {
             let first = min(max(Int(low.rounded(.down)), 0), length - 1)
             return first..<min(max(Int(high.rounded(.up)), first + 1), length)

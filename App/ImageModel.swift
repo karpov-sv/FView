@@ -51,6 +51,8 @@ final class ImageModel {
     let hdu: FITSHDU
     let width, height, planeCount: Int
     let sky: SkyCoordinates?
+    /// Of a two-dimensional spectrum.
+    let spectral: (axis: SpectralAxis, isHorizontal: Bool, slit: SpectralAxis?)?
     private let bitpix: Int
     let reader: FileReader
 
@@ -90,6 +92,8 @@ final class ImageModel {
     var unit: String? { hdu.header.string("BUNIT") }
 
     private(set) var readout = ""
+    /// What the view covers, in pixels of the image, and past its sides if there is place for that.
+    var sight = CGRect.zero
     /// What is in sight, in pixels of the image.
     @ObservationIgnored var visible: Region? {
         didSet { if display.isLocal, visible != oldValue { updateLocalCuts(after: .milliseconds(150)) } }
@@ -106,7 +110,8 @@ final class ImageModel {
     @ObservationIgnored private var isReadingPixel = false
     @ObservationIgnored private var isReadingProfile = false
 
-    init(hdu: FITSHDU, reader: FileReader, display: DisplaySettings) {
+    /// - Parameter primary: The first HDU of the file.
+    init(hdu: FITSHDU, primary: FITSHDU?, reader: FileReader, display: DisplaySettings) {
         guard case .image(let axes, let bitpix) = hdu.content else { fatalError("Not an image") }
         self.hdu = hdu
         self.reader = reader
@@ -121,6 +126,7 @@ final class ImageModel {
         planeCount = planes
         plane = planes / 2
         sky = SkyCoordinates(hdu.header)
+        spectral = sky == nil ? SpectralAxis.ofImage(hdu, primary: primary) : nil
         load()
     }
 
@@ -343,6 +349,11 @@ final class ImageModel {
         // FITS has the centre of the first pixel at 1
         var parts = ["x \(Int(at.x) + 1)  y \(Int(at.y) + 1)"]
         if let text = sky?.text(x: at.x + 0.5, y: at.y + 0.5) { parts.append(text) }
+        if let spectral {
+            let axis = spectral.axis, value = axis.value(pixel: (spectral.isHorizontal ? at.x : at.y) + 0.5)
+            parts.append(String(format: "%.7g", value) + (axis.unitName.map { " " + $0 } ?? ""))
+            if let slit = spectral.slit, let name = slit.name { parts.append(name + String(format: " %.4g", slit.value(pixel: (spectral.isHorizontal ? at.y : at.x) + 0.5))) }
+        }
         if let value {
             parts.append("= " + text(of: value) + (unit.map { " " + $0 } ?? ""))
         }

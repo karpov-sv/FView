@@ -54,17 +54,21 @@ struct ImagePane: View {
         VStack(spacing: 0) {
             controls.padding(8)
             Divider()
-            ImageCanvasView(viewer: viewer, model: model)
-                .overlay {
-                    if model.overview == nil {
-                        if let problem = model.problem {
-                            ContentUnavailableView("Cannot Read the Image", systemImage: "exclamationmark.triangle", description: Text(problem))
-                        } else {
-                            ProgressView()
+            HStack(spacing: 0) {
+                if let spectral = model.spectral, !spectral.isHorizontal { WavelengthAxis(model: model, axis: spectral.axis, isVertical: true) }
+                ImageCanvasView(viewer: viewer, model: model)
+                    .overlay {
+                        if model.overview == nil {
+                            if let problem = model.problem {
+                                ContentUnavailableView("Cannot Read the Image", systemImage: "exclamationmark.triangle", description: Text(problem))
+                            } else {
+                                ProgressView()
+                            }
                         }
                     }
-                }
-                .frame(minHeight: 100)
+                    .frame(minHeight: 100)
+            }
+            if let spectral = model.spectral, spectral.isHorizontal { WavelengthAxis(model: model, axis: spectral.axis, isVertical: false) }
             if model.cut != nil, !model.isPlotDetached {
                 Divider().overlay { plotResizer }
                 ProfilePane(viewer: viewer, model: model).frame(height: plotHeight)

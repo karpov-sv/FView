@@ -312,6 +312,35 @@ final class Tests: XCTestCase {
         }
     }
 
+    func testTwoDimensionalSpectra() throws {
+        let pixels = [Double](repeating: 1, count: 12_000)
+        let wave = ["CTYPE1  = 'wave'", "CRVAL1  = 3317.0", "CDELT1  = 1.2", "CRPIX1  = 1.0", "CTYPE2  = 'Y'", "CRVAL2  = 0.0", "CDELT2  = 0.5", "CRPIX2  = 51.0"]
+        let url = try write {
+            self.image($0, [120, 100], pixels, wave, &$1)
+            self.image($0, [120, 100], pixels, ["EXTNAME = 'ERR'"], &$1)
+            self.image($0, [100, 120], pixels, ["EXTNAME = 'OTHER'"], &$1)
+            self.image($0, [100, 120], pixels, ["CTYPE2  = 'WAVE'", "CRVAL2  = 1.5", "CDELT2  = -0.001", "CUNIT2  = 'um'"], &$1)
+            self.image($0, [120, 100], pixels, ["CRVAL1  = 4000.0", "CDELT1  = 1.0"], &$1)
+        }
+        let file = try FITSFile(url: url), found = file.hdus.map { SpectralAxis.ofImage($0, primary: file.hdus[0]) }
+        let axis = try XCTUnwrap(found[0])
+        XCTAssertTrue(axis.isHorizontal)
+        XCTAssertEqual(axis.axis.title, "Wavelength, Å")
+        XCTAssertEqual(axis.axis.value(pixel: 11), 3329, accuracy: 1e-9)
+        // The errors have the size of the spectrum
+        XCTAssertEqual(found[1]?.axis.value(pixel: 11) ?? 0, 3329, accuracy: 1e-9)
+        XCTAssertEqual(found[1]?.slit?.value(pixel: 53) ?? 0, 1, accuracy: 1e-9)
+        XCTAssertNil(found[2])
+        let vertical = try XCTUnwrap(found[3])
+        XCTAssertFalse(vertical.isHorizontal)
+        XCTAssertNil(vertical.slit)
+        XCTAssertEqual(vertical.axis.title, "Wavelength, µm")
+        // It may be anything
+        XCTAssertNil(found[4])
+        // It is still an image
+        XCTAssertNil(file.plot(for: file.hdus[0]))
+    }
+
     func testImagesAreNotSpectra() throws {
         let url = try write { self.image($0, [100, 100], (0..<10_000).map(Double.init), ["CTYPE1  = 'RA---TAN'", "CRVAL1  = 10.0", "CDELT1  = 0.1"], &$1) }
         XCTAssertNil(try plot(url))
