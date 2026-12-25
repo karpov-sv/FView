@@ -1,0 +1,59 @@
+import AppKit
+import FITSKit
+import ImageIO
+import UniformTypeIdentifiers
+
+/// Pictures of images, to be saved.
+enum ImagePicture {
+    /// The largest texture that all the GPUs have, and what still fits into the memory together with everything else.
+    private static let mostSide = 16_384, mostPixels = 100_000_000
+    /// Pixels of the image read at a time.
+    private static let pixelsRead = 16_000_000
+
+    /// How many pixels the picture of a whole image has, and how many of the image go into one of them.
+    static func size(width: Int, height: Int) -> (width: Int, height: Int, binning: Int) {
+        var binning = 1
+        func reduced(_ length: Int) -> Int { (length + binning - 1) / binning }
+        while max(reduced(width), reduced(height)) > mostSide || reduced(width) * reduced(height) > mostPixels { binning += 1 }
+        return (reduced(width), reduced(height), binning)
+    }
+
+    /// The whole plane as it is shown now, without the marks. Undefined pixels are transparent.
+    @MainActor
+    static func whole(_ model: ImageModel) async throws -> CGImage {
+        guard let renderer = ImageRenderer.shared else { throw CocoaError(.fileWriteUnknown) }
+        let (width, height, binning) = size(width: model.width, height: model.height)
+        let hdu = model.hdu, plane = model.plane, cuts = model.cuts, display = model.display
+        let rows = min(height, 256, max(1, pixelsRead / (model.width * binning)))
+        // Written as the parts come, from the bottom, which is the end of it
+        let data = NSMutableData(length: width * height * 4)!
+        for first in stride(from: 0, to: height, by: rows) {
+            let count = min(rows, height - first)
+            let pixels = try await model.reader.read {
+                try $0.readTile(hdu, plane: plane, x: 0, y: first * binning, width: width, height: count, binning: binning, pixelBudget: .max)
+            }
+            guard let texture = renderer.texture(pixels, width: width, height: count) else { throw CocoaError(.fileWriteUnknown) }
+            let quad = ImageRenderer.Quad(texture: texture, from: [-1, -1], to: [1, 1], span: [Float(width), Float(count)], footprint: 1)
+            guard renderer.draw([quad], cuts: cuts, display: display, backdrop: .none, width: width, height: count,
+                                into: data.mutableBytes + (height - first - count) * width * 4) else { throw CocoaError(.fileWriteUnknown) }
+        }
+        guard let image = image(data, width: width, height: height) else { throw CocoaError(.fileWriteUnknown) }
+        return image
+    }
+
+    /// Of what the renderer has made.
+    static func image(_ data: NSData, width: Int, height: Int) -> CGImage? {
+        guard let provider = CGDataProvider(data: data), let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+        let format = CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+        return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4, space: space, bitmapInfo: format,
+                       provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
+    }
+
+    static func write(_ image: CGImage, to url: URL) throws {
+        let data = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil) else { throw CocoaError(.fileWriteUnknown) }
+        CGImageDestinationAddImage(destination, image, nil)
+        guard CGImageDestinationFinalize(destination) else { throw CocoaError(.fileWriteUnknown) }
+        try data.write(to: url, options: .atomic)
+    }
+}

@@ -177,6 +177,7 @@ final class ColumnPlotModel {
             for (i, part) in parts.enumerated() where i < data.series.count {
                 // The same for all that is of a band
                 data.series[i].colour = bands.firstIndex(of: part.band).map { Self.colour(of: part.band, $0) } ?? .controlAccentColor
+                data.series[i].name = part.band
                 data.series[i].symbol = part.kind == .detection ? .disc : part.kind == .forced ? .circle : .limit
             }
             data.legend = bands.enumerated().map { ($1, Self.colour(of: $1, $0)) }

@@ -42,9 +42,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         SavePanel.save(plot, name: document.displayName, over: window)
     }
 
+    @objc func saveImage(_ sender: Any?) {
+        guard let window, let document, let image = document.viewer?.image, let canvas else { return }
+        SavePanel.save(image, from: canvas, name: document.displayName, over: window)
+    }
+
+    /// The one with an image in it now, if there is one.
+    private var canvas: ImageCanvas? { document?.viewer?.canvas.flatMap { $0.window == nil ? nil : $0 } }
+
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {
         case #selector(saveTable(_:)): return document?.viewer?.table != nil && window?.attachedSheet == nil
+        case #selector(saveImage(_:)): return document?.viewer?.image?.overview != nil && canvas?.window == window && window?.attachedSheet == nil
         case #selector(savePlot(_:)): return window.map { PlotView.first(in: $0) != nil && $0.attachedSheet == nil } ?? false
         default: return true
         }
@@ -86,6 +95,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             .separator(),
             item("Close", #selector(NSWindow.performClose(_:)), "w"),
             .separator(),
+            item("Save Image…", #selector(saveImage(_:)), "s", [.command, .option]),
             item("Save Table…", #selector(saveTable(_:)), "s"),
             item("Save Plot…", #selector(savePlot(_:)), "s", [.command, .shift]),
         ])

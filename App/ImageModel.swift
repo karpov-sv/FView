@@ -1,3 +1,4 @@
+import CoreGraphics
 import FITSKit
 import Foundation
 import Observation
@@ -210,6 +211,23 @@ final class ImageModel {
         guard let sky, let x = sky.separation(from: point, to: CGPoint(x: point.x + 1, y: point.y)),
               let y = sky.separation(from: point, to: CGPoint(x: point.x, y: point.y + 1)) else { return nil }
         return (x * y).squareRoot()
+    }
+
+    // MARK: Saving
+
+    /// Whether a picture of it is being made, which may take a while.
+    private(set) var isSaving = false
+
+    /// Saves the whole image, or what there is of it in the window.
+    func save(to url: URL, from canvas: ImageCanvas?) async throws {
+        isSaving = true
+        defer { isSaving = false }
+        let image: CGImage
+        if let canvas {
+            guard let picture = await canvas.picture() else { throw CocoaError(.fileWriteUnknown) }
+            image = picture
+        } else { image = try await ImagePicture.whole(self) }
+        try await Task.detached { try ImagePicture.write(image, to: url) }.value
     }
 
     // MARK: Readout

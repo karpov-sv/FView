@@ -53,7 +53,7 @@ Crowded points of a table are coloured by their density (`FITSKit/PointDensity.s
 
 `TableModel` reads the text of the cells in blocks as the `NSTableView` asks for them, whatever the number of rows; sorting and filtering make a list of the rows to show, which `ColumnPlotModel` plots too. Filters are expressions for the parser of CFITSIO, which takes 64-bit integers as floating point: `FITSFile.rows` does those by itself. Integers never go through floating point, for the long identifiers of catalogues to stay exact.
 
-Tables are saved by `FITSFile.save` (`FITSKit/Export.swift`): to FITS as the bytes of the rows, with their lists moved in the heap, and to CSV as values. Plots are saved by `PlotView.picture`, which draws a copy of the view; what is outside the view, as the names of the bands, comes from `PlotData.legend`.
+Tables are saved by `FITSFile.save` (`FITSKit/Export.swift`): to FITS as the bytes of the rows, with their lists moved in the heap, and to CSV as values. Plots are saved by `PlotView.picture`, which draws a copy of the view; what is outside the view, as the names of the bands, comes from `PlotData.legend`. Pictures of images are drawn by `ImageRenderer` into memory: `ImageCanvas.picture` has what is in the window, `ImagePicture.whole` the whole plane, by bands of rows.
 
 The shader is compiled from a string at launch, because Xcode needs a separately downloaded toolchain for `.metal` files. Its `Uniforms` and `stretch` numbers have to match the Swift struct and the order of `DisplayStretch`.
 

@@ -28,6 +28,13 @@ struct Backdrop {
     /// Between the lines, in pixels of the screen.
     let period: Float
 
+    /// Nothing at all, where that is transparent.
+    static let none = Backdrop(background: .zero, hatching: .zero, period: 16)
+
+    private init(background: SIMD4<Float>, hatching: SIMD4<Float>, period: Float) {
+        (self.background, self.hatching, self.period) = (background, hatching, period)
+    }
+
     init(for view: NSView) {
         var colours: [SIMD4<Float>] = []
         view.effectiveAppearance.performAsCurrentDrawingAppearance {
@@ -130,9 +137,42 @@ final class ImageRenderer {
     @MainActor
     func draw(_ quads: [Quad], marks: [Marks] = [], cuts: (low: Double, high: Double), display: DisplaySettings, backdrop: Backdrop,
               pass: MTLRenderPassDescriptor, drawable: MTLDrawable) {
+        guard let buffer = queue.makeCommandBuffer() else { return }
+        encode(quads, marks, cuts, display, backdrop, pass, buffer)
+        buffer.present(drawable)
+        buffer.commit()
+    }
+
+    /// Draws into the memory: rows from the top, four bytes for a pixel, blue first.
+    @MainActor
+    func draw(_ quads: [Quad], marks: [Marks] = [], cuts: (low: Double, high: Double), display: DisplaySettings, backdrop: Backdrop,
+              width: Int, height: Int, into bytes: UnsafeMutableRawPointer) -> Bool {
+        let format = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: width, height: height, mipmapped: false)
+        format.usage = .renderTarget
+        format.storageMode = device.hasUnifiedMemory ? .shared : .managed
+        guard let target = device.makeTexture(descriptor: format), let buffer = queue.makeCommandBuffer() else { return false }
+        let pass = MTLRenderPassDescriptor()
+        pass.colorAttachments[0].texture = target
+        pass.colorAttachments[0].loadAction = .clear
+        pass.colorAttachments[0].storeAction = .store
+        encode(quads, marks, cuts, display, backdrop, pass, buffer)
+        if format.storageMode == .managed, let encoder = buffer.makeBlitCommandEncoder() {
+            encoder.synchronize(resource: target)
+            encoder.endEncoding()
+        }
+        buffer.commit()
+        buffer.waitUntilCompleted()
+        guard buffer.status == .completed else { return false }
+        target.getBytes(bytes, bytesPerRow: width * 4, from: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0)
+        return true
+    }
+
+    @MainActor
+    private func encode(_ quads: [Quad], _ marks: [Marks], _ cuts: (low: Double, high: Double), _ display: DisplaySettings, _ backdrop: Backdrop,
+                        _ pass: MTLRenderPassDescriptor, _ buffer: MTLCommandBuffer) {
         let clear = SIMD4<Double>(backdrop.background)
-        pass.colorAttachments[0].clearColor = MTLClearColor(red: clear.x, green: clear.y, blue: clear.z, alpha: 1)
-        guard let buffer = queue.makeCommandBuffer(), let encoder = buffer.makeRenderCommandEncoder(descriptor: pass) else { return }
+        pass.colorAttachments[0].clearColor = MTLClearColor(red: clear.x, green: clear.y, blue: clear.z, alpha: clear.w)
+        guard let encoder = buffer.makeRenderCommandEncoder(descriptor: pass) else { return }
         encoder.setRenderPipelineState(pipeline)
         encoder.setFragmentTexture(colormaps[display.colormap], index: 1)
         for quad in quads {
@@ -155,8 +195,6 @@ final class ImageRenderer {
             encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: marks.count)
         }
         encoder.endEncoding()
-        buffer.present(drawable)
-        buffer.commit()
     }
 
     private static let source = """

@@ -73,6 +73,10 @@ struct ImagePane: View {
                 Text(model.readout).textSelection(.enabled).layoutPriority(1)
                 if let catalogue = viewer.catalogue { CatalogueReadout(model: catalogue).padding(.leading, 8) }
                 Spacer()
+                if model.isSaving {
+                    ProgressView().controlSize(.small)
+                    Text("Saving")
+                }
                 if model.overview != nil, let problem = model.problem {
                     Label(problem, systemImage: "exclamationmark.triangle")
                 }

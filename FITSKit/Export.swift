@@ -6,6 +6,20 @@ public enum TableFormat: String, CaseIterable, Sendable {
     case fits, csv
 }
 
+/// Text with commas between the values.
+public enum CSV {
+    public static func text(_ rows: [[String]]) -> String { rows.map { $0.map(quoted).joined(separator: ",") + "\n" }.joined() }
+
+    /// With no more digits than the value has, which may be one of 32 bits. Empty for undefined ones.
+    public static func text(_ value: Double) -> String { value.isNaN ? "" : Double(Float(value)) == value ? "\(Float(value))" : "\(value)" }
+
+    static func quoted(_ text: String) -> String {
+        // By bytes, as a line end of two characters is a single one in Swift
+        guard text.utf8.contains(where: { [44, 34, 10, 13].contains($0) }) || text.first == " " || text.last == " " else { return text }
+        return "\"" + text.replacing("\"", with: "\"\"") + "\""
+    }
+}
+
 extension FITSFile {
     /// Rows, or bytes, to take at a time.
     private static let rowsTaken = 10_000, bytesTaken = 1 << 23
@@ -165,7 +179,7 @@ extension FITSFile {
         defer { try? file.close() }
         let columns = columns.filter { !(isConverted && $0.isBinary) }
         guard !columns.isEmpty else { throw FITSError("There is nothing in the table to be written as text") }
-        try file.write(contentsOf: Data((columns.map { Self.quoted($0.name) }.joined(separator: ",") + "\n").utf8))
+        try file.write(contentsOf: Data(CSV.text([columns.map(\.name)]).utf8))
         var done = 0
         while done < rows.count {
             let part = rows[done..<min(done + Self.rowsTaken, rows.count)], runs = Self.runs(part)
@@ -183,12 +197,6 @@ extension FITSFile {
         }
     }
 
-    private static func quoted(_ text: String) -> String {
-        // By bytes, as a line end of two characters is a single one in Swift
-        guard text.utf8.contains(where: { [44, 34, 10, 13].contains($0) }) || text.first == " " || text.last == " " else { return text }
-        return "\"" + text.replacing("\"", with: "\"\"") + "\""
-    }
-
     private static func quotedInList(_ text: String) -> String {
         // Undefined ones are kept as empty
         text.isEmpty ? "null" : (try? JSONEncoder().encode(text)).map { String(decoding: $0, as: UTF8.self) } ?? "null"
@@ -198,7 +206,7 @@ extension FITSFile {
         if column.isTextList {
             return rows.map { row in
                 let texts = readTexts(column, of: hdu, row: row)
-                return texts.isEmpty ? "" : Self.quoted("[" + texts.map(Self.quotedInList).joined(separator: ", ") + "]")
+                return texts.isEmpty ? "" : CSV.quoted("[" + texts.map(Self.quotedInList).joined(separator: ", ") + "]")
             }
         }
         if column.isScalar { return try elements(column, of: hdu, row: rows.lowerBound, count: rows.count, isList: false) }
@@ -208,7 +216,7 @@ extension FITSFile {
                 // They come by eight
                 return String((0..<((count + 7) / 8)).map { elementText(column, row: row, element: $0) }.joined().prefix(count))
             }
-            return count == 0 ? "" : Self.quoted("[" + (try elements(column, of: hdu, row: row, count: count, isList: true)).joined(separator: ", ") + "]")
+            return count == 0 ? "" : CSV.quoted("[" + (try elements(column, of: hdu, row: row, count: count, isList: true)).joined(separator: ", ") + "]")
         }
     }
 
@@ -227,7 +235,7 @@ extension FITSFile {
             let text = elementText(column, row: isList ? row : row + i, element: isList ? i : 0, undefined: mark)
             if text == mark { return undefined }
             if type == TLOGICAL { return text == "T" ? "true" : "false" }
-            return column.isNumeric ? text : isList ? Self.quotedInList(text) : Self.quoted(text)
+            return column.isNumeric ? text : isList ? Self.quotedInList(text) : CSV.quoted(text)
         }
     }
 }

@@ -1155,6 +1155,11 @@ final class Tests: XCTestCase {
         XCTAssertEqual(try converted.readText(converted.hdus[1], columns: converted.hdus[1].content.columns, rows: [1]), [["1"], ["1.5, 2.5"]])
     }
 
+    func testCSV() {
+        XCTAssertEqual([1, 0.1, Double(Float(0.1)), 2461366.0220370, .nan, -.infinity].map { CSV.text($0) }, ["1.0", "0.1", "0.1", "2461366.022037", "", "-inf"])
+        XCTAssertEqual(CSV.text([["Radius, pixels", "a\r\nb"], ["1", " \""]]), "\"Radius, pixels\",\"a\r\nb\"\n1,\" \"\"\"\n")
+    }
+
     func testFolders() throws {
         func parts(_ name: String, _ meaning: Parquet.Meaning, integers: [Int64] = [], reals: [Double] = [], texts: [String] = [], defined: [UInt8], repeated: [UInt8] = []) throws -> ColumnParts {
             var values = Parquet.Values()

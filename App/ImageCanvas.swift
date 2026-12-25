@@ -594,6 +594,36 @@ final class ImageCanvas: MTKView {
 
     override func draw(_ dirtyRect: NSRect) {
         guard let renderer, let pass = currentRenderPassDescriptor, let drawable = currentDrawable else { return }
+        let (quads, marks) = parts()
+        renderer.draw(quads, marks: marks, cuts: cuts, display: settings, backdrop: Backdrop(for: self), pass: pass, drawable: drawable)
+    }
+
+    /// What there is to be seen of the image, in the pixels of the screen, with the marks and the cuts.
+    func picture() async -> CGImage? {
+        // The tiles of it may still be on their way
+        for _ in 0..<200 where !wanted.isEmpty { try? await Task.sleep(for: .milliseconds(50)) }
+        let width = Int(bounds.width * backing), height = Int(bounds.height * backing), (quads, marks) = parts()
+        guard let renderer, overview != nil, width > 0, height > 0, let data = NSMutableData(length: width * height * 4),
+              renderer.draw(quads, marks: marks, cuts: cuts, display: settings, backdrop: Backdrop(for: self), width: width, height: height, into: data.mutableBytes),
+              let image = ImagePicture.image(data, width: width, height: height),
+              let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: image.colorSpace!,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        if let path = lineLayer.path, let colour = lineLayer.strokeColor {
+            context.scaleBy(x: backing, y: backing)
+            context.setShadow(offset: .zero, blur: 2 * backing, color: NSColor.black.withAlphaComponent(0.8).cgColor)
+            context.setStrokeColor(colour)
+            context.setLineWidth(lineLayer.lineWidth)
+            context.addPath(path)
+            context.strokePath()
+        }
+        // Without what is around the image. Rows of a picture go from the top
+        let low = viewPoint(.zero), high = viewPoint(CGPoint(x: model.width, y: model.height))
+        let part = CGRect(x: low.x * backing, y: CGFloat(height) - high.y * backing, width: (high.x - low.x) * backing, height: (high.y - low.y) * backing)
+        return context.makeImage()?.cropping(to: part.intersection(CGRect(x: 0, y: 0, width: width, height: height)).integral)
+    }
+
+    private func parts() -> ([ImageRenderer.Quad], [ImageRenderer.Marks]) {
         var quads: [ImageRenderer.Quad] = []
         if let overview {
             quads.append(quad(overview, x: 0, y: 0, binning: overviewBinning))
@@ -611,7 +641,7 @@ final class ImageCanvas: MTKView {
         }
         var drawn = marks.map { [rings($0.buffer, $0.count, radius: markRadius, width: min(1.25, markRadius * 0.6), [0.2, 0.85, 1, 1])] } ?? []
         if let selected { drawn.append(rings(selected.buffer, selected.count, radius: markRadius + 2, width: 2.5, [1, 0.75, 0, 1])) }
-        renderer.draw(quads, marks: drawn, cuts: cuts, display: settings, backdrop: Backdrop(for: self), pass: pass, drawable: drawable)
+        return (quads, drawn)
     }
 
     private func quad(_ texture: MTLTexture, x: Int, y: Int, binning: Int) -> ImageRenderer.Quad {

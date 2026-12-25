@@ -21,6 +21,8 @@ struct PlotData {
         var colour: NSColor?
         /// Dimmed, and not taken into account for the range.
         var isFlagged = false
+        /// Where there are several, as the band.
+        var name: String?
         /// Whether the pointer finds the points of it.
         var isReadable = true
     }
@@ -377,6 +379,23 @@ final class PlotView: NSView {
     }
 
     // MARK: Saving
+
+    /// All the points as a table of text, whatever the zoom is, without the curves fitted to them.
+    var values: String {
+        let series = data.series.filter(\.isReadable), isFlagged = series.contains(where: \.isFlagged), hasErrors = series.contains { $0.error != nil }
+        let isNamed = series.contains { $0.name?.isEmpty == false } || series.filter { !$0.isFlagged }.count > 1
+        let hasKinds = series.contains { $0.symbol != .disc }
+        var rows = [(isNamed ? ["series"] : []) + (hasKinds ? ["kind"] : []) + [data.xLabel, data.yLabel]
+            + (hasErrors ? ["error"] : []) + (isFlagged ? ["flagged"] : [])]
+        for (i, one) in series.enumerated() {
+            let kind = one.symbol == .disc ? "detection" : one.symbol == .circle ? "forced" : "limit"
+            let start = (isNamed ? [one.name ?? "\(i + 1)"] : []) + (hasKinds ? [kind] : []), end = isFlagged ? ["\(one.isFlagged)"] : []
+            for k in one.x.indices {
+                rows.append(start + [CSV.text(one.x[k]), CSV.text(one.y[k])] + (hasErrors ? [CSV.text(one.error?[k] ?? .nan)] : []) + end)
+            }
+        }
+        return CSV.text(rows)
+    }
 
     /// The plot as it is shown, in light colours whatever those of the screen are.
     func picture(isPDF: Bool) -> Data? {
