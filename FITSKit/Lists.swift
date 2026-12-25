@@ -26,7 +26,9 @@ extension FITSColumn {
 
     /// The times and the brightness, among the lists that go together with a given one, or among any.
     public static func lightCurve(in columns: [FITSColumn], along other: FITSColumn? = nil) -> (x: FITSColumn, y: FITSColumn)? {
-        let lists = columns.filter { $0.isList && other?.isAlong($0) != false }
+        let all = columns.filter { $0.isList && other?.isAlong($0) != false }
+        // The forced photometry of ZTF is as counted in the images, and makes no light curve by itself
+        let lists = all.filter { !$0.group.hasPrefix("fp_hist") } + all.filter { $0.group.hasPrefix("fp_hist") }
         for first in lists where first.isTime {
             let group = lists.filter(first.isAlong), bright = group.filter(\.isBrightness)
             // Next to that of the observation there may be times of its processing, with longer names
@@ -70,6 +72,24 @@ extension FITSColumn {
             let other = $0.group.lowercased()
             return $0.isList && $0.ownName == ownName && other != own && other.replacing("forced", with: "") == own
         }
+    }
+
+    /// The forced photometry of ZTF, which is in counts, with the zero points that make them magnitudes.
+    struct ForcedCounts {
+        let x, counts, error, zeroPoint: FITSColumn
+    }
+
+    static func forcedCounts(x: FITSColumn, y: FITSColumn, in columns: [FITSColumn]) -> ForcedCounts? {
+        guard y.isList, y.isMagnitude, y.has("magpsf"), !y.isError, y.group.lowercased().hasPrefix("prv_candidate"), x.isAlong(y),
+              let counts = columns.first(where: { $0.isList && $0.ownName == "forcediffimflux" }) else { return nil }
+        func other(_ name: String) -> FITSColumn? { columns.first { $0.isList && $0.isAlong(counts) && $0.ownName == name } }
+        guard let time = other(x.ownName), let error = other("forcediffimfluxunc"), let zeroPoint = other("magzpsci") else { return nil }
+        return ForcedCounts(x: time, counts: counts, error: error, zeroPoint: zeroPoint)
+    }
+
+    /// Whether there is forced photometry to go with these lists.
+    public static func hasForced(x: FITSColumn, y: FITSColumn, in columns: [FITSColumn]) -> Bool {
+        x.forced(in: columns) != nil && y.forced(in: columns) != nil || forcedCounts(x: x, y: y, in: columns) != nil
     }
 
     /// The faintest magnitudes that could be detected: diffmaglim for magpsf.
@@ -146,6 +166,22 @@ extension FITSFile {
         }
     }
 
+    /// The counts are of difference images, each with a zero point of its own. As the guide of the ZTF forced photometry advises,
+    /// what is below three sigma is a limit of five.
+    private func readForced(of hdu: FITSHDU, row: Int, _ forced: FITSColumn.ForcedCounts, columns: [FITSColumn]) throws -> [ListPoint] {
+        let points = try readPoints(of: hdu, row: row, x: forced.x, y: forced.counts, columns: columns, kind: .forced)
+        let errors = try readList(forced.error, of: hdu, row: row), zeroPoints = try readList(forced.zeroPoint, of: hdu, row: row)
+        guard errors.count == points.count, zeroPoints.count == points.count else { return [] }
+        return zip(points, zip(errors, zeroPoints)).compactMap { point, other in
+            let (error, zeroPoint) = other
+            // Those that could not be measured are -99999
+            guard point.y.isFinite, point.y > -99998, error.isFinite, error > 0, zeroPoint.isFinite, zeroPoint > 0 else { return nil }
+            let isDetected = point.y >= 3 * error
+            return ListPoint(x: point.x, y: zeroPoint - 2.5 * log10(isDetected ? point.y : 5 * error), error: isDetected ? 2.5 / log(10) * error / point.y : .nan,
+                             kind: isDetected ? .forced : .limit, band: point.band)
+        }
+    }
+
     /// Two lists of a row against each other, by the bands if there are any.
     ///
     /// For lists of the previous detections of an alert, its own one is added to them. The forced photometry and the limits are
@@ -173,6 +209,9 @@ extension FITSFile {
         }
         if withForced, let forcedX = x.forced(in: columns), let forcedY = y.forced(in: columns) {
             points += try readPoints(of: hdu, row: row, x: forcedX, y: forcedY, columns: columns, kind: .forced)
+        } else if withForced, let forced = FITSColumn.forcedCounts(x: x, y: y, in: columns) {
+            let known = Set(points.filter { $0.kind == .limit }.map(\.x))
+            points += try readForced(of: hdu, row: row, forced, columns: columns).filter { $0.kind == .forced || withLimits && !known.contains($0.x) }
         }
 
         func place(_ band: String) -> Int { band.lowercased().last.flatMap { Array("ugrizy").firstIndex(of: $0) } ?? 6 }

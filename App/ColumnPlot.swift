@@ -32,7 +32,7 @@ final class ColumnPlotModel {
     /// Whether to add to them what else there is.
     var showsForced = true { didSet { if showsForced != oldValue { load() } } }
     var showsLimits = true { didSet { if showsLimits != oldValue { load() } } }
-    var hasForced: Bool { isOfLists && columns[x].forced(in: columns) != nil && columns[y].forced(in: columns) != nil }
+    var hasForced: Bool { isOfLists && FITSColumn.hasForced(x: columns[x], y: columns[y], in: columns) }
     var hasLimits: Bool { isOfLists && columns[y].limits(in: columns) != nil }
     private(set) var bands: [String] = []
     var isInverted: Bool

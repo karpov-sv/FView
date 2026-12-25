@@ -1129,6 +1129,31 @@ final class Tests: XCTestCase {
         XCTAssertNil(columns[1].limits(in: columns))
     }
 
+    func testForcedCounts() throws {
+        func fields(_ group: String, _ names: String...) -> String { names.map { "<FIELD name='\(group).\($0)' datatype='\($0 == "fid" ? "int" : "double")' arraysize='*'/>" }.joined() }
+        let cells = ["1 2 3 4 5 6", "1 1 2 2 1 1", "100 1000 20 -500 -99999 100", "10 10 10 10 -99999 10", "25 26 26.5 26 26 NaN",
+                     "1 3", "1 2", "20 NaN", "20.5 20.1"]
+        let table = try other("counts.vot", "<VOTABLE><RESOURCE><TABLE>" + fields("fp_hists", "jd", "fid", "forcediffimflux", "forcediffimfluxunc", "magzpsci")
+            + fields("prv_candidates", "jd", "fid", "magpsf", "diffmaglim") + "<DATA><TABLEDATA><TR>" + cells.map { "<TD>\($0)</TD>" }.joined()
+            + "</TR></TABLEDATA></DATA></TABLE></RESOURCE></VOTABLE>")
+        let hdu = try XCTUnwrap(table.file.hdus.last), columns = hdu.content.columns
+        let found = try XCTUnwrap(FITSColumn.lightCurve(in: columns))
+        XCTAssertEqual([found.x.name, found.y.name], ["prv_candidates.jd", "prv_candidates.magpsf"])
+        XCTAssertTrue(FITSColumn.hasForced(x: found.x, y: found.y, in: columns))
+        XCTAssertFalse(FITSColumn.hasForced(x: columns[0], y: columns[2], in: columns))
+        let all = try table.file.plotLists(of: hdu, row: 0, x: found.x, y: found.y, columns: columns, withForced: true, withLimits: true)
+        XCTAssertEqual(all.parts, [.init(kind: .detection, band: "1"), .init(kind: .forced, band: "1"), .init(kind: .limit, band: "2")])
+        // By the zero points of their own
+        XCTAssertEqual(all.plot.series[1].x, [1, 2])
+        XCTAssertEqual(all.plot.series[1].y, [20, 18.5])
+        XCTAssertEqual(try XCTUnwrap(all.plot.series[1].error?[0]), 0.10857, accuracy: 1e-5)
+        // The limit of the alert stays, and is not there twice
+        XCTAssertEqual(all.plot.series[2].x, [3, 4])
+        XCTAssertEqual(all.plot.series[2].y[0], 20.1)
+        XCTAssertEqual(all.plot.series[2].y[1], 26 - 2.5 * log10(50), accuracy: 1e-9)
+        XCTAssertEqual(try table.file.plotLists(of: hdu, row: 0, x: found.x, y: found.y, columns: columns, withForced: true).parts.map(\.kind), [.detection, .detection, .forced])
+    }
+
     func testNamesOfLists() throws {
         func columns(_ names: String...) -> [FITSColumn] {
             names.enumerated().map { FITSColumn(index: $0.offset + 1, name: $0.element, format: "1QD", unit: nil, typeCode: -82, repeatCount: 0) }
