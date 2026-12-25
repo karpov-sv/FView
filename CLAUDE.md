@@ -2,7 +2,7 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-FView is a fast native viewer of FITS files for macOS 14+, in Swift: AppKit windows, SwiftUI panels, Metal for images. It shows images, spectra, light curves and tables, the latter also from VOTables and files of text.
+FView is a fast native viewer of FITS files for macOS 14+, in Swift: AppKit windows, SwiftUI panels, Metal for images. It shows images, spectra, light curves and tables, the latter also from VOTables, Parquet and files of text.
 
 It is fully separate from `../QLFits`, the QuickLook extensions: some of its code was copied here, and nothing is shared.
 
@@ -28,7 +28,7 @@ xcodebuild -project FView.xcodeproj -scheme FView -derivedDataPath build/Derived
 
 `FITSFile` is not thread safe. Once a document is open, it is used only through `FileReader`, which has a serial queue.
 
-Tables of other formats (`FITSKit/OtherFormats.swift`: `TextTable`, `VOTable`) become FITS files in the memory of CFITSIO when opened (`NewTable.swift`), so reading them is the same as for any other. The interface hides the made-up HDUs and headers (`FITSFile.isConverted`, `ViewerModel.listed`). A new format only has to fill `NewColumn`s.
+Tables of other formats (`FITSKit/OtherFormats.swift`: `TextTable`, `VOTable`, `Parquet`) become FITS files in the memory of CFITSIO when opened (`NewTable.swift`), so reading them is the same as for any other. The interface hides the made-up HDUs and headers (`FITSFile.isConverted`, `ViewerModel.listed`). A new format only has to fill `NewColumn`s. Nothing read from a file may be trusted there: a wrong count is a crash in Swift.
 
 How an image gets to the screen:
 

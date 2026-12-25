@@ -15,6 +15,8 @@ struct NewTable {
 final class NewColumn {
     enum Kind { case integer, real, float, logical, text }
 
+    private static let longestText = 10_000
+
     let name: String
     let unit: String?
     let comment: String?
@@ -44,7 +46,16 @@ final class NewColumn {
     func append(_ value: Double) { reals.append(value) }
 
     func append(text bytes: some Sequence<UInt8>) {
+        let start = text.count
         text.append(contentsOf: bytes)
+        // CFITSIO reads nothing from the columns wider than some 32 thousand
+        if text.count - start > Self.longestText {
+            var end = start + Self.longestText
+            // Not in the middle of a character
+            while end > start, text[end] & 0xc0 == 0x80 { end -= 1 }
+            text.removeSubrange(end...)
+            text.append(contentsOf: "...".utf8)
+        }
         ends.append(text.count)
     }
 
@@ -151,6 +162,11 @@ func makeFITS(_ tables: [NewTable]) throws -> UnsafeMutablePointer<fitsfile>? {
         }
         ffrdef(fptr, &status)
         guard count > 0 else { continue }
+        // The cells of a column all take as much as its longest text
+        guard Double(count) * Double(stride) < Double(ProcessInfo.processInfo.physicalMemory) else {
+            ffclos(fptr, &status)
+            throw FITSError("The table is too large to be opened: \(count) rows of \(stride) bytes")
+        }
         var rows = [UInt8](repeating: 0, count: count * stride)
         rows.withUnsafeMutableBytes { rows in
             var offset = 0

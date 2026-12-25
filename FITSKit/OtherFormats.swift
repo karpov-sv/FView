@@ -10,12 +10,15 @@ func readOtherFormat(_ url: URL) throws -> [NewTable]? {
         name.deletePathExtension()
     }
     let isText = ["csv", "tsv", "tab", "txt", "dat", "cat", "asc", "ascii", "ecsv"].contains(type)
-    guard isText || ["vot", "votable", "xml", "parquet", "parq"].contains(type) else { return nil }
+    let isParquet = ["parquet", "parq", "pq"].contains(type)
+    guard isText || isParquet || ["vot", "votable", "xml"].contains(type) else { return nil }
 
     var data = try Data(contentsOf: url, options: .alwaysMapped)
     if isCompressed { data = try decompressed(data) }
     if data.starts(with: Data("SIMPLE  =".utf8)) { return nil }
-    if data.starts(with: Data("PAR1".utf8)) { throw FITSError("Parquet files cannot be opened yet") }
+    if data.starts(with: Data("PAR1".utf8)) {
+        return [try data.withUnsafeBytes { try Parquet.read($0.bindMemory(to: UInt8.self), name: name.lastPathComponent) }]
+    }
     // Of UTF-16, and then of UTF-8
     if data.starts(with: [0xff, 0xfe]) || data.starts(with: [0xfe, 0xff]), let text = String(data: data, encoding: .utf16) { data = Data(text.utf8) }
     if data.starts(with: [0xef, 0xbb, 0xbf]) { data = data.dropFirst(3) }
@@ -27,7 +30,7 @@ func readOtherFormat(_ url: URL) throws -> [NewTable]? {
     return try bytes.withUnsafeBufferPointer { bytes in
         let content = Bytes(rebasing: bytes.dropLast())
         if isXML { return try VOTable.read(content) }
-        guard isText else { throw FITSError("This is not a VOTable") }
+        guard isText else { throw FITSError(isParquet ? "This is not a Parquet file" : "This is not a VOTable") }
         return [try TextTable.read(content, name: name.lastPathComponent, type: type)]
     }
 }

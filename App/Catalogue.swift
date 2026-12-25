@@ -43,7 +43,12 @@ final class CatalogueModel {
     /// Of the image they are over.
     @ObservationIgnored private var sky: SkyCoordinates?
     @ObservationIgnored private var size = (width: 0, height: 0)
-    @ObservationIgnored private var values: [Int: [Double]] = [:]
+    /// What was read: a column, and whether for being text it was taken as right ascensions.
+    private struct Source: Hashable {
+        let column: Int
+        let isRightAscension: Bool
+    }
+    @ObservationIgnored private var values: [Source: [Double]] = [:]
     @ObservationIgnored private var passing: [Bool]?
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var hoveredRow: Int?
@@ -92,7 +97,8 @@ final class CatalogueModel {
             problem = "The image has no coordinates on the sky"
             return
         }
-        let asked = generation, hdu = hdu, kind = kind, sky = sky, size = size, units = (columns[x].unit, columns[y].unit)
+        let asked = generation, hdu = hdu, kind = kind, sky = sky, size = size, units = (columns[x].isText ? nil : columns[x].unit, columns[y].isText ? nil : columns[y].unit)
+        let sources = (x: Source(column: x, isRightAscension: columns[x].isText && isEquatorial), y: Source(column: y, isRightAscension: false))
         isLoading = true
         Task {
             var failure: String?
@@ -108,19 +114,22 @@ final class CatalogueModel {
                 failure = error.localizedDescription
             }
             do {
-                values = values.filter { $0.key == x || $0.key == y }
-                for i in Set([x, y]) where values[i] == nil {
-                    let column = columns[i]
-                    let read = try await reader.read { try $0.readValues(column, of: hdu) }
+                values = values.filter { $0.key == sources.x || $0.key == sources.y }
+                for source in Set([sources.x, sources.y]) where values[source] == nil {
+                    let column = columns[source.column]
+                    let read = try await reader.read {
+                        try column.isText ? $0.readAngles(column, of: hdu, isRightAscension: source.isRightAscension) : $0.readValues(column, of: hdu)
+                    }
                     guard asked == generation else { return }
-                    values[i] = read
+                    values[source] = read
+                    if column.isText, !read.contains(where: \.isFinite) { failure = "There are no angles in \(column.name)" }
                 }
             } catch {
                 failure = "The positions cannot be read"
             }
             guard asked == generation else { return }
             var found: CatalogueMarks?
-            if let xs = values[x], let ys = values[y] {
+            if let xs = values[sources.x], let ys = values[sources.y] {
                 let passing = passing
                 found = await Task.detached {
                     CatalogueMarks(x: xs, y: ys, units: units, kind: kind, passing: passing, sky: sky, width: size.width, height: size.height)
@@ -215,7 +224,7 @@ struct CatalogueMenu: View {
             ForEach(viewer.catalogueSources, id: \.viewer.id) { source in
                 Section(source.title) {
                     ForEach(source.viewer.catalogues, id: \.index) { hdu in
-                        Button(source.viewer.title(of: hdu)) { viewer.mark(hdu, of: source.viewer) }
+                        Button(source.viewer.menuTitle(of: hdu)) { viewer.mark(hdu, of: source.viewer) }
                     }
                 }
             }
@@ -280,7 +289,7 @@ struct CatalogueBar: View {
     private func column(_ title: String, _ selection: Binding<Int?>) -> some View {
         Picker(title, selection: selection) {
             if selection.wrappedValue == nil { Text("–").tag(Int?.none) }
-            ForEach(model.columns.indices.filter { model.columns[$0].isNumber }, id: \.self) { Text(model.columns[$0].name).tag(Int?.some($0)) }
+            ForEach(model.columns.indices.filter { model.columns[$0].isNumber || model.kind == .sky && model.columns[$0].isText }, id: \.self) { Text(model.columns[$0].name).tag(Int?.some($0)) }
         }
         .frame(minWidth: 60, maxWidth: 140)
     }

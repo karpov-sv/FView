@@ -86,6 +86,9 @@ final class ViewerModel: Identifiable {
         isConverted ? self.name(of: hdu) : "\(hdu.index)  \(hdu.name ?? (hdu.isTable ? "Table" : ""))"
     }
 
+    /// In a menu, under the name of the file.
+    func menuTitle(of hdu: FITSHDU) -> String { isConverted && listed.count == 1 ? "Table" : title(of: hdu) }
+
     /// The only table of a file is known by the name of the file.
     func name(of hdu: FITSHDU) -> String {
         isConverted && listed.count == 1 ? name : hdu.name ?? "HDU \(hdu.index)"

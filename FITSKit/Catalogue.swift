@@ -17,7 +17,8 @@ public enum PositionKind: String, CaseIterable, Sendable {
                      ("ALPHAPSF_J2000", "DELTAPSF_J2000"), ("ALPHAPEAK_J2000", "DELTAPEAK_J2000"), ("ALPHAWIN_SKY", "DELTAWIN_SKY"),
                      ("ALPHA_SKY", "DELTA_SKY"), ("XWIN_WORLD", "YWIN_WORLD"), ("X_WORLD", "Y_WORLD"), ("RADEG", "DEDEG"), ("RADEG", "DECDEG"),
                      ("RA_DEG", "DEC_DEG"), ("RAMEAN", "DECMEAN"), ("RASTACK", "DECSTACK"), ("S_RA", "S_DEC"), ("RA_OBJ", "DEC_OBJ"),
-                     ("ALPHA", "DELTA"), ("RA_TARG", "DEC_TARG"), ("INDEX_RA", "INDEX_DEC"), ("FIELD_RA", "FIELD_DEC")]
+                     ("ALPHA", "DELTA"), ("RA_TARG", "DEC_TARG"), ("INDEX_RA", "INDEX_DEC"), ("FIELD_RA", "FIELD_DEC"),
+                     ("RA.ICRS", "DE.ICRS"), ("RA_HMS", "DEC_DMS"), ("RAHMS", "DECDMS"), ("RA_STR", "DEC_STR"), ("RASTR", "DECSTR")]
         case .sky:
             pairs = [("GLON", "GLAT"), ("ELON", "ELAT"), ("L", "B")]
         case .pixels:
@@ -29,8 +30,12 @@ public enum PositionKind: String, CaseIterable, Sendable {
         }
         // VizieR has an underscore before those it has computed
         let names = columns.map { $0.name.uppercased().drop { $0 == "_" } }
-        for pair in pairs {
-            if let x = names.firstIndex(of: pair.0[...]), let y = names.firstIndex(of: pair.1[...]) { return (x, y) }
+        // Text is taken only for angles, and if there are no numbers
+        for isText in self == .sky ? [false, true] : [false] {
+            for pair in pairs {
+                if let x = names.firstIndex(of: pair.0[...]), let y = names.firstIndex(of: pair.1[...]),
+                   columns[x].isText || columns[y].isText ? isText : !isText { return (x, y) }
+            }
         }
         return nil
     }

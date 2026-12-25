@@ -16,9 +16,19 @@ struct TextTable {
     private let bytes: Bytes
     private var delimiter = space
 
+    /// A column in a list of them.
+    struct Listed {
+        let number: Int
+        let name: String
+        var unit: String?
+        var comment: String?
+        var isText = false
+    }
+
     private struct Named {
         let name: String
         var unit: String?
+        var comment: String?
         var isText = false
     }
 
@@ -57,7 +67,7 @@ struct TextTable {
                 start = first[rule].end
             }
             if let listed, isExtended {
-                let known = Dictionary(listed.map { ($0.name, Named(name: $0.name, unit: $0.unit, isText: $0.isText)) }, uniquingKeysWith: { a, _ in a })
+                let known = Dictionary(listed.map { ($0.name, Named(name: $0.name, unit: $0.unit, comment: $0.comment, isText: $0.isText)) }, uniquingKeysWith: { a, _ in a })
                 names = names.map { known[$0.name] ?? $0 }
             }
         } else {
@@ -69,7 +79,7 @@ struct TextTable {
         for i in names.indices where names[i].name.isEmpty { names[i] = Named(name: "col\(i + 1)", unit: names[i].unit) }
 
         let kinds = findKinds(names, from: start)
-        let columns = zip(names, kinds).map { NewColumn(name: $0.name, unit: $0.unit, kind: $1) }
+        let columns = zip(names, kinds).map { NewColumn(name: $0.name, unit: $0.unit, comment: $0.comment, kind: $1) }
         var irregular = 0
         scan(from: start) { fields, _ in
             if fields.count < columns.count || fields.dropFirst(columns.count).contains(where: { $0.end > $0.start }) { irregular += 1 }
@@ -242,16 +252,16 @@ struct TextTable {
     }
 
     /// Of SExtractor: "1 NUMBER Running object number [unit]". Numbers left out are of the columns with several values.
-    private static func sextractor(_ comments: [String]) -> [(number: Int, name: String, unit: String?, isText: Bool)]? {
-        let found = comments.compactMap { comment -> (number: Int, name: String, unit: String?, isText: Bool)? in
+    private static func sextractor(_ comments: [String]) -> [Listed]? {
+        let found = comments.compactMap { comment -> Listed? in
             guard let match = comment.wholeMatch(of: #/(\d+)\s+([A-Za-z_]\S*)(?:\s.*?)?(?:\[([^\]]*)\])?\s*/#), let number = Int(match.1) else { return nil }
-            return (number, String(match.2), match.3.map(String.init), false)
+            return Listed(number: number, name: String(match.2), unit: match.3.map(String.init))
         }
         guard found.first?.number == 1, zip(found, found.dropFirst()).allSatisfy({ $0.number < $1.number }) else { return nil }
         return found
     }
 
-    private static func expanded(_ listed: [(number: Int, name: String, unit: String?, isText: Bool)], to count: Int) -> [Named] {
+    private static func expanded(_ listed: [Listed], to count: Int) -> [Named] {
         (1...count).map { number in
             guard let last = listed.last(where: { $0.number <= number }) else { return Named(name: "col\(number)") }
             return Named(name: number == last.number ? last.name : "\(last.name)_\(number - last.number)", unit: last.unit)
@@ -259,14 +269,24 @@ struct TextTable {
     }
 
     /// Of ECSV: "- {name: ra, unit: deg, datatype: float64}".
-    private static func extended(_ comments: [String]) -> [(number: Int, name: String, unit: String?, isText: Bool)]? {
+    private static func extended(_ comments: [String]) -> [Listed]? {
         guard comments.first?.hasPrefix("%ECSV") == true else { return nil }
+        return listed(comments)
+    }
+
+    /// The lines like that, of which the long ones may go on in the next line.
+    static func listed(_ lines: [String]) -> [Listed] {
+        var whole: [String] = []
+        for line in lines {
+            let text = line.trimmingCharacters(in: .whitespaces)
+            if let last = whole.last, !last.hasSuffix("}") { whole[whole.count - 1] = last + " " + text } else if text.hasPrefix("- {") { whole.append(text) }
+        }
         func value(_ key: String, _ line: String) -> String? {
             guard let match = line.firstMatch(of: try! Regex("[{,]\\s*\(key):\\s*(?:'([^']*)'|\"([^\"]*)\"|([^,}]*))")) else { return nil }
             return (1...3).lazy.compactMap { match.output[$0].substring }.first.map { $0.trimmingCharacters(in: .whitespaces) }
         }
-        return comments.filter { $0.hasPrefix("- {") }.enumerated().compactMap { i, line in
-            value("name", line).map { (i + 1, $0, value("unit", line), value("datatype", line) == "string") }
+        return whole.enumerated().compactMap { i, line in
+            value("name", line).map { Listed(number: i + 1, name: $0, unit: value("unit", line), comment: value("description", line), isText: value("datatype", line) == "string") }
         }
     }
 }
