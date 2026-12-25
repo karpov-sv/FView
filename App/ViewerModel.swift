@@ -59,6 +59,8 @@ final class ViewerModel: Identifiable {
     /// The view of the image, for the menu commands to act on.
     @ObservationIgnored weak var canvas: ImageCanvas?
 
+    /// Whether the pane on the right is open.
+    var showsInspector = false
     var tool = ImageTool.pan
     var plotTool = PlotTool.zoom
     /// Of the next line: the last one used.

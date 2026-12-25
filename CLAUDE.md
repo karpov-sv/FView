@@ -40,6 +40,7 @@ How an image gets to the screen:
 - `CatalogueModel` belongs to `ViewerModel`, not to the image, for the marks to stay when going from one image to another. Its table may be of another file. `CatalogueMarks` in `FITSKit` finds the positions in the image.
 - `RowSelection` has the rows selected in a table, by those of the file. `ViewerModel` keeps one per HDU, and the `TableModel`, the `CatalogueModel` and the canvas all use the same one: that is how clicking a mark selects its row, and the other way round.
 - Local cuts are of the part in sight (`ImageModel.visible`, told by the canvas), computed once it stops moving from what `FITSFile.readPart` reads: the overview is too coarse for that in large images, averaging the noise away.
+- Statistics (`FITSKit/ImageStatistics.swift`) are read from the file a piece at a time, each a separate job of the `FileReader`, and only while `ViewerModel.showsInspector`. The median is of a sample in larger images.
 - The readout is always from the file, as the pixels on the screen may be averaged.
 
 A plot of a table or of an image profile can move to a window of its own (`PlotWindowController`); `ViewerModel` then keeps the model it is of when another HDU is selected. The zoom is in `PlotZoom`, for it to stay as the view is made anew.

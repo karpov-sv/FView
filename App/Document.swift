@@ -69,6 +69,7 @@ final class Document: NSDocument {
 @MainActor
 final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSMenuItemValidation {
     private let model: ViewerModel
+    private var inspection: NSKeyValueObservation?
     var viewer: ViewerModel { model }
 
     init(model: ViewerModel) {
@@ -88,6 +89,7 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
         let inspector = NSSplitViewItem(inspectorWithViewController: controller(InspectorView(model: model)))
         inspector.minimumThickness = 280
         inspector.maximumThickness = 800
+        inspector.isCollapsed = !AppSettings.shared.showsInspector
         [sidebar, content, inspector].forEach(split.addSplitViewItem)
 
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 760),
@@ -98,6 +100,9 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
         window.center()
         super.init(window: window)
         shouldCascadeWindows = true
+        inspection = inspector.observe(\.isCollapsed, options: .initial) { [weak model] item, _ in
+            MainActor.assumeIsolated { model?.showsInspector = !item.isCollapsed }
+        }
 
         let toolbar = NSToolbar(identifier: "Document")
         toolbar.delegate = self

@@ -107,6 +107,44 @@ final class Tests: XCTestCase {
         XCTAssertEqual(try file.readPixel(hdu, plane: 1, x: 4, y: 3), 39)
     }
 
+    func testStatistics() throws {
+        // Two planes; the second is 12...23 with one undefined
+        var values = (0..<24).map(Double.init)
+        values[13] = .nan
+        let url = try write { self.image($0, [4, 3, 2], values, [], &$1) }
+        let file = try FITSFile(url: url), hdu = file.hdus[0]
+        func statistics(_ file: FITSFile, _ hdu: FITSHDU, _ plane: Int, _ pixels: Int) throws -> (ImageStatistics, pieces: Int) {
+            var result: ImageStatistics?, pieces = 0
+            while let next = file.addStatistics(of: hdu, plane: plane, to: result, pixels: pixels) { (result, pieces) = (next, pieces + 1) }
+            var last = try XCTUnwrap(result)
+            last.finish()
+            return (last, pieces)
+        }
+        for (pixels, expected) in [(1000, 1), (4, 3), (1, 3)] {
+            let (s, pieces) = try statistics(file, hdu, 1, pixels)
+            XCTAssertEqual(pieces, expected)
+            XCTAssertEqual([s.count, s.undefined], [11, 1])
+            XCTAssertEqual([s.minimum?.value, s.maximum?.value], [12, 23])
+            XCTAssertEqual([s.minimum?.x, s.minimum?.y, s.maximum?.x, s.maximum?.y], [0, 0, 3, 2])
+            XCTAssertEqual(s.total, 197, accuracy: 1e-9)
+            XCTAssertEqual(s.mean, 197 / 11, accuracy: 1e-9)
+            XCTAssertEqual(s.median, 18)
+            XCTAssertEqual(s.robustDeviation, 3 * 1.4826, accuracy: 1e-9)
+            XCTAssertEqual(s.deviation, 3.3153786416, accuracy: 1e-9)
+            XCTAssertFalse(s.isSampled || s.isIncomplete)
+        }
+        // Nothing defined, and a truncated file
+        let empty = try write("empty.fits") { self.image($0, [2, 2], [.nan, .nan, .nan, .nan], [], &$1) }
+        let nothing = try FITSFile(url: empty), none = try statistics(nothing, nothing.hdus[0], 0, 10).0
+        XCTAssertNil(none.minimum)
+        XCTAssertTrue(none.mean.isNaN && none.median.isNaN && none.deviation.isNaN && none.undefined == 4)
+        let whole = try write("whole.fits") { self.image($0, [100, 100], (0..<10_000).map(Double.init), [], &$1) }
+        let cut = directory.appendingPathComponent("cut.fits")
+        try Data(contentsOf: whole).prefix(20_000).write(to: cut)
+        let broken = try FITSFile(url: cut), part = try statistics(broken, broken.hdus[0], 0, 100).0
+        XCTAssertTrue(part.isIncomplete && part.count > 0 && part.count < 10_000)
+    }
+
     func testPartOfImage() throws {
         // Two planes, of 0...63 and 64...127
         let url = try write { self.image($0, [8, 8, 2], (0..<128).map(Double.init), [], &$1) }

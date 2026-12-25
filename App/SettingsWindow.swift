@@ -19,7 +19,7 @@ final class SettingsWindowController: NSWindowController {
             tabs.addTabViewItem(item)
         }
         let settings = AppSettings.shared
-        add("General", "gearshape", 120, GeneralSettings(settings: settings))
+        add("General", "gearshape", 175, GeneralSettings(settings: settings))
         add("Images", "photo", 290, ImageSettings(settings: settings))
         add("Spectral Lines", "waveform.path.ecg", 380, LineSettings(settings: settings))
 
@@ -43,6 +43,10 @@ private struct GeneralSettings: View {
             Toggle(isOn: $settings.reopensWindows) {
                 Text("Reopen windows when starting")
                 Text("Those that were open when FView was quit")
+            }
+            Toggle(isOn: $settings.showsInspector) {
+                Text("Show the header in new windows")
+                Text("With the statistics of images, on the right")
             }
         }
         .formStyle(.grouped)

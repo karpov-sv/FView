@@ -277,6 +277,24 @@ final class ImageModel {
         try await Task.detached { try ImagePicture.write(image, to: url) }.value
     }
 
+    // MARK: Statistics
+
+    private(set) var statistics: ImageStatistics?
+
+    /// Of the whole plane, in full resolution. Read in pieces, for the image not to wait for it.
+    func readStatistics() async {
+        let plane = plane
+        guard statistics?.plane != plane else { return }
+        // The slider may be moving
+        try? await Task.sleep(for: .milliseconds(200))
+        var result: ImageStatistics?
+        while !Task.isCancelled, let next = try? await reader.read({ [hdu, result] in $0.addStatistics(of: hdu, plane: plane, to: result) }) { result = next }
+        guard !Task.isCancelled, var result else { return }
+        let task = Task.detached { result.finish(); return result }
+        let finished = await task.value
+        if !Task.isCancelled { statistics = finished }
+    }
+
     // MARK: Readout
 
     /// Shows what is at a position, in pixels from the corner of the image; nil for nothing.
@@ -314,15 +332,19 @@ final class ImageModel {
         }
     }
 
+    /// A value of a pixel, with the digits that it has in the file.
+    func text(of value: Double) -> String {
+        !value.isFinite ? "undefined"
+            : bitpix > 0 && value == value.rounded() ? String(format: "%.0f", value)
+            : String(format: bitpix == -64 ? "%.10g" : "%.7g", value)
+    }
+
     private func describe(_ at: (x: Double, y: Double), _ value: Double?) -> String {
         // FITS has the centre of the first pixel at 1
         var parts = ["x \(Int(at.x) + 1)  y \(Int(at.y) + 1)"]
         if let text = sky?.text(x: at.x + 0.5, y: at.y + 0.5) { parts.append(text) }
         if let value {
-            let number = !value.isFinite ? "undefined"
-                : bitpix > 0 && value == value.rounded() ? String(format: "%.0f", value)
-                : String(format: bitpix == -64 ? "%.10g" : "%.7g", value)
-            parts.append("= " + number + (unit.map { " " + $0 } ?? ""))
+            parts.append("= " + text(of: value) + (unit.map { " " + $0 } ?? ""))
         }
         return parts.joined(separator: "   ")
     }

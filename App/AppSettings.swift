@@ -21,6 +21,11 @@ final class AppSettings {
         didSet { defaults.set(reopensWindows, forKey: "reopensWindows") }
     }
 
+    /// Whether new windows have the pane on the right open.
+    var showsInspector: Bool {
+        didSet { defaults.set(showsInspector, forKey: "showsInspector") }
+    }
+
     /// How the images of a file are shown at first.
     var display: DisplaySettings {
         didSet {
@@ -46,6 +51,7 @@ final class AppSettings {
         let defaults = UserDefaults.standard
         func choice<T: RawRepresentable<String>>(_ key: String, _ other: T) -> T { defaults.string(forKey: key).flatMap(T.init) ?? other }
         reopensWindows = defaults.bool(forKey: "reopensWindows")
+        showsInspector = defaults.bool(forKey: "showsInspector")
         display = DisplaySettings(interval: choice("defaultCuts", DisplayInterval.zscale), isLocal: defaults.bool(forKey: "defaultLocal"), stretch: choice("defaultStretch", .linear),
                                   colormap: choice("defaultColours", .grey), isInverted: defaults.bool(forKey: "defaultInverted"))
         lines = defaults.data(forKey: "customLines").flatMap { try? JSONDecoder().decode([Line].self, from: $0) } ?? []
