@@ -25,6 +25,7 @@ final class AppSettings {
     var display: DisplaySettings {
         didSet {
             defaults.set(display.interval?.rawValue, forKey: "defaultCuts")
+            defaults.set(display.isLocal, forKey: "defaultLocal")
             defaults.set(display.stretch.rawValue, forKey: "defaultStretch")
             defaults.set(display.colormap.rawValue, forKey: "defaultColours")
             defaults.set(display.isInverted, forKey: "defaultInverted")
@@ -45,7 +46,7 @@ final class AppSettings {
         let defaults = UserDefaults.standard
         func choice<T: RawRepresentable<String>>(_ key: String, _ other: T) -> T { defaults.string(forKey: key).flatMap(T.init) ?? other }
         reopensWindows = defaults.bool(forKey: "reopensWindows")
-        display = DisplaySettings(interval: choice("defaultCuts", DisplayInterval.zscale), stretch: choice("defaultStretch", .linear),
+        display = DisplaySettings(interval: choice("defaultCuts", DisplayInterval.zscale), isLocal: defaults.bool(forKey: "defaultLocal"), stretch: choice("defaultStretch", .linear),
                                   colormap: choice("defaultColours", .grey), isInverted: defaults.bool(forKey: "defaultInverted"))
         lines = defaults.data(forKey: "customLines").flatMap { try? JSONDecoder().decode([Line].self, from: $0) } ?? []
         // For AppKit to save the windows whatever the settings of the system are. `DocumentController` decides on opening them

@@ -20,7 +20,7 @@ final class SettingsWindowController: NSWindowController {
         }
         let settings = AppSettings.shared
         add("General", "gearshape", 120, GeneralSettings(settings: settings))
-        add("Images", "photo", 240, ImageSettings(settings: settings))
+        add("Images", "photo", 290, ImageSettings(settings: settings))
         add("Spectral Lines", "waveform.path.ecg", 380, LineSettings(settings: settings))
 
         let window = NSWindow(contentViewController: tabs)
@@ -56,6 +56,10 @@ private struct ImageSettings: View {
         Form {
             Section {
                 Picker("Cuts", selection: $settings.display.interval) { CutsChoices() }
+                Toggle(isOn: $settings.display.isLocal) {
+                    Text("Local")
+                    Text("Cuts for the part of the image in sight")
+                }
                 Picker("Stretch", selection: $settings.display.stretch) { StretchChoices() }
                 Picker("Colours", selection: $settings.display.colormap) { ColourChoices() }
                 Toggle("Invert", isOn: $settings.display.isInverted)

@@ -116,6 +116,8 @@ struct ImagePane: View {
                     CutsChoices()
                     if model.display.interval == nil { Text("Manual").tag(DisplayInterval?.none) }
                 }
+                Toggle("Local", isOn: Binding(get: { model.display.isLocal }, set: { model.setLocal($0) }))
+                    .help("Cuts for the part of the image in sight, following it. Turning this off keeps them")
                 Picker("Stretch", selection: $model.display.stretch) { StretchChoices() }
                 Picker("Colours", selection: $model.display.colormap) { ColourChoices() }
                 Toggle("Invert", isOn: $model.display.isInverted)

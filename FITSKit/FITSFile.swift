@@ -74,6 +74,14 @@ public struct FITSPlane: Sendable {
     public let planeCount: Int
     /// Whether a part of the image could not be read.
     public let isIncomplete: Bool
+
+    /// Pixels of a part of the image, given in its full resolution.
+    func part(x: Range<Int>, y: Range<Int>) -> FITSPlane {
+        let columns = (x.lowerBound / binning)..<min((x.upperBound + binning - 1) / binning, width)
+        let rows = (y.lowerBound / binning)..<min((y.upperBound + binning - 1) / binning, height)
+        return FITSPlane(width: columns.count, height: rows.count, pixels: rows.flatMap { pixels[($0 * width + columns.lowerBound)..<($0 * width + columns.upperBound)] },
+                         binning: binning, planeIndex: planeIndex, planeCount: planeCount, isIncomplete: isIncomplete)
+    }
 }
 
 /// Read-only access to a FITS file. Not thread safe: use an instance from one thread at a time.
@@ -415,6 +423,17 @@ public final class FITSFile {
             }
         }
         return pixels
+    }
+
+    /// A part of the plane that `overview` is of, reduced to the same size at most, for the cuts to be of what is seen when zoomed in.
+    public func readPart(_ hdu: FITSHDU, x: Range<Int>, y: Range<Int>, of overview: FITSPlane, maxSize: Int) -> FITSPlane {
+        let bin = max(1, (max(x.count, y.count) + maxSize - 1) / maxSize)
+        let width = (x.count + bin - 1) / bin, height = (y.count + bin - 1) / bin
+        // Not read again if it would be no better, nor if it cannot be
+        guard bin < overview.binning, let pixels = try? readTile(hdu, plane: overview.planeIndex, x: x.lowerBound, y: y.lowerBound,
+                                                                 width: width, height: height, binning: bin) else { return overview.part(x: x, y: y) }
+        return FITSPlane(width: width, height: height, pixels: pixels, binning: bin, planeIndex: overview.planeIndex,
+                         planeCount: overview.planeCount, isIncomplete: false)
     }
 
     /// Full resolution pixels of the selected HDU, as `Float` or `Double`.

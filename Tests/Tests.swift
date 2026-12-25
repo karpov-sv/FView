@@ -107,6 +107,21 @@ final class Tests: XCTestCase {
         XCTAssertEqual(try file.readPixel(hdu, plane: 1, x: 4, y: 3), 39)
     }
 
+    func testPartOfImage() throws {
+        // Two planes, of 0...63 and 64...127
+        let url = try write { self.image($0, [8, 8, 2], (0..<128).map(Double.init), [], &$1) }
+        let file = try FITSFile(url: url), hdu = file.hdus[0]
+        let overview = try file.readPlane(hdu, maxSize: 4, plane: 1)
+        // In full resolution, as it is small enough
+        let part = file.readPart(hdu, x: 5..<8, y: 1..<3, of: overview, maxSize: 4)
+        XCTAssertEqual(part.pixels, [77, 78, 79, 85, 86, 87])
+        // From the overview, with all the pixels of it that are touched
+        let half = file.readPart(hdu, x: 3..<8, y: 5..<8, of: overview, maxSize: 4)
+        XCTAssertEqual([half.width, half.height, half.binning], [3, 2, 2])
+        XCTAssertEqual(half.pixels, [102.5, 104.5, 106.5, 118.5, 120.5, 122.5])
+        XCTAssertEqual(file.readPart(hdu, x: 0..<8, y: 0..<8, of: overview, maxSize: 4).pixels, overview.pixels)
+    }
+
     func testTilesOfCompressedImage() throws {
         let values = (0..<10_000).map { Double($0 % 977) }
         let url = try write {

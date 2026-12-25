@@ -443,6 +443,12 @@ final class ImageCanvas: MTKView {
         center.y = min(max(center.y, 0), CGFloat(model.height))
         let zoom = Double(scale * backing)
         if model.zoom != zoom { model.zoom = zoom }
+        let low = imagePoint(.zero), high = imagePoint(CGPoint(x: bounds.maxX, y: bounds.maxY))
+        func range(_ low: CGFloat, _ high: CGFloat, _ length: Int) -> Range<Int> {
+            let first = min(max(Int(low.rounded(.down)), 0), length - 1)
+            return first..<min(max(Int(high.rounded(.up)), first + 1), length)
+        }
+        if !bounds.isEmpty { model.visible = .init(x: range(low.x, high.x, model.width), y: range(low.y, high.y, model.height)) }
         placePanner()
         placeCuts()
         needsDisplay = true

@@ -36,7 +36,7 @@ Any of these may also be compressed by gzip.
 ## Images
 
 - Only what is on the screen is read in full detail, so large images open quickly. Cubes have a slider for their planes.
-- Cuts by zscale, percentile or the full range, or set on the histogram: drag its edges for the contrast, or its middle for the brightness. Linear, square root, asinh and logarithmic stretch, and four colour maps.
+- Cuts by zscale, percentile or the full range, or set on the histogram: drag its edges for the contrast, or its middle for the brightness. **Local** makes the automatic cuts follow the part of the image in sight, and turning it off keeps them. Linear, square root, asinh and logarithmic stretch, and four colour maps.
 - Position, value and sky coordinates of the pixel under the pointer, always from the file itself. Undefined pixels are cross-hatched.
 - Scroll to move, pinch or ⌘-scroll to zoom, double-click to fit. A panner in the corner shows the whole image.
 - **Line cut**: values along a line, which may be averaged over a width.
@@ -74,7 +74,7 @@ Any plot can be moved to a window of its own.
 
 ## Settings
 
-**FView → Settings…** (⌘,) has the cuts, stretch and colours that images are first shown with, a list of your own spectral lines, and whether to reopen the last windows when starting, which is off by default.
+**FView → Settings…** (⌘,) has the cuts, local or not, stretch and colours that images are first shown with, a list of your own spectral lines, and whether to reopen the last windows when starting, which is off by default.
 
 ## Limitations
 

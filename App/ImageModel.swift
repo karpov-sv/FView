@@ -7,6 +7,8 @@ import Observation
 struct DisplaySettings {
     /// Nil when the cuts are set by hand.
     var interval: DisplayInterval? = .zscale
+    /// Whether the cuts are for the part of the image that is in sight, and follow it.
+    var isLocal = false
     var stretch = DisplayStretch.linear
     var colormap = Colormap.grey
     var isInverted = false
@@ -53,7 +55,9 @@ final class ImageModel {
     let reader: FileReader
 
     var display: DisplaySettings {
-        didSet { if let interval = display.interval, interval != oldValue.interval { applyCuts(interval) } }
+        didSet {
+            if let interval = display.interval, interval != oldValue.interval || display.isLocal != oldValue.isLocal { applyCuts(interval) }
+        }
     }
     private(set) var cuts: (low: Double, high: Double) = (0, 1)
     private(set) var overview: FITSPlane?
@@ -86,6 +90,14 @@ final class ImageModel {
     var unit: String? { hdu.header.string("BUNIT") }
 
     private(set) var readout = ""
+    /// What is in sight, in pixels of the image.
+    @ObservationIgnored var visible: Region? {
+        didSet { if display.isLocal, visible != oldValue { updateLocalCuts(after: .milliseconds(150)) } }
+    }
+    struct Region: Equatable {
+        let x, y: Range<Int>
+    }
+    @ObservationIgnored private var localCuts: Task<Void, Never>?
     /// Screen pixels for one of the image.
     var zoom = 1.0
 
@@ -128,18 +140,21 @@ final class ImageModel {
     }
 
     private func load(plane: Int) async {
-        let interval = display.interval, current = cuts
+        let interval = display.interval, current = cuts, region = display.isLocal ? visible : nil
         do {
             let (image, limits, histogram) = try await reader.read { [hdu] file in
                 let image = try file.readPlane(hdu, maxSize: Self.overviewSize, plane: plane)
-                let limits = interval.map { image.limits($0) }.map { (low: Double($0.low), high: Double($0.high)) } ?? current
-                return (image, limits, Histogram(image.pixels, including: limits))
+                let part = region.map { file.readPart(hdu, x: $0.x, y: $0.y, of: image, maxSize: Self.overviewSize) } ?? image
+                let limits = interval.map { part.limits($0) }.map { (low: Double($0.low), high: Double($0.high)) } ?? current
+                return (image, limits, Histogram(part.pixels, including: limits))
             }
             // The choice may have changed meanwhile
             overview = image
             self.histogram = histogram
             if display.interval == interval, interval != nil {
                 cuts = limits
+                // Moved meanwhile
+                if display.isLocal, visible != region { updateLocalCuts() }
             } else if let interval = display.interval {
                 applyCuts(interval)
             }
@@ -155,15 +170,47 @@ final class ImageModel {
 
     private func applyCuts(_ interval: DisplayInterval) {
         guard let overview else { return }
+        if display.isLocal { return updateLocalCuts() }
         let limits = overview.limits(interval)
         cuts = (Double(limits.low), Double(limits.high))
         histogram = Histogram(overview.pixels, including: cuts)
     }
 
+    /// Turning it off leaves the cuts as they are.
+    func setLocal(_ isLocal: Bool) {
+        var new = display
+        new.isLocal = isLocal
+        new.interval = isLocal ? display.interval ?? AppSettings.shared.display.interval : nil
+        display = new
+    }
+
+    /// Waits for the image to stop moving, for its brightness not to change all the way.
+    private func updateLocalCuts(after delay: Duration = .zero) {
+        localCuts?.cancel()
+        localCuts = Task {
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled, display.isLocal, let interval = display.interval, let overview, let region = visible else { return }
+            let result = try? await reader.read { [hdu] file -> ((low: Double, high: Double), Histogram)? in
+                let part = file.readPart(hdu, x: region.x, y: region.y, of: overview, maxSize: Self.overviewSize)
+                // There is nothing to see in undefined pixels, whatever the cuts
+                guard part.pixels.contains(where: \.isFinite) else { return nil }
+                let limits = part.limits(interval), cuts = (low: Double(limits.low), high: Double(limits.high))
+                return (cuts, Histogram(part.pixels, including: cuts))
+            }
+            guard !Task.isCancelled, display.isLocal, display.interval == interval, self.overview?.planeIndex == overview.planeIndex,
+                  let (cuts, histogram) = result ?? nil else { return }
+            self.cuts = cuts
+            self.histogram = histogram
+        }
+    }
+
     /// Cuts set by hand, which then stay for all the planes.
     func setCuts(low: Double, high: Double) {
         guard low < high, low.isFinite, high.isFinite else { return }
-        display.interval = nil
+        var new = display
+        new.interval = nil
+        new.isLocal = false
+        display = new
         cuts = (low, high)
     }
 
