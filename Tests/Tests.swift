@@ -1040,6 +1040,35 @@ final class Tests: XCTestCase {
         XCTAssertEqual(PositionKind.sky.columns(in: both).map { [$0.x, $0.y] }, [2, 3])
     }
 
+    func testAvro() throws {
+        // Written by fastavro, by deflate
+        let url = directory.appendingPathComponent("alerts.avro"), data = try XCTUnwrap(Data(base64Encoded: "T2JqAQQUYXZyby5jb2RlYw5kZWZsYXRlFmF2cm8uc2NoZW1hgg97InR5cGUiOiAicmVjb3JkIiwgIm5hbWUiOiAiYS5iLmFsZXJ0IiwgImZpZWxkcyI6IFt7ImRvYyI6ICJUaGUgaWRlbnRpZmllciIsICJuYW1lIjogImlkIiwgInR5cGUiOiAibG9uZyJ9LCB7Im5hbWUiOiAiY2FuZGlkYXRlIiwgInR5cGUiOiB7InR5cGUiOiAicmVjb3JkIiwgIm5hbWUiOiAiYS5iLmRldCIsICJmaWVsZHMiOiBbeyJuYW1lIjogImpkIiwgInR5cGUiOiAiZG91YmxlIn0sIHsibmFtZSI6ICJtYWdwc2YiLCAidHlwZSI6IFsibnVsbCIsICJmbG9hdCJdfSwgeyJuYW1lIjogImZpZCIsICJ0eXBlIjogImludCJ9XX19LCB7Im5hbWUiOiAicHJ2X2NhbmRpZGF0ZXMiLCAidHlwZSI6IFsibnVsbCIsIHsidHlwZSI6ICJhcnJheSIsICJpdGVtcyI6ICJhLmIuZGV0In1dfSwgeyJuYW1lIjogIm5hbWUiLCAidHlwZSI6IFsibnVsbCIsICJzdHJpbmciXX0sIHsibmFtZSI6ICJnb29kIiwgInR5cGUiOiAiYm9vbGVhbiJ9LCB7Im5hbWUiOiAiYmFuZCIsICJ0eXBlIjogeyJ0eXBlIjogImVudW0iLCAibmFtZSI6ICJhLmIuZSIsICJzeW1ib2xzIjogWyJnIiwgInIiXX19LCB7Im5hbWUiOiAid2hlbiIsICJ0eXBlIjogeyJsb2dpY2FsVHlwZSI6ICJ0aW1lc3RhbXAtbWlsbGlzIiwgInR5cGUiOiAibG9uZyJ9fSwgeyJuYW1lIjogImNvc3QiLCAidHlwZSI6IHsibG9naWNhbFR5cGUiOiAiZGVjaW1hbCIsICJwcmVjaXNpb24iOiA5LCAic2NhbGUiOiAyLCAidHlwZSI6ICJieXRlcyJ9fSwgeyJuYW1lIjogIm0iLCAidHlwZSI6IHsidHlwZSI6ICJtYXAiLCAidmFsdWVzIjogImZsb2F0In19LCB7Im5hbWUiOiAiYW55IiwgInR5cGUiOiBbIm51bGwiLCAiaW50IiwgInN0cmluZyJdfSwgeyJuYW1lIjogImhhc2giLCAidHlwZSI6IHsidHlwZSI6ICJmaXhlZCIsICJuYW1lIjogImEuYi5mIiwgInNpemUiOiAyfX0sIHsibmFtZSI6ICJjdXQiLCAidHlwZSI6IFsibnVsbCIsICJieXRlcyJdfV19ADAxMjM0NTY3ODlhYmNkZWYErgTt2DFLxDAUB/D0mVH8DA93Ue9maStWCOhx0A7ltmhbuKGttDmwW1FHB0dHV7+As+AmfhdXN02uHrckyIHj+0HaPEr+POgS3k3/y2NL2wEw9hAC8KH+8nX9GMJQ8YBxBvzt2YO7l4/3zwJuOVwz9upDpz8HDHa8b+hnsTifnkWIR2iR4D5e1lVRN2WLqsZTkcTYKlllsslsBxCPRTIVqTVvbzzSebJpZIeZVBJVd5XbU9YmYSpidPRn8qpFeZE3WBer5HmZV+28rlp33qEjb/xXN468kbO/jUVpEk1OnP9j8zwTRgghhBBC/o25a/u9uVDrpR+B2T8xQgghhBBCiMXW8No1w+z7cDnKHubVfHHAOChd/wARhZwwMTIzNDU2Nzg5YWJjZGVm"))
+        try data.write(to: url)
+        let file = try FITSFile(url: url), hdu = try XCTUnwrap(file.hdus.last), columns = hdu.content.columns
+        XCTAssertEqual(hdu.header.string("TCOMM1"), "The identifier")
+        let cells = try file.readText(hdu, columns: columns, rows: [0, 1])
+        XCTAssertEqual(zip(columns, cells).map { "\($0.name): \($1[0]) | \($1[1])" }, [
+            "id: 4611686018427387905 | -2", "candidate.jd: 3.5 | 9.0", "candidate.magpsf: 18.0 | 17.5", "candidate.fid: 1 | 2",
+            "prv_candidates.jd: 1.5, 2.5 | ", "prv_candidates.magpsf: 19.0, nan | ", "prv_candidates.fid: 1, 2 | ", "name: é | -", "good: T | F", "band: r | g",
+            "when: 2026-01-02T03:04:05.250 | 2026-01-02T03:04:05.250", "cost: -1.25 | 300.0", "m.key: x, y | ", "m.value: 1.5, 2.0 | ",
+            "any.int: 7 | -", "any.string: - | t", "hash: 01ff | 0000", "cut: [5760 bytes] | ",
+        ])
+        XCTAssertEqual(try file.readImage(columns[17], of: hdu, row: 0)?.pixels, [0, 1, 2, 3, 4, 5])
+        let curve = try XCTUnwrap(FITSColumn.lightCurve(in: columns))
+        XCTAssertEqual(try file.plotLists(of: hdu, row: 0, x: curve.x, y: curve.y, columns: columns).plot.pointCount, 3)
+        XCTAssertEqual(try file.plotLists(of: hdu, row: 1, x: curve.x, y: curve.y, columns: columns).plot.series.map(\.x), [[9]])
+
+        // Damaged ones are to be refused, or read as something, but not to crash
+        try data.dropLast(20).write(to: url)
+        XCTAssertThrowsError(try FITSFile(url: url))
+        for i in stride(from: 4, to: data.count, by: 5) {
+            var damaged = data
+            damaged[i] ^= 0xff
+            try damaged.write(to: url)
+            _ = try? FITSFile(url: url)
+        }
+    }
+
     func testListsInCells() throws {
         // Written by pyarrow
         let url = directory.appendingPathComponent("lists.parquet")

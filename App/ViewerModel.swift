@@ -248,7 +248,7 @@ extension FITSHDU {
             guard hasData else { return "No data" }
             return axes.map(String.init).joined(separator: " × ") + (bitpix < 0 ? ", float\(-bitpix)" : ", int\(bitpix)")
         case .table(let rows, let columns):
-            return "\(rows) rows × \(columns.count) columns"
+            return "\(rows) row\(rows == 1 ? "" : "s") × \(columns.count) column\(columns.count == 1 ? "" : "s")"
         }
     }
 

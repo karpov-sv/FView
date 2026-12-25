@@ -287,7 +287,7 @@ struct TablePane: View {
                 VSplitView {
                     DataTable(model: model, widths: widths).frame(minHeight: 80, maxHeight: .infinity)
                     if showsCutouts, !model.imageColumns.isEmpty {
-                        CutoutsPane(model: model).frame(minHeight: 180, idealHeight: 240, maxHeight: 520)
+                        CutoutsPane(model: model).frame(minHeight: 180, idealHeight: 240, maxHeight: 300)
                     }
                     if let plot = model.plot, !model.isPlotDetached {
                         ColumnPlotPane(model: plot, isDetached: false) { viewer.togglePlotWindow(of: model) }

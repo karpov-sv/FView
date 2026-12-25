@@ -86,6 +86,23 @@
 				</array>
 			</dict>
 		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>org.apache.avro</string>
+			<key>UTTypeDescription</key>
+			<string>Avro table</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>avro</string>
+				</array>
+			</dict>
+		</dict>
 	</array>
 	<key>UTExportedTypeDeclarations</key>
 	<array>
@@ -200,6 +217,7 @@
 			<array>
 				<string>net.ivoa.votable</string>
 				<string>org.apache.parquet</string>
+				<string>org.apache.avro</string>
 			</array>
 		</dict>
 		<dict>

@@ -5,7 +5,7 @@ import Foundation
 /// Fields of structures become columns of their own. Lists that are of the same length everywhere become arrays.
 struct Parquet {
     /// How the values are to be understood.
-    private enum Meaning {
+    enum Meaning {
         case integer(bits: Int, isSigned: Bool), real, float, half, logical, text, unknown, bytes, date, timestamp(perSecond: Int64), decimal(scale: Int), oldTimestamp
     }
 
@@ -21,7 +21,7 @@ struct Parquet {
     }
 
     /// Values as they are stored, the undefined ones left out.
-    private struct Values {
+    struct Values {
         var integers: [Int64] = []
         var reals: [Double] = []
         var bytes: [UInt8] = [], ends: [Int] = []
@@ -149,27 +149,36 @@ struct Parquet {
             guard chunk[1].text == nil else { throw FITSError("The data of this Parquet file are in other files") }
             try readChunk(chunk[3], leaf, rows: group[3].integer ?? 0, &values, &defined, &repeated)
         }
-        let entries = leaf.defined > 0 ? defined.count : values.count
-        guard leaf.repeated > 0 ? repeated.first ?? 0 == 0 && repeated.lazy.filter({ $0 == 0 }).count == rowCount : entries == rowCount else { throw Self.damaged }
+        return try Self.column(name: leaf.name, leaf.meaning, values, defined: defined, repeated: repeated, highest: (leaf.defined, leaf.repeated, leaf.listed),
+                               rowCount: rowCount, known: known)
+    }
 
-        let texts = Texts(leaf.meaning, values), kind = texts.isBinary ? .bytes : Self.kind(leaf.meaning, values)
+    /// Makes a column of the values and of their levels, which tell what is undefined and where the lists start.
+    ///
+    /// - Parameter keepsLists: Whether lists are to be such even if they all have the same length.
+    static func column(name: String, _ meaning: Meaning, _ values: Values, defined: [UInt8], repeated: [UInt8], highest: (defined: Int, repeated: Int, listed: Int),
+                       rowCount: Int, known: TextTable.Listed?, keepsLists: Bool = false) throws -> NewColumn {
+        let entries = highest.defined > 0 ? defined.count : values.count
+        guard highest.repeated > 0 ? repeated.first ?? 0 == 0 && repeated.lazy.filter({ $0 == 0 }).count == rowCount : entries == rowCount else { throw Self.damaged }
+
+        let texts = Texts(meaning, values), kind = texts.isBinary ? .bytes : Self.kind(meaning, values)
         func new(_ kind: NewColumn.Kind, count: Int = 1, isList: Bool = false) -> NewColumn {
-            NewColumn(name: leaf.name, unit: known?.unit, comment: known?.comment, kind: kind, count: count, isList: isList)
+            NewColumn(name: name, unit: known?.unit, comment: known?.comment, kind: kind, count: count, isList: isList)
         }
         func append(_ i: Int, to column: NewColumn) {
             switch column.kind {
             case .text: column.append(text: texts[i])
             case .bytes: column.append(bytes: values.slice(i))
-            case .integer, .logical: column.append(Self.integer(values.integers[i], leaf.meaning))
-            case .real, .float: column.append(Self.real(values, i, leaf.meaning))
+            case .integer, .logical: column.append(Self.integer(values.integers[i], meaning))
+            case .real, .float: column.append(Self.real(values, i, meaning))
             }
         }
         var i = 0
         // Lists with no more than one value in any of them are just values
-        if leaf.repeated == 0 || repeated.count == rowCount {
+        if highest.repeated == 0 || !keepsLists && repeated.count == rowCount {
             let column = new(kind)
             for k in 0..<rowCount {
-                if leaf.defined == 0 || defined[k] == leaf.defined {
+                if highest.defined == 0 || defined[k] == highest.defined {
                     append(i, to: column)
                     i += 1
                 } else {
@@ -183,12 +192,12 @@ struct Parquet {
         var starts = repeated.indices.filter { repeated[$0] == 0 }
         starts.append(repeated.count)
         let length = rowCount > 0 ? starts[1] - starts[0] : 0
-        let isRegular = kind != .text && kind != .bytes && (2...1000).contains(length) && defined.allSatisfy { $0 >= leaf.listed }
+        let isRegular = !keepsLists && kind != .text && kind != .bytes && (2...1000).contains(length) && defined.allSatisfy { $0 >= highest.listed }
             && zip(starts, starts.dropFirst()).allSatisfy { $1 - $0 == length }
         if isRegular {
             let column = new(kind, count: length)
             for level in defined {
-                if level == leaf.defined {
+                if level == highest.defined {
                     append(i, to: column)
                     i += 1
                 } else {
@@ -203,8 +212,8 @@ struct Parquet {
         let isText = kind == .text || kind == .bytes, column = new(isText ? .text : kind == .logical ? .integer : kind, isList: true)
         for (start, end) in zip(starts, starts.dropFirst()) {
             var list: [[UInt8]] = []
-            for level in defined[start..<end] where level >= leaf.listed {
-                let isDefined = level == leaf.defined
+            for level in defined[start..<end] where level >= highest.listed {
+                let isDefined = level == highest.defined
                 if isText { list.append(isDefined ? texts[i] : []) } else if isDefined { append(i, to: column) } else {
                     column.append(parsing: Bytes(start: nil, count: 0))
                 }

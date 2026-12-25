@@ -10,8 +10,8 @@ func readOtherFormat(_ url: URL) throws -> [NewTable]? {
         name.deletePathExtension()
     }
     let isText = ["csv", "tsv", "tab", "txt", "dat", "cat", "asc", "ascii", "ecsv"].contains(type)
-    let isParquet = ["parquet", "parq", "pq"].contains(type)
-    guard isText || isParquet || ["vot", "votable", "xml"].contains(type) else { return nil }
+    let isAvro = type == "avro", isParquet = ["parquet", "parq", "pq"].contains(type)
+    guard isText || isParquet || isAvro || ["vot", "votable", "xml"].contains(type) else { return nil }
 
     var data = try Data(contentsOf: url, options: .alwaysMapped)
     if isCompressed { data = try decompressed(data) }
@@ -19,6 +19,10 @@ func readOtherFormat(_ url: URL) throws -> [NewTable]? {
     if data.starts(with: Data("PAR1".utf8)) {
         return [try data.withUnsafeBytes { try Parquet.read($0.bindMemory(to: UInt8.self), name: name.lastPathComponent) }]
     }
+    if data.starts(with: Data("Obj\u{1}".utf8)) {
+        return [try data.withUnsafeBytes { try Avro.read($0.bindMemory(to: UInt8.self), name: name.lastPathComponent) }]
+    }
+    if isAvro { throw FITSError("This is not an Avro file with its schema") }
     // Of UTF-16, and then of UTF-8
     if data.starts(with: [0xff, 0xfe]) || data.starts(with: [0xfe, 0xff]), let text = String(data: data, encoding: .utf16) { data = Data(text.utf8) }
     if data.starts(with: [0xef, 0xbb, 0xbf]) { data = data.dropFirst(3) }
@@ -36,11 +40,13 @@ func readOtherFormat(_ url: URL) throws -> [NewTable]? {
 }
 
 /// What is in a file of gzip, which may have several parts one after another.
-func decompressed(_ data: Data, atMost limit: Int = .max) throws -> Data {
+///
+/// - Parameter isBare: Whether there is nothing around the compressed data.
+func decompressed(_ data: Data, atMost limit: Int = .max, isBare: Bool = false) throws -> Data {
     let damaged = FITSError("The compressed file is damaged")
     var stream = z_stream(), result = Data(), buffer = [UInt8](repeating: 0, count: 1 << 20)
     // The number is for the format of gzip and the largest window
-    guard inflateInit2_(&stream, 16 + MAX_WBITS, ZLIB_VERSION, Int32(MemoryLayout<z_stream>.size)) == Z_OK else { throw damaged }
+    guard inflateInit2_(&stream, isBare ? -MAX_WBITS : 16 + MAX_WBITS, ZLIB_VERSION, Int32(MemoryLayout<z_stream>.size)) == Z_OK else { throw damaged }
     defer { inflateEnd(&stream) }
     try data.withUnsafeBytes { raw in
         let bytes = raw.bindMemory(to: UInt8.self)
@@ -64,7 +70,7 @@ func decompressed(_ data: Data, atMost limit: Int = .max) throws -> Data {
             start += piece - Int(stream.avail_in)
             if status == Z_STREAM_END {
                 // Zeros may follow the last part
-                guard start < bytes.count, bytes[start] == 0x1f else { return }
+                guard !isBare, start < bytes.count, bytes[start] == 0x1f else { return }
                 inflateReset(&stream)
             }
         }

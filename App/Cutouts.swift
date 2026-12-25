@@ -16,27 +16,26 @@ struct CutoutsPane: View {
     @State private var cutouts: [Cutout] = []
 
     var body: some View {
-        ScrollView(.horizontal) {
-            HStack(spacing: 8) {
-                ForEach(cutouts) { cutout in
-                    VStack(spacing: 4) {
-                        Group {
-                            if let image = cutout.image {
-                                Image(decorative: image, scale: 1).interpolation(.none).resizable().aspectRatio(contentMode: .fit)
-                                    .onTapGesture(count: 2) { open(cutout.column) }
-                                    .help("\(cutout.size). Double-click to open it in a window")
-                            } else {
-                                Text(cutout.problem).foregroundStyle(.secondary).frame(maxHeight: .infinity).frame(minWidth: 120)
-                            }
+        // All of them in sight, however small it makes them
+        HStack(spacing: 8) {
+            ForEach(cutouts) { cutout in
+                VStack(spacing: 4) {
+                    Group {
+                        if let image = cutout.image {
+                            Image(decorative: image, scale: 1).interpolation(.none).resizable().aspectRatio(contentMode: .fit)
+                                .onTapGesture(count: 2) { open(cutout.column) }
+                                .help("\(cutout.size). Double-click to open it in a window")
+                        } else {
+                            Text(cutout.problem).foregroundStyle(.secondary).frame(maxHeight: .infinity).frame(minWidth: 120)
                         }
-                        .frame(maxHeight: .infinity)
-                        Text(cutout.column.name).font(.callout).lineLimit(1)
                     }
+                    .frame(maxHeight: .infinity)
+                    Text(cutout.column.name).font(.callout).lineLimit(1)
                 }
             }
-            .padding(8)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(8)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .task(id: model.currentRow) { await load() }
     }
 

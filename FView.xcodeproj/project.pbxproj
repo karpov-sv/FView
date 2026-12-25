@@ -103,6 +103,7 @@
 		EC57F7C6FC0368A58232E94F /* getcolui.c in Sources */ = {isa = PBXBuildFile; fileRef = EE02DAB322F9247B3B808AE9 /* getcolui.c */; };
 		EE992D64858781898BABB368 /* LineFit.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30F7F59E4B4F0457072683C5 /* LineFit.swift */; };
 		F0CB65C9ECBF02EF42CAD40F /* PointDensity.swift in Sources */ = {isa = PBXBuildFile; fileRef = EBCF3B1918C2840B63DD3105 /* PointDensity.swift */; };
+		F32BC1B024F48EB7990BA82E /* Avro.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3DA5B0A5C8A3BFE68A9CAAEA /* Avro.swift */; };
 		F414297394CCCF115B5AB9E8 /* putcole.c in Sources */ = {isa = PBXBuildFile; fileRef = 4166C85BEE6A4A527EBC0D32 /* putcole.c */; };
 		F61FDD2A2F33BF330CE730F1 /* PannerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 13A8651A2E0F4314D4D3631E /* PannerView.swift */; };
 		F76816107CF6E2B96D47BD3A /* SkyCoordinates.swift in Sources */ = {isa = PBXBuildFile; fileRef = 186D27383E252EBE687762D6 /* SkyCoordinates.swift */; };
@@ -164,6 +165,7 @@
 		33CE0DC5A6BF1A28007EEB4D /* Decompression.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Decompression.swift; sourceTree = "<group>"; };
 		377824A7A8F86656D7D90B87 /* wcsutil.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = wcsutil.c; sourceTree = "<group>"; };
 		3C3F8ED3E4276E0CB3E8267C /* FView.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = FView.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		3DA5B0A5C8A3BFE68A9CAAEA /* Avro.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Avro.swift; sourceTree = "<group>"; };
 		3E5257944098A1DB27468AB2 /* group.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = group.c; sourceTree = "<group>"; };
 		4166C85BEE6A4A527EBC0D32 /* putcole.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = putcole.c; sourceTree = "<group>"; };
 		44E9A0277BAAADC403F357B6 /* scalnull.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = scalnull.c; sourceTree = "<group>"; };
@@ -290,6 +292,7 @@
 			isa = PBXGroup;
 			children = (
 				867031EC01FCB23FC6408862 /* Angles.swift */,
+				3DA5B0A5C8A3BFE68A9CAAEA /* Avro.swift */,
 				EE65DE07CB3278DA4D07B758 /* Catalogue.swift */,
 				33CE0DC5A6BF1A28007EEB4D /* Decompression.swift */,
 				A2DD126ADB4E1A13D167A112 /* FITSFile.swift */,
@@ -680,6 +683,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				26629D93C31EAFC63E0CE563 /* Angles.swift in Sources */,
+				F32BC1B024F48EB7990BA82E /* Avro.swift in Sources */,
 				89AEBF6A0523FFE38E5B9AF9 /* Catalogue.swift in Sources */,
 				115F73BDE6664B3707E6A3A0 /* Decompression.swift in Sources */,
 				D6E9F6FD95E00E052E2459A4 /* FITSFile.swift in Sources */,

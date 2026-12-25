@@ -37,6 +37,24 @@ enum ParquetCodec: Int {
     }
 }
 
+/// When the size of the result is not known.
+func decompressZstandard(_ bytes: Bytes, atMost limit: Int) throws -> [UInt8] {
+    var size = max(16 * bytes.count, 1 << 16)
+    while true {
+        size = min(size, limit)
+        do {
+            return try [UInt8](unsafeUninitializedCapacity: size) { output, count in
+                var decoder = Zstandard(input: bytes, output: UnsafeMutableBufferPointer(rebasing: output[..<size]))
+                count = try decoder.decode(isWhole: false)
+            }
+        } catch {
+            // There may have been too little place for it
+            guard size < limit else { throw error }
+            size *= 16
+        }
+    }
+}
+
 private func decodeByApple(_ bytes: Bytes, _ output: UnsafeMutableBufferPointer<UInt8>, _ size: Int, _ algorithm: compression_algorithm) -> Bool {
     guard let source = bytes.baseAddress else { return false }
     return compression_decode_buffer(output.baseAddress!, size, source, bytes.count, nil, algorithm) == size
@@ -242,7 +260,9 @@ private struct Zstandard {
         return Bytes(rebasing: input[at..<(at + count)])
     }
 
-    mutating func decode() throws {
+    /// - Returns: How many bytes there were, all that there is place for unless told otherwise.
+    @discardableResult
+    mutating func decode(isWhole: Bool = true) throws -> Int {
         while at < input.count {
             let magic = try number(4)
             if magic & 0xffff_fff0 == 0x184d_2a50 {
@@ -275,7 +295,8 @@ private struct Zstandard {
             }
             if flags & 4 != 0 { at += 4 }
         }
-        guard done == output.count else { throw Damaged() }
+        guard done == output.count || !isWhole else { throw Damaged() }
+        return done
     }
 
     private mutating func put(_ bytes: Bytes) throws {
