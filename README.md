@@ -1,0 +1,84 @@
+# FView
+
+A fast native viewer of FITS files for macOS 14 and later: images, spectra, light curves and tables. Tables may also be in VOTable, Parquet, Avro and text files, including alerts of ZTF and Rubin with their light curves and cutouts.
+
+It is written in Swift, with Metal for the images, and needs nothing but the system: [CFITSIO](https://heasarc.gsfc.nasa.gov/docs/software/fitsio/) is built in.
+
+<img src="Screenshots/image.png" alt="Image of M51 with a radial profile of a star">
+
+<img src="Screenshots/alerts.png" width="49%" alt="A folder of ZTF alerts as a table, with the cutouts and the light curve of one of them"> <img src="Screenshots/spectrum.png" width="49%" alt="Spectrum of a quasar with markers of spectral lines and a fit of H beta">
+
+<sub>Data: Digitized Sky Survey, STScI/NASA, by way of CDS hips2fits; public alerts of the Zwicky Transient Facility; composite spectrum of SDSS quasars, Vanden Berk et al. 2001.</sub>
+
+## Installation
+
+There are no binaries yet. Building takes Xcode, and no Apple developer account:
+
+```sh
+./build.sh
+ditto build/DerivedData/Build/Products/Release/FView.app /Applications/FView.app
+```
+
+## Files
+
+| Format | Extensions | |
+| --- | --- | --- |
+| FITS | fits, fit, fts, ft, fz, and those of instruments, as pha, lc or evt | Compressed images too |
+| VOTable | vot, votable, xml | Text and binary data |
+| Parquet | parquet, parq, pq | All the usual compressions except LZO |
+| Avro | avro | With the schema inside; uncompressed, Deflate, Snappy or Zstandard |
+| Text | csv, tsv, tab, txt, dat, cat, asc, ascii, ecsv | Including the catalogues of SExtractor |
+
+Any of these may also be compressed by gzip.
+
+**File → Open Folder…** (⇧⌘O) opens all the Parquet or Avro files of a folder and its subfolders as a single table, as for a folder of alert packets. The files may differ in their columns; those that cannot be read are left out, with a warning.
+
+## Images
+
+- Only what is on the screen is read in full detail, so large images open quickly. Cubes have a slider for their planes.
+- Cuts by zscale, percentile or the full range, or set on the histogram: drag its edges for the contrast, or its middle for the brightness. Linear, square root, asinh and logarithmic stretch, and four colour maps.
+- Position, value and sky coordinates of the pixel under the pointer, always from the file itself. Undefined pixels are cross-hatched.
+- Scroll to move, pinch or ⌘-scroll to zoom, double-click to fit. A panner in the corner shows the whole image.
+- **Line cut**: values along a line, which may be averaged over a width.
+- **Radial profile**: centred on the source, with a Moffat fit. Option-click takes the point as it is.
+- **Catalogues**: positions from any open table, or from another file, marked over the image. Clicking a mark selects its row in the table, and the other way round.
+
+## Spectra and light curves
+
+These are recognised by the axes of an image or the names of the columns, and can be shown as the image or the table they are as well:
+
+- 1D images with linear or logarithmic wavelengths, IRAF multispec, and tables with wavelengths and fluxes
+- X-ray spectra
+- light curves
+
+Spectra have markers of common lines, shifted by a velocity or a redshift, and fits of a line by a Gaussian or a Lorentzian: position, width, flux and equivalent width, with their errors.
+
+## Tables
+
+- Any number of rows, read as they are scrolled to. Click a header to sort, and copy the selected rows to paste them in a spreadsheet.
+- Filters in the [syntax of CFITSIO](https://heasarc.gsfc.nasa.gov/docs/software/fitsio/c/c_user/node101.html), such as `MAG < 18 && DEC > 0`. Names with spaces or signs in them go between dollar signs: `$B-V$ > 1`.
+- Plots of any column against another, with logarithmic and flipped axes. Crowded points are coloured by their density.
+
+Tables of alerts have more for the selected row:
+
+- The light curve from the lists in its cells, by bands and with errors, forced photometry and upper limits. The forced photometry of ZTF is converted to magnitudes by the zero point of each image.
+- The cutouts. Double-click one to open it as an image.
+
+Any plot can be moved to a window of its own.
+
+## Limitations
+
+- FView only shows files, and never changes them. Plots and filtered tables cannot be saved yet.
+- Tables that are not FITS are read into memory whole. For a folder of 20,000 ZTF alerts this takes about 2.5 seconds, with 3.5 GB of memory while opening and 1.5 GB after.
+- Avro packets without a schema, as in the streams of Kafka, cannot be opened, nor can VOTables with their data in another file or in FITS.
+- Sky coordinates are for the zenithal projections only: TAN, with SIP and TPV distortions, SIN, ARC, ZPN, STG and ZEA.
+
+## Development
+
+The Xcode project is made by [XcodeGen](https://github.com/yonaskolb/XcodeGen): after adding files or editing `project.yml`, run `xcodegen`. To run the tests:
+
+```sh
+xcodebuild -project FView.xcodeproj -scheme FView -derivedDataPath build/DerivedData test
+```
+
+`FITSKit` has the reading and the mathematics, `App` the interface, and `Vendor/cfitsio` the unmodified sources of CFITSIO, under [their own licence](Vendor/cfitsio/License.txt). `CLAUDE.md` describes the architecture.
