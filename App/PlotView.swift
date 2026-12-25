@@ -44,6 +44,8 @@ struct PlotData {
     var showsDensity = false
     var pointSize: CGFloat = 3
     var markers: [Marker] = []
+    /// What the colours are. Shown apart from the plot, and drawn only when it is saved.
+    var legend: [(label: String, colour: NSColor)] = []
     var xLabel: String
     var yLabel: String
 }
@@ -372,6 +374,63 @@ final class PlotView: NSView {
         if rect.height < 15 || tool == .fit { (rect.origin.y, rect.size.height) = (area.minY, area.height) }
         rect = rect.intersection(area)
         return rect.isNull ? nil : rect
+    }
+
+    // MARK: Saving
+
+    /// The plot as it is shown, in light colours whatever those of the screen are.
+    func picture(isPDF: Bool) -> Data? {
+        let copy = PlotView(frame: bounds)
+        copy.appearance = NSAppearance(named: .aqua)
+        // Not the same one, for nothing to change on the screen
+        (copy.zoom.full, copy.zoom.x, copy.zoom.y) = (zoom.full, zoom.x, zoom.y)
+        copy.showsGrid = showsGrid
+        copy.update(data, isLogarithmic: isLogarithmic)
+        let result = NSMutableData()
+        var frame = CGRect(x: 0, y: 0, width: bounds.width, height: bounds.height + (data.legend.isEmpty ? 0 : 16))
+        func draw(in context: CGContext) {
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
+            copy.effectiveAppearance.performAsCurrentDrawingAppearance {
+                NSColor.textBackgroundColor.setFill()
+                frame.fill()
+                copy.draw(copy.bounds)
+                copy.drawLegend(top: frame.maxY, context)
+            }
+            NSGraphicsContext.restoreGraphicsState()
+        }
+        if isPDF {
+            guard let consumer = CGDataConsumer(data: result), let context = CGContext(consumer: consumer, mediaBox: &frame, nil) else { return nil }
+            context.beginPDFPage(nil)
+            draw(in: context)
+            context.endPDFPage()
+            context.closePDF()
+            return result as Data
+        }
+        let scale = 3.0
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(data: nil, width: Int(frame.width * scale), height: Int(frame.height * scale), bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        context.scaleBy(x: scale, y: scale)
+        draw(in: context)
+        guard let image = context.makeImage() else { return nil }
+        let bitmap = NSBitmapImageRep(cgImage: image)
+        // In points, for the resolution to be known
+        bitmap.size = frame.size
+        return bitmap.representation(using: .png, properties: [:])
+    }
+
+    /// Along the top, ending where the axes do.
+    private func drawLegend(top: CGFloat, _ context: CGContext) {
+        var x = plotArea.maxX
+        for (label, colour) in data.legend.reversed() {
+            let text = NSAttributedString(string: label, attributes: [.font: Self.font, .foregroundColor: NSColor.labelColor]), size = text.size()
+            x -= size.width
+            text.draw(at: CGPoint(x: x, y: top - 4 - size.height))
+            context.setFillColor(colour.cgColor)
+            context.fillEllipse(in: CGRect(x: x - 9, y: top - 4 - size.height / 2 - 3, width: 6, height: 6))
+            x -= 20
+        }
     }
 
     // MARK: Drawing

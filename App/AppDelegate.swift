@@ -1,7 +1,7 @@
 import AppKit
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuItemValidation {
     func applicationWillFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = makeMenu()
     }
@@ -23,6 +23,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard panel.runModal() == .OK, let url = panel.url else { return }
         NSDocumentController.shared.openDocument(withContentsOf: url, display: true) { _, _, error in
             if let error { NSApp.presentError(error) }
+        }
+    }
+
+    // MARK: Saving
+
+    /// The one in front, which may be of a plot.
+    private var window: NSWindow? { NSApp.mainWindow ?? NSApp.orderedWindows.first }
+    private var document: Document? { window?.windowController?.document as? Document }
+
+    @objc func saveTable(_ sender: Any?) {
+        guard let window, let document, let table = document.viewer?.table else { return }
+        SavePanel.save(table, name: document.displayName, over: window)
+    }
+
+    @objc func savePlot(_ sender: Any?) {
+        guard let window, let document, let plot = PlotView.first(in: window) else { return }
+        SavePanel.save(plot, name: document.displayName, over: window)
+    }
+
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        switch item.action {
+        case #selector(saveTable(_:)): return document?.viewer?.table != nil && window?.attachedSheet == nil
+        case #selector(savePlot(_:)): return window.map { PlotView.first(in: $0) != nil && $0.attachedSheet == nil } ?? false
+        default: return true
         }
     }
 
@@ -61,6 +85,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             item("Open Folder…", #selector(openFolder(_:)), "o", [.command, .shift]),
             .separator(),
             item("Close", #selector(NSWindow.performClose(_:)), "w"),
+            .separator(),
+            item("Save Table…", #selector(saveTable(_:)), "s"),
+            item("Save Plot…", #selector(savePlot(_:)), "s", [.command, .shift]),
         ])
         add("Edit", [
             item("Cut", #selector(NSText.cut(_:)), "x"),
@@ -93,9 +120,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// Fills the menu of the catalogues with those of the files that are open now.
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
-        // The window in front may be of a plot
-        let document = (NSApp.mainWindow ?? NSApp.orderedWindows.first)?.windowController?.document as? NSDocument
-        let controller = document?.windowControllers.lazy.compactMap { $0 as? DocumentWindowController }.first
+        let controller = window?.windowController?.document.flatMap { $0 as? NSDocument }?.windowControllers.lazy.compactMap { $0 as? DocumentWindowController }.first
         let current = controller?.viewer
         func add(_ title: String, _ action: Selector) -> NSMenuItem {
             let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")

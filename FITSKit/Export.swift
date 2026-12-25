@@ -1,0 +1,233 @@
+import CFITSIO
+import Foundation
+
+/// The files that rows of a table can be saved to.
+public enum TableFormat: String, CaseIterable, Sendable {
+    case fits, csv
+}
+
+extension FITSFile {
+    /// Rows, or bytes, to take at a time.
+    private static let rowsTaken = 10_000, bytesTaken = 1 << 23
+
+    /// Saves rows of a table in the order given, or all of them if there is none.
+    ///
+    /// - Parameter note: How they were selected, for the history in the header.
+    public func save(_ hdu: FITSHDU, rows: [Int]?, to url: URL, as format: TableFormat, note: String? = nil) throws {
+        guard case .table(let count, let columns) = hdu.content else { throw FITSError("Not a table") }
+        guard url.resolvingSymlinksInPath().standardizedFileURL != self.url.resolvingSymlinksInPath().standardizedFileURL else {
+            throw FITSError("This is the file that the table is from. Choose another name")
+        }
+        try select(hdu)
+        // In a damaged file there may be any number of them
+        guard let table = fptr?.pointee.Fptr.pointee, count == 0 || table.rowlength > 0 && count <= Int(size / table.rowlength) else {
+            throw FITSError("The table is not complete")
+        }
+        let rows = rows ?? Array(0..<count), files = FileManager.default
+        // The file there was, if any, stays until the new one is complete
+        let folder = try files.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: url, create: true)
+        defer { try? files.removeItem(at: folder) }
+        let new = folder.appendingPathComponent("table")
+        switch format {
+        case .fits: try saveFITS(hdu, columns, rows, to: new, note: note)
+        case .csv: try saveCSV(hdu, columns, rows, to: new)
+        }
+        if files.fileExists(atPath: url.path) { _ = try files.replaceItemAt(url, withItemAt: new) } else { try files.moveItem(at: new, to: url) }
+    }
+
+    /// Rows that go one after another in the file, to be read together.
+    private static func runs(_ rows: ArraySlice<Int>) -> [Range<Int>] {
+        var runs: [Range<Int>] = []
+        for row in rows {
+            if let last = runs.last, last.upperBound == row { runs[runs.count - 1] = last.lowerBound..<(row + 1) } else { runs.append(row..<(row + 1)) }
+        }
+        return runs
+    }
+
+    // MARK: FITS
+
+    /// Copies the rows as they are in the file, byte by byte, with the header of the table.
+    private func saveFITS(_ hdu: FITSHDU, _ columns: [FITSColumn], _ rows: [Int], to url: URL, note: String?) throws {
+        var out: UnsafeMutablePointer<fitsfile>?
+        try check { ffdkinit(&out, url.path, &$0) }
+        var isClosed = false
+        defer {
+            var status: Int32 = 0
+            if !isClosed { ffclos(out, &status) }
+            ffcmsg()
+        }
+        if !isConverted, let first = hdus.first, first.index != hdu.index, !first.hasData {
+            try select(first)
+            try check { ffcphd(fptr, out, &$0) }
+        } else {
+            try check { ffcrim(out, BYTE_IMG, 0, nil, &$0) }
+        }
+        try select(hdu)
+        try check { ffcphd(fptr, out, &$0) }
+        // These would not be true any more
+        for key in ["THEAP", "CHECKSUM", "DATASUM"] {
+            var status: Int32 = 0
+            ffdkey(out, key, &status)
+            ffcmsg()
+        }
+        if let note {
+            let plain = String(String.UnicodeScalarView(note.unicodeScalars.map { (32..<127).contains($0.value) ? $0 : "?" }))
+            try check { ffphis(out, plain, &$0) }
+        }
+        try check { ffmkyj(out, "NAXIS2", Int64(rows.count), nil, &$0) }
+        try check { ffmkyj(out, "PCOUNT", 0, nil, &$0) }
+        try check { ffrdef(out, &$0) }
+
+        guard let table = fptr?.pointee.Fptr.pointee else { throw FITSError("Not a table") }
+        let stride = Int(table.rowlength), heapStart = Int(table.heapstart)
+        /// Those with their values in the heap: where in the row it is told, whether in 64 bits, and how many bits a value takes.
+        let listed: [(offset: Int, isLong: Bool, bits: Int)] = try columns.filter(\.isVariableLength).map { column in
+            let type = column.format.uppercased().drop { $0.isNumber }.prefix(2)
+            guard type.count == 2, let last = type.last,
+                  let bits = ["X": 1, "L": 8, "A": 8, "B": 8, "S": 8, "I": 16, "U": 16, "J": 32, "V": 32, "E": 32, "K": 64, "W": 64, "D": 64, "C": 64, "M": 128][last] else {
+                throw FITSError("The format of the column \(column.name) is not known")
+            }
+            return (Int(table.tableptr[column.index - 1].tbcol), type.first == "Q", bits)
+        }
+
+        var heap: [(start: Int, count: Int)] = [], heapSize = 0, done = 0
+        let taken = max(1, Self.bytesTaken / max(stride, 1))
+        while done < rows.count {
+            let part = rows[done..<min(done + taken, rows.count)]
+            var bytes = [UInt8](repeating: 0, count: part.count * stride)
+            try bytes.withUnsafeMutableBufferPointer { bytes in
+                var at = 0
+                for run in Self.runs(part) {
+                    try check { ffgtbb(fptr, Int64(run.lowerBound + 1), 1, Int64(run.count * stride), bytes.baseAddress! + at, &$0) }
+                    at += run.count * stride
+                }
+                let raw = UnsafeMutableRawBufferPointer(bytes)
+                for row in 0..<part.count {
+                    for (offset, isLong, bits) in listed {
+                        let place = row * stride + offset
+                        func load(_ i: Int) -> Int {
+                            isLong ? Int(Int64(bigEndian: raw.loadUnaligned(fromByteOffset: place + 8 * i, as: Int64.self)))
+                                : Int(UInt32(bigEndian: raw.loadUnaligned(fromByteOffset: place + 4 * i, as: UInt32.self)))
+                        }
+                        let count = load(0), start = load(1), (all, isOver) = count.multipliedReportingOverflow(by: bits)
+                        guard count >= 0, start >= 0, !isOver, all < Int.max - 8, start < Int(table.heapsize) || count == 0 else { throw FITSError("The table is damaged") }
+                        let size = (all + 7) / 8, new = size > 0 ? heapSize : 0
+                        guard size <= Int(table.heapsize) - start || size == 0 else { throw FITSError("The table is damaged") }
+                        if isLong { raw.storeBytes(of: Int64(new).bigEndian, toByteOffset: place + 8, as: Int64.self) } else {
+                            guard new <= Int(Int32.max) else { throw FITSError("There is too much in the lists of the table for its format") }
+                            raw.storeBytes(of: UInt32(new).bigEndian, toByteOffset: place + 4, as: UInt32.self)
+                        }
+                        guard size > 0 else { continue }
+                        // What was together stays together
+                        if let last = heap.last, last.start + last.count == start { heap[heap.count - 1].count += size } else { heap.append((start, size)) }
+                        heapSize += size
+                    }
+                }
+                try check { ffptbb(out, Int64(done + 1), 1, Int64(bytes.count), bytes.baseAddress!, &$0) }
+            }
+            done += part.count
+        }
+
+        if heapSize > 0 {
+            try check { ffmkyj(out, "PCOUNT", Int64(heapSize), nil, &$0) }
+            try check { ffrdef(out, &$0) }
+            var buffer = [UInt8](repeating: 0, count: Self.bytesTaken), filled = 0, written = rows.count * stride
+            func flush() throws {
+                guard filled > 0 else { return }
+                try check { ffpextn(out, Int64(written), Int64(filled), &buffer, &$0) }
+                written += filled
+                filled = 0
+            }
+            for (start, count) in heap {
+                var at = 0
+                while at < count {
+                    if filled == buffer.count { try flush() }
+                    let size = min(count - at, buffer.count - filled)
+                    try buffer.withUnsafeMutableBufferPointer { buffer in
+                        try check { ffgextn(fptr, Int64(heapStart + start + at), Int64(size), buffer.baseAddress! + filled, &$0) }
+                    }
+                    at += size
+                    filled += size
+                }
+            }
+            try flush()
+        }
+        isClosed = true
+        try check { ffclos(out, &$0) }
+    }
+
+    // MARK: CSV
+
+    /// Writes the values in full, with lists as those of JSON. What is undefined is left empty, and files in the cells are left out.
+    private func saveCSV(_ hdu: FITSHDU, _ columns: [FITSColumn], _ rows: [Int], to url: URL) throws {
+        try Data().write(to: url)
+        let file = try FileHandle(forWritingTo: url)
+        defer { try? file.close() }
+        let columns = columns.filter { !(isConverted && $0.isBinary) }
+        guard !columns.isEmpty else { throw FITSError("There is nothing in the table to be written as text") }
+        try file.write(contentsOf: Data((columns.map { Self.quoted($0.name) }.joined(separator: ",") + "\n").utf8))
+        var done = 0
+        while done < rows.count {
+            let part = rows[done..<min(done + Self.rowsTaken, rows.count)], runs = Self.runs(part)
+            let cells = try columns.map { column in try runs.flatMap { try values(column, of: hdu, rows: $0) } }
+            var text = ""
+            for row in 0..<part.count {
+                for (i, column) in cells.enumerated() {
+                    if i > 0 { text += "," }
+                    text += column[row]
+                }
+                text += "\n"
+            }
+            try file.write(contentsOf: Data(text.utf8))
+            done += part.count
+        }
+    }
+
+    private static func quoted(_ text: String) -> String {
+        // By bytes, as a line end of two characters is a single one in Swift
+        guard text.utf8.contains(where: { [44, 34, 10, 13].contains($0) }) || text.first == " " || text.last == " " else { return text }
+        return "\"" + text.replacing("\"", with: "\"\"") + "\""
+    }
+
+    private static func quotedInList(_ text: String) -> String {
+        // Undefined ones are kept as empty
+        text.isEmpty ? "null" : (try? JSONEncoder().encode(text)).map { String(decoding: $0, as: UTF8.self) } ?? "null"
+    }
+
+    private func values(_ column: FITSColumn, of hdu: FITSHDU, rows: Range<Int>) throws -> [String] {
+        if column.isTextList {
+            return rows.map { row in
+                let texts = readTexts(column, of: hdu, row: row)
+                return texts.isEmpty ? "" : Self.quoted("[" + texts.map(Self.quotedInList).joined(separator: ", ") + "]")
+            }
+        }
+        if column.isScalar { return try elements(column, of: hdu, row: rows.lowerBound, count: rows.count, isList: false) }
+        return try rows.map { row in
+            let count = try cellLength(column, of: hdu, row: row)
+            if abs(column.typeCode) == TBIT {
+                // They come by eight
+                return String((0..<((count + 7) / 8)).map { elementText(column, row: row, element: $0) }.joined().prefix(count))
+            }
+            return count == 0 ? "" : Self.quoted("[" + (try elements(column, of: hdu, row: row, count: count, isList: true)).joined(separator: ", ") + "]")
+        }
+    }
+
+    /// Values one after another: of a list, or of a column with one in each cell.
+    private func elements(_ column: FITSColumn, of hdu: FITSHDU, row: Int, count: Int, isList: Bool) throws -> [String] {
+        let undefined = isList ? "null" : "", type = abs(column.typeCode)
+        if type == TFLOAT || type == TDOUBLE {
+            return try readColumn(column, of: hdu, row: row, count: count).map { $0.isNaN ? undefined : type == TFLOAT ? "\(Float($0))" : "\($0)" }
+        }
+        // The longest unsigned ones have no place among these
+        if column.isNumeric, type != TULONGLONG { return try readIntegers(column, of: hdu, row: row, count: count).map { $0.map(String.init) ?? undefined } }
+        try select(hdu)
+        // Not to be found in any text
+        let mark = "\u{1}"
+        return (0..<count).map { i in
+            let text = elementText(column, row: isList ? row : row + i, element: isList ? i : 0, undefined: mark)
+            if text == mark { return undefined }
+            if type == TLOGICAL { return text == "T" ? "true" : "false" }
+            return column.isNumeric ? text : isList ? Self.quotedInList(text) : Self.quoted(text)
+        }
+    }
+}

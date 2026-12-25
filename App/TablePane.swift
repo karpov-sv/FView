@@ -228,6 +228,21 @@ final class TableModel {
             message = "Copied \(rows.count) row\(rows.count == 1 ? "" : "s")"
         }
     }
+
+    /// Saves the rows as they are shown, or only those selected.
+    func save(to url: URL, as format: TableFormat, isSelectionOnly: Bool) async throws {
+        let hdu = hdu, selected = selection.rows
+        var rows = order
+        if isSelectionOnly { rows = order?.filter { selected.contains($0) } ?? Array(selected) }
+        let all = rows, count = rows?.count ?? rowCount
+        let note = "Rows saved by FView: " + (isSelectionOnly ? "selected by hand" : filter.isEmpty ? "all" : filter)
+        message = "Saving"
+        do { try await reader.read { try $0.save(hdu, rows: all, to: url, as: format, note: note) } } catch {
+            message = ""
+            throw error
+        }
+        message = "Saved \(count) row\(count == 1 ? "" : "s") to \(url.lastPathComponent)"
+    }
 }
 
 struct TablePane: View {

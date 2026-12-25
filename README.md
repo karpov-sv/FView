@@ -66,9 +66,14 @@ Tables of alerts have more for the selected row:
 
 Any plot can be moved to a window of its own.
 
+## Saving
+
+- **File → Save Table…** (⌘S) writes the rows as they are filtered and sorted, or only the selected ones, to FITS or CSV. This also converts tables of the other formats, and whole folders, to FITS. CSV has the lists in the cells as `[1.5, 2.5]`, and leaves out the cutouts.
+- **File → Save Plot…** (⇧⌘S) writes a plot as it is shown to PDF or PNG.
+
 ## Limitations
 
-- FView only shows files, and never changes them. Plots and filtered tables cannot be saved yet.
+- FView never changes the files it shows. Images, and the values of spectra and profiles, cannot be saved yet.
 - Tables that are not FITS are read into memory whole. For a folder of 20,000 ZTF alerts this takes about 2.5 seconds, with 3.5 GB of memory while opening and 1.5 GB after.
 - Avro packets without a schema, as in the streams of Kafka, cannot be opened, nor can VOTables with their data in another file or in FITS.
 - Sky coordinates are for the zenithal projections only: TAN, with SIP and TPV distortions, SIN, ARC, ZPN, STG and ZEA.

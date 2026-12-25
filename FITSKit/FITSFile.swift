@@ -80,7 +80,7 @@ public struct FITSPlane: Sendable {
 public final class FITSFile {
     /// Not optional for CFITSIO, whatever its manual says: it crashes on undefined values without it.
     private var anyNull: Int32 = 0
-    private var fptr: UnsafeMutablePointer<fitsfile>?
+    private(set) var fptr: UnsafeMutablePointer<fitsfile>?
     public let url: URL
     /// Whether it was of another format: the HDUs and their headers are then made up, the first one being empty.
     public let isConverted: Bool
@@ -162,7 +162,7 @@ public final class FITSFile {
         ffcmsg()
     }
 
-    private func check(_ body: (inout Int32) -> Void) throws {
+    func check(_ body: (inout Int32) -> Void) throws {
         var status: Int32 = 0
         body(&status)
         if status != 0 { throw FITSError(status: status) }
@@ -248,11 +248,11 @@ public final class FITSFile {
     }
 
     /// The first elements of the cells as they are, with undefined ones as nil.
-    func readIntegers(_ column: FITSColumn, of hdu: FITSHDU, count: Int) throws -> [Int64?] {
+    func readIntegers(_ column: FITSColumn, of hdu: FITSHDU, row: Int = 0, count: Int) throws -> [Int64?] {
         guard count > 0 else { return [] }
         try select(hdu)
         var values = [Int64](repeating: 0, count: count), flags = [CChar](repeating: 0, count: count)
-        try check { ffgcfjj(fptr, Int32(column.index), 1, 1, Int64(count), &values, &flags, &anyNull, &$0) }
+        try check { ffgcfjj(fptr, Int32(column.index), Int64(row + 1), 1, Int64(count), &values, &flags, &anyNull, &$0) }
         return zip(values, flags).map { $1 == 0 ? $0 : nil }
     }
 
@@ -271,12 +271,17 @@ public final class FITSFile {
         return results.map { $0 == 1 }
     }
 
+    /// Of the file in bytes, with nothing compressed.
+    var size: Int64 { fptr?.pointee.Fptr.pointee.logfilesize ?? 0 }
+
     /// Number of elements in a given cell, for variable-length columns too.
     func cellLength(_ column: FITSColumn, of hdu: FITSHDU, row: Int) throws -> Int {
         guard column.isVariableLength else { return column.repeatCount }
         try select(hdu)
         var length: Int64 = 0, offset: Int64 = 0
         try check { ffgdesll(fptr, Int32(column.index), Int64(row + 1), &length, &offset, &$0) }
+        // In a damaged file it may be anything
+        guard length <= size * 8 else { throw FITSError("The table is damaged") }
         return max(Int(length), 0)
     }
 
@@ -292,14 +297,15 @@ public final class FITSFile {
     }
 
     /// An element of a cell as text, the HDU being selected already.
-    func elementText(_ column: FITSColumn, row: Int, element: Int) -> String {
+    func elementText(_ column: FITSColumn, row: Int, element: Int, undefined: String = "-") -> String {
         let isText = abs(column.typeCode) == TSTRING
         var status: Int32 = 0, length: Int64 = 0, offset: Int64 = 0
         if isText, column.isVariableLength { ffgdesll(fptr, Int32(column.index), Int64(row + 1), &length, &offset, &status) }
+        guard length <= size else { return "" }
         let capacity = max(Int(FLEN_VALUE), isText ? max(column.repeatCount, Int(length)) : 0) + 1
         let text = cString(capacity) { buffer in
             var pointer: UnsafeMutablePointer<CChar>? = buffer
-            var null: [CChar] = [45, 0]  // "-"
+            var null = Array(undefined.utf8CString)
             ffgcvs(fptr, Int32(column.index), Int64(row + 1), Int64(element + 1), 1, &null, &pointer, &anyNull, &status)
         }
         if status != 0 {

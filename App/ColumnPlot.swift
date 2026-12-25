@@ -179,6 +179,7 @@ final class ColumnPlotModel {
                 data.series[i].colour = bands.firstIndex(of: part.band).map { Self.colour(of: part.band, $0) } ?? .controlAccentColor
                 data.series[i].symbol = part.kind == .detection ? .disc : part.kind == .forced ? .circle : .limit
             }
+            data.legend = bands.enumerated().map { ($1, Self.colour(of: $1, $0)) }
             // Alerts have the times without detections too
             let xs = plot.series.lazy.flatMap { zip($0.x, $0.y) }.filter { $0.0.isFinite && $0.1.isFinite }.map(\.0)
             if !isLogarithmicX, let low = xs.min(), let high = xs.max(), low < high {

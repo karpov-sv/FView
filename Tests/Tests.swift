@@ -1078,6 +1078,84 @@ final class Tests: XCTestCase {
         }
     }
 
+    func testSaving() throws {
+        let ids: [Int64] = [4_611_686_018_427_387_905, 2, 3, 4]
+        let url = try write { fptr, status in
+            var axes = 0
+            ffcrim(fptr, BYTE_IMG, 0, &axes, &status)
+            ffpkys(fptr, "OBSERVER", "Someone", nil, &status)
+            self.table(fptr, [("ID", "K", "", []), ("MAG", "E", "mag", [1.1, .nan, 3, 4]), ("NAME", "8A", "", []), ("PAIR", "2D", "", [1, 2, 3, 4, 5, .nan, 7, 8]),
+                              ("SHORT", "1PJ", "", []), ("LONG", "1QD", "", []), ("FLAG", "L", "", []), ("COUNT", "I", "", [5, 6, 7, 8]), ("BITS", "10X", "", [])], rows: 4, &status)
+            var ids = ids
+            ffpcljj(fptr, 1, 1, 1, 4, &ids, &status)
+            for (row, name) in ["a,b", "say \"no\"", "", "-"].enumerated() where !name.isEmpty {
+                name.withCString { text in
+                    var pointer: UnsafeMutablePointer<CChar>? = UnsafeMutablePointer(mutating: text)
+                    _ = ffpcls(fptr, 3, Int64(row + 1), 1, 1, &pointer, &status)
+                }
+            }
+            for row in 1...4 where row != 3 {
+                var list = (0..<row).map { Int32(row * 10 + $0) }, reals = [Double(row) + 0.5]
+                ffpclk(fptr, 5, Int64(row), 1, Int64(row), &list, &status)
+                ffpcld(fptr, 6, Int64(row), 1, 1, &reals, &status)
+            }
+            var flags: [CChar] = [1, 0, 1, 0], bits: [CChar] = [1, 0, 0, 0, 0, 0, 0, 0, 0, 1]
+            ffpclx(fptr, 9, 1, 1, 10, &bits, &status)
+            ffpcll(fptr, 7, 1, 1, 4, &flags, &status)
+            ffpcks(fptr, &status)
+        }
+        let file = try FITSFile(url: url), hdu = try XCTUnwrap(file.hdus.last), columns = hdu.content.columns
+        // Those there and back again, some more than once
+        for rows in [[3, 0, 1, 2], [1, 2], [0, 3, 0], []] {
+            let copy = directory.appendingPathComponent("copy.fits")
+            try file.save(hdu, rows: rows, to: copy, as: .fits, note: "MAG < 5")
+            let new = try FITSFile(url: copy), saved = try XCTUnwrap(new.hdus.last)
+            XCTAssertNil(new.problem)
+            XCTAssertEqual(new.hdus.count, 2)
+            XCTAssertEqual(new.hdus[0].header.string("OBSERVER"), "Someone")
+            XCTAssertNil(saved.header.string("DATASUM"))
+            XCTAssertEqual(try new.readText(saved, columns: saved.content.columns, rows: Array(rows.indices)), try file.readText(hdu, columns: columns, rows: rows))
+        }
+        XCTAssertThrowsError(try file.save(hdu, rows: nil, to: url, as: .fits))
+
+        let text = directory.appendingPathComponent("copy.csv")
+        try file.save(hdu, rows: nil, to: text, as: .csv)
+        XCTAssertEqual(try String(contentsOf: text, encoding: .utf8), """
+        ID,MAG,NAME,PAIR,SHORT,LONG,FLAG,COUNT,BITS
+        4611686018427387905,1.1,"a,b","[1.0, 2.0]",[10],[1.5],true,5,1000000001
+        2,,"say ""no\""","[3.0, 4.0]","[20, 21]",[2.5],false,6,0000000000
+        3,3.0,,"[5.0, null]",,,true,7,0000000000
+        4,4.0,-,"[7.0, 8.0]","[40, 41, 42, 43]",[4.5],false,8,0000000000
+
+        """)
+        let again = try FITSFile(url: text), read = try XCTUnwrap(again.hdus.last)
+        XCTAssertEqual(try again.readIntegers(read.content.columns[0], of: read, count: 4), ids)
+
+        // Damaged ones are to be refused, or saved as something, but not to crash
+        let data = try Data(contentsOf: url), bad = directory.appendingPathComponent("bad.fits")
+        // From the names of the columns on: with some of the numbers before them damaged, CFITSIO makes up how many columns there are
+        for i in stride(from: 2880 + 8 * 80, to: data.count, by: 19) {
+            var damaged = data
+            damaged[i] ^= 0x7f
+            try damaged.write(to: bad)
+            guard let file = try? FITSFile(url: bad), let hdu = file.hdus.last, case .table(let rows, let columns) = hdu.content else { continue }
+            _ = try? file.readText(hdu, columns: columns, rows: Array(0..<min(rows, 4)))
+            for format in TableFormat.allCases { try? file.save(hdu, rows: nil, to: directory.appendingPathComponent("bad.\(format)"), as: format) }
+        }
+
+        // A table of another format, with texts in lists
+        let other = try other("lists.vot", """
+        <VOTABLE><RESOURCE><TABLE name="t"><FIELD name="n" datatype="int"/><FIELD name="x" datatype="double" arraysize="*"/>
+        <DATA><TABLEDATA><TR><TD>1</TD><TD>1.5 2.5</TD></TR><TR><TD></TD><TD></TD></TR></TABLEDATA></DATA></TABLE></RESOURCE></VOTABLE>
+        """), table = other.file.hdus[1]
+        try other.file.save(table, rows: [1, 0], to: text, as: .csv)
+        XCTAssertEqual(try String(contentsOf: text, encoding: .utf8), "n,x\n,\n1,\"[1.5, 2.5]\"\n")
+        let fits = directory.appendingPathComponent("lists.fits")
+        try other.file.save(table, rows: [1, 0], to: fits, as: .fits)
+        let converted = try FITSFile(url: fits)
+        XCTAssertEqual(try converted.readText(converted.hdus[1], columns: converted.hdus[1].content.columns, rows: [1]), [["1"], ["1.5, 2.5"]])
+    }
+
     func testFolders() throws {
         func parts(_ name: String, _ meaning: Parquet.Meaning, integers: [Int64] = [], reals: [Double] = [], texts: [String] = [], defined: [UInt8], repeated: [UInt8] = []) throws -> ColumnParts {
             var values = Parquet.Values()
