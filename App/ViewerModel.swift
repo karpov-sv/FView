@@ -44,7 +44,7 @@ final class ViewerModel: Identifiable {
     var showsData = false {
         didSet { if showsData { openData() } }
     }
-    @ObservationIgnored private var display = DisplaySettings()
+    @ObservationIgnored private var display = AppSettings.shared.display
     /// Plots in windows of their own by HDU, with the models they are of, for these to stay when another HDU is selected.
     private struct PlotWindow {
         let controller: PlotWindowController

@@ -113,17 +113,11 @@ struct ImagePane: View {
                 .labelsHidden()
                 .fixedSize()
                 Picker("Cuts", selection: $model.display.interval) {
-                    Text("Zscale").tag(DisplayInterval?.some(.zscale))
-                    Text("99%").tag(DisplayInterval?.some(.percentile))
-                    Text("Full").tag(DisplayInterval?.some(.minmax))
+                    CutsChoices()
                     if model.display.interval == nil { Text("Manual").tag(DisplayInterval?.none) }
                 }
-                Picker("Stretch", selection: $model.display.stretch) {
-                    ForEach(DisplayStretch.allCases, id: \.self) { Text($0.rawValue.capitalized) }
-                }
-                Picker("Colours", selection: $model.display.colormap) {
-                    ForEach(Colormap.allCases, id: \.self) { Text($0.rawValue.capitalized) }
-                }
+                Picker("Stretch", selection: $model.display.stretch) { StretchChoices() }
+                Picker("Colours", selection: $model.display.colormap) { ColourChoices() }
                 Toggle("Invert", isOn: $model.display.isInverted)
                 CatalogueMenu(viewer: viewer)
                 Spacer(minLength: 0)

@@ -6,13 +6,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         NSApp.mainMenu = makeMenu()
     }
 
+    /// AppKit does not ask for a new document when there are windows to restore, even if they then are not.
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        DispatchQueue.main.async { [self] in
+            let hasOpened = (NSDocumentController.shared as? DocumentController)?.hasOpened ?? false
+            if !AppSettings.shared.reopensWindows, !hasOffered, !hasOpened { _ = applicationOpenUntitledFile(NSApp) }
+        }
+    }
+
+    private var hasOffered = false
+
     /// There are no new documents in a viewer, so offer to open one instead.
     func applicationOpenUntitledFile(_ sender: NSApplication) -> Bool {
+        hasOffered = true
         NSDocumentController.shared.openDocument(nil)
         return true
     }
 
     func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true }
+
+    @objc func showSettings(_ sender: Any?) { SettingsWindowController.shared.showWindow(nil) }
 
     /// Of Parquet or Avro files, to be shown as a single table.
     @objc func openFolder(_ sender: Any?) {
@@ -80,6 +93,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
 
         add("FView", [
             item("About FView", #selector(NSApplication.orderFrontStandardAboutPanel(_:))),
+            .separator(),
+            item("Settings…", #selector(showSettings(_:)), ","),
             .separator(),
             item("Hide FView", #selector(NSApplication.hide(_:)), "h"),
             item("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]),

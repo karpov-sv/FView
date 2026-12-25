@@ -4,6 +4,11 @@ public struct SpectralLines: Sendable {
     /// Wavelengths in Angstroms: in air, or in vacuum below 2000.
     let lines: [(label: String, wavelength: Double)]
 
+    public init(name: String, lines: [(label: String, wavelength: Double)]) {
+        self.name = name
+        self.lines = lines
+    }
+
     /// Those of the sky do not move with the object.
     public var isSky: Bool { name == "Sky" }
 

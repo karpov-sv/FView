@@ -101,7 +101,7 @@ final class ImageModel {
         self.bitpix = bitpix
         // Cuts set by hand were for another image
         var display = display
-        if display.interval == nil { display.interval = .zscale }
+        if display.interval == nil { display.interval = AppSettings.shared.display.interval }
         self.display = display
         width = axes[0]
         height = axes[1]

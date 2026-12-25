@@ -72,6 +72,10 @@ Any plot can be moved to a window of its own.
 - **File → Save Plot…** (⇧⌘S) writes a plot as it is shown to PDF or PNG, or all the values in it to CSV: of a spectrum, a light curve, a profile or columns of a table.
 - **File → Save Image…** (⌥⌘S) writes an image to PNG with its cuts and colours: as in the window, with the marks over it, or whole, pixel for pixel, with undefined ones transparent.
 
+## Settings
+
+**FView → Settings…** (⌘,) has the cuts, stretch and colours that images are first shown with, a list of your own spectral lines, and whether to reopen the last windows when starting, which is off by default.
+
 ## Limitations
 
 - FView never changes the files it shows. Pictures of the largest images, above 100 million pixels or 16384 on a side, are saved reduced.

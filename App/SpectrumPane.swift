@@ -43,11 +43,11 @@ final class SpectrumModel {
 
     var hasLines: Bool { plot.wavelengthUnit.flatMap { SpectralLines.all[0].positions(unit: $0, isVacuum: false, redshift: 0) } != nil }
     /// Whether there are lines that move with the object.
-    var isShiftable: Bool { SpectralLines.all.contains { lines.contains($0.name) && !$0.isSky } }
+    var isShiftable: Bool { AppSettings.shared.lineGroups.contains { lines.contains($0.name) && !$0.isSky } }
 
     var showsAllLines: Bool {
-        get { lines.count == SpectralLines.all.count }
-        set { lines = newValue ? Set(SpectralLines.all.map(\.name)) : [] }
+        get { AppSettings.shared.lineGroups.allSatisfy { lines.contains($0.name) } }
+        set { lines = newValue ? Set(AppSettings.shared.lineGroups.map(\.name)) : [] }
     }
 
     // MARK: Fit
@@ -106,7 +106,7 @@ final class SpectrumModel {
             data.series.append(.init(x: [low, high], y: [low, high].map(fit.continuum), isReadable: false))
         }
         if let unit = plot.wavelengthUnit {
-            data.markers = SpectralLines.all.filter { lines.contains($0.name) }.flatMap { group in
+            data.markers = AppSettings.shared.lineGroups.filter { lines.contains($0.name) }.flatMap { group in
                 (group.positions(unit: unit, isVacuum: plot.isVacuum, redshift: redshift) ?? []).map {
                     PlotData.Marker(x: $0.position, label: $0.label, isDimmed: group.isSky)
                 }
@@ -150,7 +150,7 @@ struct SpectrumPane: View {
                     if model.hasLines {
                         Text("Lines")
                         Toggle("All", isOn: $model.showsAllLines).toggleStyle(.button)
-                        ForEach(SpectralLines.all, id: \.name) { group in
+                        ForEach(AppSettings.shared.lineGroups, id: \.name) { group in
                             Toggle(group.name, isOn: Binding(get: { model.lines.contains(group.name) }, set: { isOn in
                                 if isOn { model.lines.insert(group.name) } else { model.lines.remove(group.name) }
                             }))
@@ -241,7 +241,7 @@ private struct ShiftControls: View {
             } else {
                 // The square root makes room for small redshifts
                 Slider(value: Binding(get: { max(model.redshift, 0).squareRoot() }, set: { model.redshift = $0 * $0 }), in: 0...(7.0.squareRoot()))
-                TextField("Redshift", value: $model.redshift, format: .number.precision(.fractionLength(0...6)))
+                TextField("Redshift", value: $model.redshift, format: DecimalStyle(digits: 6))
                     .labelsHidden().frame(width: 70)
                 Stepper("Redshift", value: $model.redshift, step: 0.0005).labelsHidden()
             }

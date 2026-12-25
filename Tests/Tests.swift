@@ -337,6 +337,13 @@ final class Tests: XCTestCase {
         XCTAssertGreaterThan(range.lowerBound, -5)
     }
 
+    func testDecimalStyle() throws {
+        let style = DecimalStyle(digits: 4)
+        XCTAssertEqual(try ["5302.86", " 5302,86 ", "-3e2"].map(style.parse), [5302.86, 5302.86, -300])
+        for text in ["", "1,234.5", "nan", "5 000"] { XCTAssertThrowsError(try style.parse(text), text) }
+        XCTAssertEqual([12345.5, 0, 1.00004].map(style.format), ["12345.5", "0", "1"])
+    }
+
     func testSpectralLines() throws {
         let hydrogen = try XCTUnwrap(SpectralLines.all.first { $0.name == "H" })
         func alpha(_ unit: String, _ isVacuum: Bool, _ z: Double) -> Double? {
@@ -349,6 +356,8 @@ final class Tests: XCTestCase {
         // The sky stays where it is
         let sky = try XCTUnwrap(SpectralLines.all.first(where: \.isSky))
         XCTAssertEqual(sky.positions(unit: "Å", isVacuum: false, redshift: 1)?.first?.position, 4358.34)
+        let own = SpectralLines(name: "Custom", lines: [("a", 5000), ("a", 1500)])
+        XCTAssertEqual(own.positions(unit: "nm", isVacuum: false, redshift: 0.1)?.map { ($0.position * 1e6).rounded() / 1e6 }, [550, 165])
         XCTAssertEqual(SpectralLines.all.map(\.lines.count), [19, 17, 27, 19, 11])
     }
 

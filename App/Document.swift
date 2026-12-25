@@ -2,6 +2,23 @@ import AppKit
 import FITSKit
 import SwiftUI
 
+/// Opens the documents of the last time only if that is chosen in the settings.
+final class DocumentController: NSDocumentController {
+    /// Whether any other was asked for.
+    private(set) var hasOpened = false
+
+    override func openDocument(withContentsOf url: URL, display: Bool, completionHandler: @escaping (NSDocument?, Bool, Error?) -> Void) {
+        hasOpened = true
+        super.openDocument(withContentsOf: url, display: display, completionHandler: completionHandler)
+    }
+
+    override func reopenDocument(for url: URL?, withContentsOf contents: URL, display: Bool,
+                                 completionHandler: @escaping (NSDocument?, Bool, Error?) -> Void) {
+        guard AppSettings.shared.reopensWindows else { return completionHandler(nil, false, CocoaError(.userCancelled)) }
+        super.reopenDocument(for: url, withContentsOf: contents, display: display, completionHandler: completionHandler)
+    }
+}
+
 @objc(Document)
 final class Document: NSDocument {
     private var file: FITSFile?
