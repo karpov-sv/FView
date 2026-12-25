@@ -5,7 +5,8 @@ struct SidebarView: View {
     @Bindable var model: ViewerModel
 
     var body: some View {
-        List(model.listed, id: \.index, selection: $model.selection) { hdu in
+        // Not optional, for a click outside of the items to leave the selected one. There is none while the first is being looked for
+        List(model.listed, id: \.index, selection: Binding<Int>(get: { model.selection ?? -1 }, set: { model.selection = $0 })) { hdu in
             Label {
                 VStack(alignment: .leading) {
                     Text(model.title(of: hdu)).lineLimit(1).truncationMode(.middle)
