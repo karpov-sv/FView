@@ -63,6 +63,10 @@ final class Tests: XCTestCase {
         XCTAssertEqual(try sky(tan + scale)?.matrix, [-2, 0, 0, 2])
         XCTAssertEqual(try sky(tan + scale + ["PC001001= 0.0", "PC001002= 1.0", "PC002001= 1.0", "PC002002= 0.0"])?.matrix, [0, -2, 2, 0])
         XCTAssertEqual(try sky(tan + ["CD1_2   = 3.0", "CD2_1   = 4.0"])?.matrix, [0, 3, 4, 0])
+        // Both, as after a new solution: as astropy has it
+        XCTAssertEqual(try sky(tan + scale + ["CD1_1   = 3.0", "CD2_2   = 4.0", "PC1_1   = 0.0", "PC1_2   = 1.0", "PC2_1   = 1.0", "PC2_2   = 0.0"])?.matrix, [0, -2, 2, 0])
+        XCTAssertEqual(try sky(tan + ["CD1_1   = 3.0", "CD2_2   = 4.0", "PC1_1   = -5.0", "PC2_2   = 6.0"])?.matrix, [-5, 0, 0, 6])
+        XCTAssertEqual(try sky(tan + scale + ["CD1_1   = 3.0", "CD2_2   = 4.0"])?.matrix, [3, 0, 0, 4])
         // Latitude first
         let swapped = try XCTUnwrap(sky(["CTYPE1  = 'DEC--TAN'", "CTYPE2  = 'RA---TAN'"] + scale))
         XCTAssertEqual(swapped.center, [20, 10])

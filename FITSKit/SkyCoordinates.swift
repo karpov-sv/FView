@@ -57,13 +57,16 @@ public struct SkyCoordinates: Sendable {
 
         var rows: [[Double]]
         let cd = (1...2).map { i in (1...2).map { header.double("CD\(i)_\($0)") } }
-        if cd.joined().contains(where: { $0 != nil }) {
+        let given = (1...2).map { i in (1...2).map { header.double("PC\(i)_\($0)")
+            // As it was before the standard, and is in Pan-STARRS
+            ?? header.double("PC00\(i)00\($0)") } }
+        let hasPC = given.joined().contains { $0 != nil }
+        // There should not be both. If there are, CD is what was there before a new solution, and other software goes by PC too
+        if !hasPC, cd.joined().contains(where: { $0 != nil }) {
             rows = cd.map { $0.map { $0 ?? 0 } }
         } else {
-            guard let d1 = header.double("CDELT1"), let d2 = header.double("CDELT2") else { return nil }
-            var pc = (1...2).map { i in (1...2).map { header.double("PC\(i)_\($0)")
-                // As it was before the standard, and is in Pan-STARRS
-                ?? header.double("PC00\(i)00\($0)") ?? (i == $0 ? 1 : 0) } }
+            guard let d1 = header.double("CDELT1") ?? (hasPC ? 1 : nil), let d2 = header.double("CDELT2") ?? (hasPC ? 1 : nil) else { return nil }
+            var pc = (0...1).map { i in (0...1).map { given[i][$0] ?? (i == $0 ? 1 : 0) } }
             if let angle = header.double("CROTA\(second)"), angle != 0 {
                 let c = cos(angle * .pi / 180), s = sin(angle * .pi / 180)
                 pc = first == 1 ? [[c, -s * d2 / d1], [s * d1 / d2, c]] : [[c, s * d2 / d1], [-s * d1 / d2, c]]
