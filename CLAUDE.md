@@ -64,7 +64,7 @@ Tables are saved by `FITSFile.save` (`FITSKit/Export.swift`): to FITS as the byt
 
 The shader is compiled from a string at launch, because Xcode needs a separately downloaded toolchain for `.metal` files. Its `Uniforms` and `stretch` numbers have to match the Swift struct and the order of `DisplayStretch`.
 
-The view may be turned for the north to be up (`FITSKit/Orientation.swift`). Only `viewPoint` and `imagePoint` of `ImageCanvas` know how, with the same for the panner: everything over the image has to go through them, and not to take the sides of the image for those of the screen.
+`ImageLayout` (`FITSKit/ImageLayout.swift`) has where the pixels of an image go: as they are, or on a map of the sky with the north up and free of distortions (`SkyPlane`), only turned when the coordinates are not good enough for that. The image is drawn by a mesh of it, never resampled. The middle and the scale of `ImageCanvas` are in the units of the layout, and the panner, the grid and the buffers of the marks too; the cuts, the tiles and the readout are in the pixels of the image. Only `viewPoint` and `imagePoint` go from one to the other: a straight line or a circle in the image may be curved on the screen (`trace`).
 
 Coordinates: image positions in the code count from 0 at the corner of the first pixel, upwards; FITS (`SkyCoordinates`, the readout) has the centre of the first pixel at 1.
 

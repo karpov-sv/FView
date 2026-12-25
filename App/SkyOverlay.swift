@@ -6,17 +6,16 @@ final class SkyOverlay: NSView {
     private var sky: SkyCoordinates?
     private var showsGrid = false, showsCompass = false
     /// Of the image in the view.
-    private var corners: [CGPoint] = []
-    /// Points of the view for a pixel.
-    private var scale: CGFloat = 1
-    private var toImage: (CGPoint) -> CGPoint = { $0 }
+    private var outline: [CGPoint] = []
+    private var position: (CGPoint) -> (longitude: Double, latitude: Double)? = { _ in nil }
 
     private static let colour = NSColor(srgbRed: 0.45, green: 0.8, blue: 1, alpha: 1)
 
-    /// - Parameter toImage: Takes a point of the view to the image.
-    func update(_ sky: SkyCoordinates?, showsGrid: Bool, showsCompass: Bool, corners: [CGPoint], scale: CGFloat, toImage: @escaping (CGPoint) -> CGPoint) {
+    /// - Parameter position: On the sky, of a point of the view.
+    func update(_ sky: SkyCoordinates?, showsGrid: Bool, showsCompass: Bool, outline: [CGPoint],
+                position: @escaping (CGPoint) -> (longitude: Double, latitude: Double)?) {
         isHidden = sky == nil || !showsGrid && !showsCompass
-        (self.sky, self.showsGrid, self.showsCompass, self.corners, self.scale, self.toImage) = (sky, showsGrid, showsCompass, corners, scale, toImage)
+        (self.sky, self.showsGrid, self.showsCompass, self.outline, self.position) = (sky, showsGrid, showsCompass, outline, position)
         if !isHidden { needsDisplay = true }
     }
 
@@ -30,18 +29,18 @@ final class SkyOverlay: NSView {
 
     /// The context is to be the current one, for the text.
     func draw(in context: CGContext) {
-        guard !isHidden, let sky, scale > 0 else { return }
-        let outline = Self.clip(corners, to: bounds), xs = outline.map(\.x), ys = outline.map(\.y)
+        guard !isHidden, let sky else { return }
+        let outline = Self.clip(outline, to: bounds), xs = outline.map(\.x), ys = outline.map(\.y)
         guard outline.count > 2 else { return }
         let area = CGRect(x: xs.min()!, y: ys.min()!, width: xs.max()! - xs.min()!, height: ys.max()! - ys.min()!)
         context.saveGState()
         var taken: [CGRect] = []
-        if showsCompass { drawCompass(sky, area, context, &taken) }
+        if showsCompass { drawCompass(area, context, &taken) }
         if showsGrid { drawGrid(sky, outline, area, context, &taken) }
         context.restoreGState()
     }
 
-    /// The part of a convex figure inside of a rectangle.
+    /// The part of a figure inside of a rectangle.
     private static func clip(_ figure: [CGPoint], to rect: CGRect) -> [CGPoint] {
         let sides: [(CGPoint) -> CGFloat] = [{ $0.x - rect.minX }, { rect.maxX - $0.x }, { $0.y - rect.minY }, { rect.maxY - $0.y }]
         return sides.reduce(figure) { figure, inside in
@@ -77,7 +76,7 @@ final class SkyOverlay: NSView {
     }
 
     private func drawGrid(_ sky: SkyCoordinates, _ outline: [CGPoint], _ area: CGRect, _ context: CGContext, _ taken: inout [CGRect]) {
-        let grid = SkyGrid(sky, within: outline, spacing: 110, cell: 20, toImage: toImage), path = CGMutablePath(), inside = CGMutablePath()
+        let grid = SkyGrid(within: outline, spacing: 110, cell: 20, isEquatorial: sky.equatorial, position: position), path = CGMutablePath(), inside = CGMutablePath()
         inside.addLines(between: outline)
         inside.closeSubpath()
         for line in grid.lines {
@@ -112,15 +111,10 @@ final class SkyOverlay: NSView {
     }
 
     /// In the corner across from the panner, for the middle of what is in sight.
-    private func drawCompass(_ sky: SkyCoordinates, _ area: CGRect, _ context: CGContext, _ taken: inout [CGRect]) {
-        let middle = CGPoint(x: area.midX, y: area.midY), length = 36.0, start = toImage(middle)
-        guard area.width > 90, area.height > 90, let (north, east) = sky.directions(at: start) else { return }
-        // Where the axes of the view go in the image, to have the directions along them
-        let right = toImage(CGPoint(x: middle.x + 1, y: middle.y)), up = toImage(CGPoint(x: middle.x, y: middle.y + 1))
-        let tips = [north, east].map { direction in
-            let dx = direction.dx * (right.x - start.x) + direction.dy * (right.y - start.y), dy = direction.dx * (up.x - start.x) + direction.dy * (up.y - start.y)
-            return CGVector(dx: dx / hypot(dx, dy), dy: dy / hypot(dx, dy))
-        }
+    private func drawCompass(_ area: CGRect, _ context: CGContext, _ taken: inout [CGRect]) {
+        let middle = CGPoint(x: area.midX, y: area.midY), length = 36.0
+        guard area.width > 90, area.height > 90, let (north, east) = SkyCoordinates.directions(at: middle, step: 1, position) else { return }
+        let tips = [north, east]
         // With the letters
         let reach = length + 16, xs = [0] + tips.map { $0.dx * reach }, ys = [0] + tips.map { $0.dy * reach }
         let origin = CGPoint(x: area.minX + 12 - xs.min()!, y: area.maxY - 12 - ys.max()!)

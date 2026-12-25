@@ -24,6 +24,7 @@
 		244F15E11202DA9C81EB5A86 /* eval_l.c in Sources */ = {isa = PBXBuildFile; fileRef = CA9B5A6FED5511E2A50D4C31 /* eval_l.c */; };
 		26629D93C31EAFC63E0CE563 /* Angles.swift in Sources */ = {isa = PBXBuildFile; fileRef = 867031EC01FCB23FC6408862 /* Angles.swift */; };
 		295A0707F0CC9C89C5305100 /* ImageModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 22C920ED6CE8BA1BB9EF9045 /* ImageModel.swift */; };
+		29F3F03DF7E2F8C7EA8F30FE /* ImageLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0438FC73B2DC277C638CEDBE /* ImageLayout.swift */; };
 		2C132DC6EB373EFD8DC29DB5 /* Document.swift in Sources */ = {isa = PBXBuildFile; fileRef = 65C69310730F5314AF9935FF /* Document.swift */; };
 		308F9087ECC7B71CE69FAE50 /* eval_f.c in Sources */ = {isa = PBXBuildFile; fileRef = A78003E52800BA74D956AFA3 /* eval_f.c */; };
 		32889DFFA38D7A438BDEC954 /* getcoluj.c in Sources */ = {isa = PBXBuildFile; fileRef = 4D82DF6B688BD0AD2D8F21ED /* getcoluj.c */; };
@@ -156,6 +157,7 @@
 /* Begin PBXFileReference section */
 		023AFAC42858C3B62A48210B /* modkey.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = modkey.c; sourceTree = "<group>"; };
 		034B151A7220379358E94A9C /* histo.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = histo.c; sourceTree = "<group>"; };
+		0438FC73B2DC277C638CEDBE /* ImageLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImageLayout.swift; sourceTree = "<group>"; };
 		079AE4C8195F7322E7A90564 /* getcold.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = getcold.c; sourceTree = "<group>"; };
 		0A3B4E1631A71BE83816087D /* checksum.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = checksum.c; sourceTree = "<group>"; };
 		0DF0A1A314F163B683E95FA3 /* Plot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Plot.swift; sourceTree = "<group>"; };
@@ -330,6 +332,7 @@
 				A2DD126ADB4E1A13D167A112 /* FITSFile.swift */,
 				BA87779F4B898C80268D650C /* FITSHeader.swift */,
 				F91687BA9817DF2CDCD1A867 /* Folder.swift */,
+				0438FC73B2DC277C638CEDBE /* ImageLayout.swift */,
 				FE5A044F27C1A4DC7C623A25 /* ImageScaling.swift */,
 				3313C64357EE55882118830D /* ImageStatistics.swift */,
 				30F7F59E4B4F0457072683C5 /* LineFit.swift */,
@@ -745,6 +748,7 @@
 				D6E9F6FD95E00E052E2459A4 /* FITSFile.swift in Sources */,
 				BA1C36A4BA85FE5DDDECCE3D /* FITSHeader.swift in Sources */,
 				ED9C15401C46D76CA1B700B7 /* Folder.swift in Sources */,
+				29F3F03DF7E2F8C7EA8F30FE /* ImageLayout.swift in Sources */,
 				9E83448A11A7B87131BE3787 /* ImageScaling.swift in Sources */,
 				9C846DB83A458AC65940F63E /* ImageStatistics.swift in Sources */,
 				EE992D64858781898BABB368 /* LineFit.swift in Sources */,

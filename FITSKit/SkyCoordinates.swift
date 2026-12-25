@@ -230,6 +230,10 @@ public struct SkyCoordinates: Sendable {
     public func separation(from: CGPoint, to: CGPoint) -> Double? {
         guard let a = position(x: Double(from.x) + 0.5, y: Double(from.y) + 0.5),
               let b = position(x: Double(to.x) + 0.5, y: Double(to.y) + 0.5) else { return nil }
+        return Self.separation(a, b)
+    }
+
+    static func separation(_ a: (longitude: Double, latitude: Double), _ b: (longitude: Double, latitude: Double)) -> Double {
         let degree = Double.pi / 180
         let latitude = sin((b.latitude - a.latitude) / 2 * degree), longitude = sin((b.longitude - a.longitude) / 2 * degree)
         let h = latitude * latitude + cos(a.latitude * degree) * cos(b.latitude * degree) * longitude * longitude

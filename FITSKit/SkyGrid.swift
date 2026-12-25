@@ -3,7 +3,7 @@ import Foundation
 
 /// Lines of equal coordinates over a part of an image, which may be turned.
 ///
-/// They are contours of what `SkyCoordinates` has for the pixels, for this to work with any projection and distortion, and around the poles.
+/// They are contours of what the coordinates are at each point, for this to work with any projection and distortion, and around the poles.
 public struct SkyGrid {
     public enum Edge { case bottom, left, top, right, none }
 
@@ -23,11 +23,12 @@ public struct SkyGrid {
     public private(set) var lines: [Line] = []
 
     /// - Parameters:
-    ///   - outline: Corners of what to cover, which is to be convex.
+    ///   - outline: What to cover: corners of a figure of any form.
     ///   - spacing: Between the lines, more or less.
     ///   - cell: Size of the pieces that lines are made of.
-    ///   - toImage: From these units to pixels from the corner of the image, by moving, turning, flipping and scaling only.
-    public init(_ sky: SkyCoordinates, within outline: [CGPoint], spacing: Double, cell: Double, toImage: (CGPoint) -> CGPoint = { $0 }) {
+    ///   - isEquatorial: Whether to have hours, and minutes with seconds.
+    ///   - position: Longitude and latitude of a point, in degrees.
+    public init(within outline: [CGPoint], spacing: Double, cell: Double, isEquatorial: Bool, position: (CGPoint) -> (longitude: Double, latitude: Double)?) {
         let xs = outline.map(\.x), ys = outline.map(\.y)
         guard outline.count > 2, xs.max()! > xs.min()!, ys.max()! > ys.min()!, spacing > 0, cell > 0 else { return }
         // Somewhat larger, for all the lines to be cut by the outline
@@ -37,19 +38,14 @@ public struct SkyGrid {
         func corner(_ i: Int, _ j: Int) -> CGPoint {
             CGPoint(x: area.minX + area.width * Double(i) / Double(columns), y: area.minY + area.height * Double(j) / Double(rows))
         }
-        // FITS has the centre of the first pixel at 1
-        func position(_ point: CGPoint) -> (longitude: Double, latitude: Double)? {
-            let at = toImage(point)
-            return sky.position(x: at.x + 0.5, y: at.y + 0.5)
-        }
         let positions = (0...rows).map { j in (0...columns).map { i in position(corner(i, j)) } }
 
         let known = positions.joined().compactMap { $0 }
         let middle = CGPoint(x: area.midX, y: area.midY)
-        guard !known.isEmpty, let scale = Self.scale(sky, middle, toImage) ?? Self.scale(sky, outline[0], toImage) else { return }
+        guard !known.isEmpty, let scale = Self.scale(middle, position) ?? Self.scale(outline[0], position) else { return }
         let shrinking = known.reduce(0) { $0 + cos($1.latitude * .pi / 180) } / Double(known.count)
-        let latitudes = Step(atLeast: spacing * scale, isSexagesimal: sky.equatorial, isLongitude: false)
-        let longitudes = Step(atLeast: spacing * scale / max(shrinking, 1e-6), isSexagesimal: sky.equatorial, isLongitude: true)
+        let latitudes = Step(atLeast: spacing * scale, isSexagesimal: isEquatorial, isLongitude: false)
+        let longitudes = Step(atLeast: spacing * scale / max(shrinking, 1e-6), isSexagesimal: isEquatorial, isLongitude: true)
 
         var found: [[Int: Line]] = [[:], [:]]
         /// The lines through a triangle.
@@ -86,11 +82,13 @@ public struct SkyGrid {
                     }
                     ends.append(CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t))
                 }
-                guard ends.count == 2, let (from, to) = Self.clip(ends[0], ends[1], sides) else { continue }
+                guard ends.count == 2 else { continue }
+                let (pieces, cuts) = Self.clip(ends[0], ends[1], sides)
+                guard !pieces.isEmpty || !cuts.isEmpty else { continue }
                 let turn = Int((360 / step.degrees).rounded()), key = isLongitude ? ((number % turn) + turn) % turn : number
                 var line = found[isLongitude ? 0 : 1][key] ?? Line(isLongitude: isLongitude, value: Double(key) * step.degrees, label: step.label(key))
-                line.segments.append((from.point, to.point))
-                line.ends += [from, to].compactMap { end in end.inwards.map { (end.point, $0) } }
+                line.segments += pieces
+                line.ends += cuts
                 found[isLongitude ? 0 : 1][key] = line
             }
         }
@@ -110,10 +108,8 @@ public struct SkyGrid {
             }
         }
 
-        let origin = toImage(middle), right = toImage(CGPoint(x: middle.x + 1, y: middle.y)), up = toImage(CGPoint(x: middle.x, y: middle.y + 1))
-        let north = sky.directions(at: origin)?.north ?? CGVector(dx: up.x - origin.x, dy: up.y - origin.y)
-        let isUpright = abs(north.dx * (up.x - origin.x) + north.dy * (up.y - origin.y)) >= abs(north.dx * (right.x - origin.x) + north.dy * (right.y - origin.y))
-        lines = found.flatMap { $0.sorted { $0.key < $1.key }.map(\.value) }.map { line in
+        let north = SkyCoordinates.directions(at: middle, step: 1, position)?.north ?? CGVector(dx: 0, dy: 1), isUpright = abs(north.dy) >= abs(north.dx)
+        lines = found.flatMap { $0.sorted { $0.key < $1.key }.map(\.value) }.filter { !$0.segments.isEmpty }.map { line in
             var line = line
             // The lowest end of those going up, and the leftmost one of the others
             let isUp = line.isLongitude == isUpright
@@ -130,14 +126,14 @@ public struct SkyGrid {
     }
 
     /// Degrees for a unit of the outline.
-    private static func scale(_ sky: SkyCoordinates, _ at: CGPoint, _ toImage: (CGPoint) -> CGPoint) -> Double? {
-        guard let x = sky.separation(from: toImage(at), to: toImage(CGPoint(x: at.x + 1, y: at.y))),
-              let y = sky.separation(from: toImage(at), to: toImage(CGPoint(x: at.x, y: at.y + 1))), x > 0, y > 0 else { return nil }
-        return (x * y).squareRoot()
+    private static func scale(_ at: CGPoint, _ position: (CGPoint) -> (longitude: Double, latitude: Double)?) -> Double? {
+        guard let here = position(at), let right = position(CGPoint(x: at.x + 1, y: at.y)), let up = position(CGPoint(x: at.x, y: at.y + 1)) else { return nil }
+        let x = SkyCoordinates.separation(here, right), y = SkyCoordinates.separation(here, up)
+        return x > 0 && y > 0 ? (x * y).squareRoot() : nil
     }
 
-    /// A side of the outline: a point of it, and the direction inside, of unit length.
-    private typealias Side = (point: CGPoint, inwards: CGVector)
+    /// A side of the outline: its ends, and the direction inside, of unit length.
+    private typealias Side = (from: CGPoint, to: CGPoint, inwards: CGVector)
 
     private static func sides(_ outline: [CGPoint]) -> [Side] {
         let pairs = zip(outline, outline.dropFirst() + outline.prefix(1))
@@ -145,23 +141,36 @@ public struct SkyGrid {
         let turn: Double = pairs.reduce(0) { $0 + $1.0.x * $1.1.y - $1.1.x * $1.0.y } < 0 ? -1 : 1
         return pairs.map { a, b in
             let length = max(hypot(b.x - a.x, b.y - a.y), 1e-12)
-            return (a, CGVector(dx: -(b.y - a.y) * turn / length, dy: (b.x - a.x) * turn / length))
+            return (a, b, CGVector(dx: -(b.y - a.y) * turn / length, dy: (b.x - a.x) * turn / length))
         }
     }
 
-    /// The part of a piece of a line that is inside, with the directions inside where it was cut.
-    private static func clip(_ from: CGPoint, _ to: CGPoint, _ sides: [Side]) -> (from: (point: CGPoint, inwards: CGVector?), to: (point: CGPoint, inwards: CGVector?))? {
-        var start = (t: 0.0, inwards: CGVector?.none), end = (t: 1.0, inwards: CGVector?.none)
-        for side in sides {
-            func inside(_ point: CGPoint) -> Double { (point.x - side.point.x) * side.inwards.dx + (point.y - side.point.y) * side.inwards.dy }
-            let a = inside(from), b = inside(to)
-            if a < 0, b < 0 { return nil }
-            if a < 0, a / (a - b) >= start.t { start = (a / (a - b), side.inwards) }
-            if b < 0, a / (a - b) <= end.t { end = (a / (a - b), side.inwards) }
-        }
-        guard start.t <= end.t else { return nil }
+    /// The parts of a piece of a line that are inside, and where it was cut with the directions inside.
+    /// These may be without a part, when it is the next piece that goes on from there.
+    private static func clip(_ from: CGPoint, _ to: CGPoint, _ sides: [Side]) -> (pieces: [(from: CGPoint, to: CGPoint)], cuts: [(point: CGPoint, inwards: CGVector)]) {
+        var ends = [0.0, 1], cuts: [(point: CGPoint, inwards: CGVector)] = []
         func at(_ t: Double) -> CGPoint { CGPoint(x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t) }
-        return ((at(start.t), start.inwards), (at(end.t), end.inwards))
+        for side in sides {
+            func inside(_ point: CGPoint) -> Double { (point.x - side.from.x) * side.inwards.dx + (point.y - side.from.y) * side.inwards.dy }
+            let a = inside(from), b = inside(to)
+            guard (a < 0) != (b < 0) else { continue }
+            // Within the side, and not only on its line
+            let t = a / (a - b), point = at(t), dx = side.to.x - side.from.x, dy = side.to.y - side.from.y
+            guard (0..<(dx * dx + dy * dy)).contains((point.x - side.from.x) * dx + (point.y - side.from.y) * dy) else { continue }
+            ends.append(t)
+            cuts.append((point, side.inwards))
+        }
+        ends.sort()
+        var pieces: [(from: CGPoint, to: CGPoint)] = []
+        for n in 1..<ends.count where ends[n] > ends[n - 1] {
+            let middle = at((ends[n - 1] + ends[n]) / 2)
+            var isInside = false
+            for side in sides where (side.from.y > middle.y) != (side.to.y > middle.y) {
+                if middle.x < side.from.x + (middle.y - side.from.y) / (side.to.y - side.from.y) * (side.to.x - side.from.x) { isInside.toggle() }
+            }
+            if isInside { pieces.append((at(ends[n - 1]), at(ends[n]))) }
+        }
+        return (pieces, cuts)
     }
 
     /// Between -180 and 180 degrees.
@@ -213,8 +222,13 @@ public struct SkyGrid {
 extension SkyCoordinates {
     /// Where north and east are at a point of the image, in pixels from its corner, as vectors of unit length. Nil at the poles.
     public func directions(at point: CGPoint) -> (north: CGVector, east: CGVector)? {
-        func position(_ dx: Double, _ dy: Double) -> (longitude: Double, latitude: Double)? { self.position(x: point.x + 0.5 + dx, y: point.y + 0.5 + dy) }
-        guard let here = position(0, 0), let left = position(-0.5, 0), let right = position(0.5, 0), let below = position(0, -0.5), let above = position(0, 0.5),
+        Self.directions(at: point, step: 1) { self.position(x: $0.x + 0.5, y: $0.y + 0.5) }
+    }
+
+    /// The same for anything that has positions.
+    public static func directions(at point: CGPoint, step: Double, _ position: (CGPoint) -> (longitude: Double, latitude: Double)?) -> (north: CGVector, east: CGVector)? {
+        func near(_ dx: Double, _ dy: Double) -> (longitude: Double, latitude: Double)? { position(CGPoint(x: point.x + dx * step, y: point.y + dy * step)) }
+        guard let here = near(0, 0), let left = near(-0.5, 0), let right = near(0.5, 0), let below = near(0, -0.5), let above = near(0, 0.5),
               abs(here.latitude) < 90 - 1e-9 else { return nil }
         let shrinking = cos(here.latitude * .pi / 180)
         // How the coordinates change along the axes of the image, to be inverted

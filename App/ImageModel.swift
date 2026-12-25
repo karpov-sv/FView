@@ -51,8 +51,8 @@ final class ImageModel {
     let hdu: FITSHDU
     let width, height, planeCount: Int
     let sky: SkyCoordinates?
-    /// How to turn it for the north to be up, if it has that.
-    let northUp: Orientation?
+    /// The pixels as they are, and with the north up if there is one.
+    let plain: ImageLayout, northUp: ImageLayout?
     /// Of a two-dimensional spectrum.
     let spectral: (axis: SpectralAxis, isHorizontal: Bool, slit: SpectralAxis?)?
     private let bitpix: Int
@@ -128,7 +128,8 @@ final class ImageModel {
         planeCount = planes
         plane = planes / 2
         sky = SkyCoordinates(hdu.header)
-        northUp = sky.flatMap { Orientation(northUp: $0, width: axes[0], height: axes[1]) }
+        plain = .plain(sky, width: axes[0], height: axes[1])
+        northUp = sky.flatMap { .northUp($0, width: axes[0], height: axes[1]) }
         spectral = sky == nil ? SpectralAxis.ofImage(hdu, primary: primary) : nil
         load()
     }

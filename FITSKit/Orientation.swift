@@ -5,8 +5,6 @@ public struct Orientation: Equatable, Sendable {
     /// Where the axes of the image go: `x' = xx * x + xy * y` and `y' = yx * x + yy * y`, upwards in both.
     public let xx, xy, yx, yy: Double
 
-    public static let identity = Orientation(xx: 1, xy: 0, yx: 0, yy: 1)
-
     private init(xx: Double, xy: Double, yx: Double, yy: Double) { (self.xx, self.xy, self.yx, self.yy) = (xx, xy, yx, yy) }
 
     /// North up and east to the left, for the middle of an image. Nil if there is no north there.

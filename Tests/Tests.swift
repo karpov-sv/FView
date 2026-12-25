@@ -90,7 +90,7 @@ final class Tests: XCTestCase {
         }
         let area = [CGPoint(x: 0, y: 0), CGPoint(x: 1000, y: 0), CGPoint(x: 1000, y: 800), CGPoint(x: 0, y: 800)]
         for sky in [try sky(0.1, 20), try sky(200, -60), try sky(30, 90), try sky(120, -89.8), try sky(359.9, 0, "GLON-TAN GLAT-TAN"), try sky(83, 22, "RA---SIN DEC--SIN", [0.0007, 0.0007, -0.0007, 0.0007])] {
-            let grid = SkyGrid(sky, within: area, spacing: 150, cell: 25)
+            let grid = SkyGrid(within: area, spacing: 150, cell: 25, isEquatorial: sky.equatorial) { sky.position(x: $0.x + 0.5, y: $0.y + 0.5) }
             XCTAssertTrue((2...12).contains(grid.lines.filter { !$0.isLongitude }.count))
             XCTAssertTrue((2...24).contains(grid.lines.filter(\.isLongitude).count))
             for line in grid.lines {
@@ -104,7 +104,8 @@ final class Tests: XCTestCase {
             }
         }
         // Across midnight, with no line twice
-        let labels = SkyGrid(try sky(0.1, 20), within: area, spacing: 150, cell: 25).lines.map(\.label)
+        let midnight = try sky(0.1, 20)
+        let labels = SkyGrid(within: area, spacing: 150, cell: 25, isEquatorial: true) { midnight.position(x: $0.x + 0.5, y: $0.y + 0.5) }.lines.map(\.label)
         XCTAssertEqual(Set(labels).count, labels.count)
         XCTAssertTrue(labels.contains("00h00m") && labels.contains("23h59m") && labels.contains("+20°00′"), "\(labels)")
 
@@ -137,7 +138,7 @@ final class Tests: XCTestCase {
                 let to = turned.applied(CGVector(dx: corner.x - 499.5, dy: corner.y - 399.5))
                 return CGPoint(x: to.dx / 2, y: to.dy / 2)
             }
-            let grid = SkyGrid(sky, within: outline, spacing: 75, cell: 12, toImage: toImage)
+            let grid = SkyGrid(within: outline, spacing: 75, cell: 12, isEquatorial: true) { sky.position(x: toImage($0).x + 0.5, y: toImage($0).y + 0.5) }
             XCTAssertGreaterThan(grid.lines.count, 5)
             for line in grid.lines {
                 XCTAssertEqual(line.anchor.edge, line.isLongitude ? .bottom : .left)
@@ -152,6 +153,75 @@ final class Tests: XCTestCase {
         XCTAssertEqual(SkyGrid.Step(atLeast: 0.4 / 3600, isSexagesimal: true, isLongitude: true).label(1201), "00h01m00.05s")
         XCTAssertEqual(SkyGrid.Step(atLeast: 0.9 / 3600, isSexagesimal: true, isLongitude: false).label(-61), "-00°01′01″")
         XCTAssertEqual(SkyGrid.Step(atLeast: 0.03, isSexagesimal: false, isLongitude: false).label(7), "+0.35°")
+    }
+
+    func testSkyGridLabelsAtTheBottomAndLeft() {
+        // The sides of the view being right on the lattice
+        for size in [1000.0, 700, 430] {
+            let outline = [CGPoint.zero, CGPoint(x: size, y: 0), CGPoint(x: size, y: size), CGPoint(x: 0, y: size)]
+            let grid = SkyGrid(within: outline, spacing: 110, cell: 20, isEquatorial: true) { (30 - $0.x / 1000, 10 + $0.y / 1000) }
+            XCTAssertGreaterThan(grid.lines.count, 4)
+            // But for the ones that go along the sides themselves
+            for line in grid.lines where line.value != (line.isLongitude ? 30 : 10) {
+                XCTAssertEqual(line.anchor.edge, line.isLongitude ? .bottom : .left)
+                XCTAssertEqual(line.isLongitude ? line.anchor.point.y : line.anchor.point.x, 0, accuracy: 1e-9)
+            }
+        }
+    }
+
+    func testLayoutOnTheSky() throws {
+        // Those of a camera with a field of 16 degrees, simplified
+        let distortions = ["CD1_1   = -0.00391736", "CD1_2   = 7.38878E-05", "CD2_1   = 8.95932E-05", "CD2_2   = 0.00391422", "A_ORDER = 3", "B_ORDER = 3",
+                           "A_1_1   = 4.71E-06", "A_2_0   = -4.507E-06", "A_1_2   = -6.4E-10", "A_3_0   = -9.3E-10", "B_0_2   = 5.516E-06", "B_1_1   = -3.77E-06", "B_0_3   = -8.3E-10", "B_2_1   = -7.27E-10"]
+        func sky(_ latitude: Double, _ cards: [String]) throws -> SkyCoordinates {
+            let url = try write(UUID().uuidString) {
+                self.image($0, [4, 4], (0..<16).map(Double.init), ["CTYPE1  = 'RA---TAN-SIP'", "CTYPE2  = 'DEC--TAN-SIP'", "CRVAL1  = 1.5", "CRVAL2  = \(latitude)", "CRPIX1  = 2708.6", "CRPIX2  = 1349.9"] + cards, &$1)
+            }
+            return try XCTUnwrap(SkyCoordinates(try FITSFile(url: url).hdus[0].header))
+        }
+        let flipped = distortions.map { $0.replacingOccurrences(of: "CD1_1   = -", with: "CD1_1   = ").replacingOccurrences(of: "CD1_2   = ", with: "CD1_2   = -") }
+        for sky in [try sky(-29, distortions), try sky(88, distortions), try sky(20, flipped)] {
+            let layout = try XCTUnwrap(ImageLayout.northUp(sky, width: 4144, height: 4127)), middle = CGPoint(x: 2072, y: 2063.5)
+            XCTAssertFalse(layout.isStraight)
+            let center = try XCTUnwrap(sky.position(x: 2072.5, y: 2064)), scale = try XCTUnwrap(sky.separation(from: middle, to: CGPoint(x: 2073, y: 2063.5)))
+            XCTAssertEqual(layout.place(middle).x, 0, accuracy: 1e-6)
+            for x in stride(from: 0.0, through: 4144, by: 518) {
+                for y in stride(from: 0.0, through: 4127, by: 515.875) {
+                    let point = CGPoint(x: x, y: y), to = layout.place(point), at = try XCTUnwrap(sky.position(x: x + 0.5, y: y + 0.5))
+                    // As far from the middle as on the sky, by the formula of the projection
+                    let angle = SkyCoordinates.separation(center, at) * .pi / 180
+                    XCTAssertEqual(hypot(to.x, to.y), 2 * tan(angle / 2) / (scale * .pi / 180), accuracy: 0.002 * hypot(to.x, to.y) + 1e-6)
+                    let back = layout.imagePoint(to), near = layout.approximate(point), position = try XCTUnwrap(layout.position(to))
+                    XCTAssertEqual(back.x, x, accuracy: 1e-4)
+                    XCTAssertEqual(back.y, y, accuracy: 1e-4)
+                    XCTAssertEqual(near.x, to.x, accuracy: 1e-6)
+                    XCTAssertLessThan(SkyCoordinates.separation(position, at), 1e-7)
+                    // Between the nodes
+                    let other = CGPoint(x: min(x + 32.375, 4144), y: min(y + 32.24, 4127)), a = layout.place(other), b = layout.approximate(other)
+                    XCTAssertLessThan(hypot(a.x - b.x, a.y - b.y), 0.05)
+                }
+            }
+            // Past the sides as well
+            for point in [CGPoint(x: -500, y: 300), CGPoint(x: 5000, y: 5000), CGPoint(x: 2000, y: -900)] {
+                let back = layout.imagePoint(layout.place(point))
+                XCTAssertEqual(back.x, point.x, accuracy: 1e-3)
+                XCTAssertEqual(back.y, point.y, accuracy: 1e-3)
+            }
+            // The north is up in the middle, and the angles are right everywhere
+            let (north, east) = try XCTUnwrap(SkyCoordinates.directions(at: .zero, step: 1, layout.position))
+            XCTAssertEqual(north.dy, 1, accuracy: 1e-6)
+            XCTAssertEqual(east.dx, -1, accuracy: 1e-6)
+            let side = try XCTUnwrap(SkyCoordinates.directions(at: CGPoint(x: 1500, y: 1200), step: 1, layout.position))
+            XCTAssertEqual(side.north.dx * side.east.dx + side.north.dy * side.east.dy, 0, accuracy: 1e-4)
+            // The same place in the parts and in the whole
+            let mesh = layout.mesh(CGRect(x: 1024, y: 512, width: 512, height: 512)), corner = layout.place(CGPoint(x: 1536, y: 1024))
+            XCTAssertEqual(mesh.nodes.count, (mesh.cells + 1) * (mesh.cells + 1))
+            XCTAssertEqual(mesh.origin.x + Double(mesh.nodes.last!.x), corner.x, accuracy: 1e-3)
+            XCTAssertEqual(mesh.origin.y + Double(mesh.nodes.last!.y), corner.y, accuracy: 1e-3)
+        }
+        // Polynomials gone wild: only turned
+        let wild = try sky(-29, distortions.map { $0.hasPrefix("A_3_0") ? "A_3_0   = -2.0E-07" : $0 })
+        XCTAssertEqual(ImageLayout.northUp(wild, width: 4144, height: 4127)?.isStraight, true)
     }
 
     func testCubeShowsMiddlePlane() throws {

@@ -6,7 +6,7 @@ final class PannerView: MTKView {
     private let renderer = ImageRenderer.shared
     private let frameLayer = CAShapeLayer()
     private let imageSize: CGSize
-    /// Takes the point of the image to have in the middle of the main view.
+    /// Takes the point of the layout to have in the middle of the main view.
     private let onMove: (CGPoint) -> Void
 
     private var texture: MTLTexture?
@@ -15,15 +15,17 @@ final class PannerView: MTKView {
     private var cuts: (low: Double, high: Double) = (0, 1)
     private var settings = DisplaySettings()
     /// As in the main view.
-    private var orientation = Orientation.identity
-    private var extent: CGSize { orientation.extent(imageSize) }
-    /// The middle of the main view, and how much of the image it has place for.
+    private var layout: ImageLayout
+    private var mesh: ImageRenderer.Mesh?
+    private var extent: CGRect { layout.extent }
+    /// The middle of the main view, and how much it has place for, in the layout.
     private var center = CGPoint.zero, sight = CGSize.zero
-    /// From the pointer to the middle of the frame when a drag began, in pixels of the image.
+    /// From the pointer to the middle of the frame when a drag began, in the layout.
     private var grip = CGVector.zero
 
-    init(imageSize: CGSize, onMove: @escaping (CGPoint) -> Void) {
-        self.imageSize = imageSize
+    init(layout: ImageLayout, onMove: @escaping (CGPoint) -> Void) {
+        self.layout = layout
+        imageSize = CGSize(width: layout.width, height: layout.height)
         self.onMove = onMove
         super.init(frame: .zero, device: renderer?.device)
         colorPixelFormat = .bgra8Unorm
@@ -52,9 +54,13 @@ final class PannerView: MTKView {
     }
 
     /// Fits the view into a corner of the main one, and frames the visible part of the image.
-    func place(in area: CGRect, center: CGPoint, sight: CGSize, orientation: Orientation) {
-        if orientation != self.orientation { needsDisplay = true }
-        (self.center, self.sight, self.orientation) = (center, sight, orientation)
+    func place(in area: CGRect, center: CGPoint, sight: CGSize, layout: ImageLayout) {
+        if layout !== self.layout || mesh == nil {
+            self.layout = layout
+            mesh = renderer?.mesh(layout, CGRect(origin: .zero, size: imageSize))
+            needsDisplay = true
+        }
+        (self.center, self.sight) = (center, sight)
         let most = min(180, min(area.width, area.height) / 3), whole = extent, longest = max(whole.width, whole.height)
         // Very elongated images get stretched, to remain something to grab
         let size = CGSize(width: max(16, (whole.width / longest * most).rounded()),
@@ -79,26 +85,24 @@ final class PannerView: MTKView {
         return whole.insetBy(dx: -small.width / 2, dy: -small.height / 2)
     }
 
-    /// The point of the image under one of this view.
-    func imagePoint(_ point: CGPoint) -> CGPoint {
-        let from = orientation.reversed(CGVector(dx: (point.x / bounds.width - 0.5) * extent.width, dy: (point.y / bounds.height - 0.5) * extent.height))
-        return CGPoint(x: imageSize.width / 2 + from.dx, y: imageSize.height / 2 + from.dy)
+    /// The point of the layout under one of this view.
+    func layoutPoint(_ point: CGPoint) -> CGPoint {
+        CGPoint(x: extent.minX + point.x / bounds.width * extent.width, y: extent.minY + point.y / bounds.height * extent.height)
     }
 
     private func place(_ point: CGPoint) -> CGPoint {
-        let from = orientation.applied(CGVector(dx: point.x - imageSize.width / 2, dy: point.y - imageSize.height / 2))
-        return CGPoint(x: (from.dx / extent.width + 0.5) * bounds.width, y: (from.dy / extent.height + 0.5) * bounds.height)
+        CGPoint(x: (point.x - extent.minX) / extent.width * bounds.width, y: (point.y - extent.minY) / extent.height * bounds.height)
     }
 
     override func mouseDown(with event: NSEvent) {
-        let point = convert(event.locationInWindow, from: nil), at = imagePoint(point)
+        let point = convert(event.locationInWindow, from: nil), at = layoutPoint(point)
         // A click outside of the frame brings its middle there
         grip = framed.contains(point) ? CGVector(dx: center.x - at.x, dy: center.y - at.y) : .zero
         mouseDragged(with: event)
     }
 
     override func mouseDragged(with event: NSEvent) {
-        let at = imagePoint(convert(event.locationInWindow, from: nil))
+        let at = layoutPoint(convert(event.locationInWindow, from: nil))
         onMove(CGPoint(x: at.x + grip.dx, y: at.y + grip.dy))
     }
 
@@ -109,15 +113,13 @@ final class PannerView: MTKView {
 
     override func draw(_ dirtyRect: NSRect) {
         guard let renderer, let pass = currentRenderPassDescriptor, let drawable = currentDrawable else { return }
-        func side(_ x: Double, _ y: Double) -> SIMD2<Float> {
-            let along = orientation.applied(CGVector(dx: x, dy: y))
-            return [Float(along.dx / extent.width * 2), Float(along.dy / extent.height * 2)]
+        let perPixel = span.x / Float(imageSize.width), scale = SIMD2(Float(2 / extent.width), Float(2 / extent.height))
+        var quads: [ImageRenderer.Quad] = []
+        if let texture, let mesh {
+            let origin = SIMD2(Float((mesh.origin.x - extent.midX) / extent.width * 2), Float((mesh.origin.y - extent.midY) / extent.height * 2))
+            quads = [.init(texture: texture, mesh: mesh, origin: origin, scale: scale, span: span,
+                           footprint: perPixel * Float(max(extent.width / drawableSize.width, extent.height / drawableSize.height)))]
         }
-        let right = side(imageSize.width, 0), up = side(0, imageSize.height), perPixel = span.x / Float(imageSize.width)
-        let quads = texture.map {
-            [ImageRenderer.Quad(texture: $0, origin: (right + up) / -2, right: right, up: up, span: span,
-                                footprint: perPixel * Float(max(extent.width / drawableSize.width, extent.height / drawableSize.height)))]
-        }
-        renderer.draw(quads ?? [], cuts: cuts, display: settings, backdrop: Backdrop(for: self), pass: pass, drawable: drawable)
+        renderer.draw(quads, cuts: cuts, display: settings, backdrop: Backdrop(for: self), pass: pass, drawable: drawable)
     }
 }

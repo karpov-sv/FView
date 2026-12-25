@@ -27,13 +27,15 @@ enum ImagePicture {
         let rows = min(height, 256, max(1, pixelsRead / (model.width * binning)))
         // Written as the parts come, from the bottom, which is the end of it
         let data = NSMutableData(length: width * height * 4)!
+        // Pixels as they are in the file, whatever the view
+        guard let mesh = renderer.mesh(.plain(nil, width: 1, height: 1), CGRect(x: 0, y: 0, width: 1, height: 1)) else { throw CocoaError(.fileWriteUnknown) }
         for first in stride(from: 0, to: height, by: rows) {
             let count = min(rows, height - first)
             let pixels = try await model.reader.read {
                 try $0.readTile(hdu, plane: plane, x: 0, y: first * binning, width: width, height: count, binning: binning, pixelBudget: .max)
             }
             guard let texture = renderer.texture(pixels, width: width, height: count) else { throw CocoaError(.fileWriteUnknown) }
-            let quad = ImageRenderer.Quad(texture: texture, origin: [-1, -1], right: [2, 0], up: [0, 2], span: [Float(width), Float(count)], footprint: 1)
+            let quad = ImageRenderer.Quad(texture: texture, mesh: mesh, origin: [-1, -1], scale: [2, 2], span: [Float(width), Float(count)], footprint: 1)
             guard renderer.draw([quad], cuts: cuts, display: display, backdrop: .none, width: width, height: count,
                                 into: data.mutableBytes + (height - first - count) * width * 4) else { throw CocoaError(.fileWriteUnknown) }
         }

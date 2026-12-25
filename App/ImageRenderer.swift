@@ -5,8 +5,8 @@ import simd
 
 /// What the shader gets for each texture. The layout has to match `Uniforms` in the source below.
 private struct Uniforms {
-    /// A corner on the screen and the sides from it, in the units of Metal.
-    var origin, right, up: SIMD2<Float>
+    /// The first node of the mesh in the units of Metal, and from the units of the mesh to those.
+    var origin, scale: SIMD2<Float>
     /// Extent of the texture used, in its pixels; may end inside of one.
     var span: SIMD2<Float>
     var cuts: SIMD2<Float>
@@ -14,6 +14,8 @@ private struct Uniforms {
     var footprint: Float
     var stretch: Int32
     var isInverted: Int32
+    /// Along each side of the mesh.
+    var cells: Int32
     /// Of the hatching over undefined pixels.
     var period: Float
     var background, hatching: SIMD4<Float>
@@ -107,31 +109,49 @@ final class ImageRenderer {
 
     /// Rings around the positions of a catalogue.
     struct Marks {
-        /// Of the points, in pixels of the image.
+        /// Of the points, in the units of the layout.
         let buffer: MTLBuffer
         let count: Int
-        /// The point in the middle of the view, and from pixels of the image to the units of Metal.
+        /// The point in the middle of the view, and from the units of the layout to those of Metal.
         let center, scale: SIMD2<Float>
         /// Size of a pixel of the screen in the units of Metal.
         let pixel: SIMD2<Float>
         /// In pixels of the screen.
         let radius, width: Float
         let colour: SIMD4<Float>
-        /// How the image is turned, by the rows.
-        let axes: SIMD4<Float>
     }
 
     /// The layout has to match the one in the source below.
     private struct MarkUniforms {
         var center, scale, pixel: SIMD2<Float>
         var radius, width: Float
-        var colour, axes: SIMD4<Float>
+        var colour: SIMD4<Float>
+    }
+
+    /// What a part of an image is drawn by: nodes over it, by the rows.
+    struct Mesh {
+        /// Of the nodes, counted from the first one.
+        let buffer: MTLBuffer
+        let cells: Int
+        /// The first node, and what all of them take, in the layout.
+        let origin: CGPoint
+        let extent: CGRect
+    }
+
+    func mesh(_ layout: ImageLayout, _ part: CGRect) -> Mesh? {
+        let (origin, cells, nodes) = layout.mesh(part)
+        let low = nodes.reduce(nodes[0], simd_min), high = nodes.reduce(nodes[0], simd_max)
+        return buffer(nodes).map {
+            Mesh(buffer: $0, cells: cells, origin: origin, extent: CGRect(x: origin.x + Double(low.x), y: origin.y + Double(low.y),
+                                                                          width: Double(high.x - low.x), height: Double(high.y - low.y)))
+        }
     }
 
     struct Quad {
         let texture: MTLTexture
-        /// The corner of its first pixel, and the sides from there along the rows and the columns, in the coordinates of Metal: from -1 to 1, upwards.
-        let origin, right, up: SIMD2<Float>
+        let mesh: Mesh
+        /// The first node in the coordinates of Metal, from -1 to 1 and upwards, and from the units of the mesh to those.
+        let origin, scale: SIMD2<Float>
         let span: SIMD2<Float>
         let footprint: Float
     }
@@ -140,12 +160,14 @@ final class ImageRenderer {
     func draw(_ quads: [Quad], marks: [Marks] = [], cuts: (low: Double, high: Double), display: DisplaySettings, backdrop: Backdrop,
               pass: MTLRenderPassDescriptor, drawable: MTLDrawable) {
         guard let buffer = queue.makeCommandBuffer() else { return }
+        let clear = SIMD4<Double>(backdrop.background)
+        pass.colorAttachments[0].clearColor = MTLClearColor(red: clear.x, green: clear.y, blue: clear.z, alpha: clear.w)
         encode(quads, marks, cuts, display, backdrop, pass, buffer)
         buffer.present(drawable)
         buffer.commit()
     }
 
-    /// Draws into the memory: rows from the top, four bytes for a pixel, blue first.
+    /// Draws into the memory: rows from the top, four bytes for a pixel, blue first. What is around the image is transparent.
     @MainActor
     func draw(_ quads: [Quad], marks: [Marks] = [], cuts: (low: Double, high: Double), display: DisplaySettings, backdrop: Backdrop,
               width: Int, height: Int, into bytes: UnsafeMutableRawPointer) -> Bool {
@@ -156,6 +178,7 @@ final class ImageRenderer {
         let pass = MTLRenderPassDescriptor()
         pass.colorAttachments[0].texture = target
         pass.colorAttachments[0].loadAction = .clear
+        pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
         pass.colorAttachments[0].storeAction = .store
         encode(quads, marks, cuts, display, backdrop, pass, buffer)
         if format.storageMode == .managed, let encoder = buffer.makeBlitCommandEncoder() {
@@ -172,24 +195,24 @@ final class ImageRenderer {
     @MainActor
     private func encode(_ quads: [Quad], _ marks: [Marks], _ cuts: (low: Double, high: Double), _ display: DisplaySettings, _ backdrop: Backdrop,
                         _ pass: MTLRenderPassDescriptor, _ buffer: MTLCommandBuffer) {
-        let clear = SIMD4<Double>(backdrop.background)
-        pass.colorAttachments[0].clearColor = MTLClearColor(red: clear.x, green: clear.y, blue: clear.z, alpha: clear.w)
         guard let encoder = buffer.makeRenderCommandEncoder(descriptor: pass) else { return }
         encoder.setRenderPipelineState(pipeline)
         encoder.setFragmentTexture(colormaps[display.colormap], index: 1)
         for quad in quads {
-            var uniforms = Uniforms(origin: quad.origin, right: quad.right, up: quad.up, span: quad.span,
+            var uniforms = Uniforms(origin: quad.origin, scale: quad.scale, span: quad.span,
                                     cuts: [Float(cuts.low), Float(cuts.high)], footprint: quad.footprint,
                                     stretch: Int32(DisplayStretch.allCases.firstIndex(of: display.stretch)!),
-                                    isInverted: display.isInverted ? 1 : 0,
+                                    isInverted: display.isInverted ? 1 : 0, cells: Int32(quad.mesh.cells),
                                     period: backdrop.period, background: backdrop.background, hatching: backdrop.hatching)
             encoder.setVertexBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 0)
             encoder.setFragmentBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 0)
+            encoder.setVertexBuffer(quad.mesh.buffer, offset: 0, index: 1)
             encoder.setFragmentTexture(quad.texture, index: 0)
-            encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
+            // A strip for each row of cells
+            encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 2 * (quad.mesh.cells + 1), instanceCount: quad.mesh.cells)
         }
         for marks in marks {
-            var uniforms = MarkUniforms(center: marks.center, scale: marks.scale, pixel: marks.pixel, radius: marks.radius, width: marks.width, colour: marks.colour, axes: marks.axes)
+            var uniforms = MarkUniforms(center: marks.center, scale: marks.scale, pixel: marks.pixel, radius: marks.radius, width: marks.width, colour: marks.colour)
             encoder.setRenderPipelineState(markPipeline)
             encoder.setVertexBytes(&uniforms, length: MemoryLayout<MarkUniforms>.stride, index: 0)
             encoder.setVertexBuffer(marks.buffer, offset: 0, index: 1)
@@ -204,17 +227,17 @@ final class ImageRenderer {
     using namespace metal;
 
     struct Uniforms {
-        float2 origin, right, up, span, cuts;
+        float2 origin, scale, span, cuts;
         float footprint;
-        int stretch, isInverted;
+        int stretch, isInverted, cells;
         float period;
         float4 background, hatching;
     };
     struct Point { float4 position [[position]]; float2 texel; };
 
-    vertex Point corner(uint i [[vertex_id]], constant Uniforms &u [[buffer(0)]]) {
-        float2 c = float2(i & 1, i >> 1);
-        return { float4(u.origin + c.x * u.right + c.y * u.up, 0, 1), c * u.span };
+    vertex Point corner(uint i [[vertex_id]], uint row [[instance_id]], constant Uniforms &u [[buffer(0)]], constant float2 *nodes [[buffer(1)]]) {
+        uint x = i >> 1, y = row + (i & 1);
+        return { float4(u.origin + nodes[y * (u.cells + 1) + x] * u.scale, 0, 1), float2(x, y) / u.cells * u.span };
     }
 
     // By the bits, as isfinite() is optimised away by the fast mathematics
@@ -248,14 +271,13 @@ final class ImageRenderer {
         return colours.read(uint2(uint(round(t * 255)), 0));
     }
 
-    struct MarkUniforms { float2 center, scale, pixel; float radius, width; float4 colour, axes; };
+    struct MarkUniforms { float2 center, scale, pixel; float radius, width; float4 colour; };
     struct MarkPoint { float4 position [[position]]; float2 offset; };
 
     vertex MarkPoint markCorner(uint i [[vertex_id]], uint n [[instance_id]], constant MarkUniforms &u [[buffer(0)]],
                                 constant float2 *points [[buffer(1)]]) {
         float2 offset = (float2(i & 1, i >> 1) * 2 - 1) * (u.radius + u.width + 2);
-        float2 from = points[n] - u.center;
-        return { float4(float2(dot(u.axes.xy, from), dot(u.axes.zw, from)) * u.scale + offset * u.pixel, 0, 1), offset };
+        return { float4((points[n] - u.center) * u.scale + offset * u.pixel, 0, 1), offset };
     }
 
     // With a dark edge, to be seen over anything
