@@ -1,8 +1,9 @@
 import Foundation
 import zlib
 
-/// The tables of a file that is not a FITS one. Nil if it is to be opened as FITS.
+/// The tables of a file that is not a FITS one, or of a folder. Nil if it is to be opened as FITS.
 func readOtherFormat(_ url: URL) throws -> [NewTable]? {
+    if (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true { return [try readFolder(url)] }
     var type = url.pathExtension.lowercased(), name = url.deletingPathExtension()
     let isCompressed = type == "gz"
     if isCompressed {

@@ -101,6 +101,7 @@
 		EACACD3AA3922E272F88F9D4 /* scalnull.c in Sources */ = {isa = PBXBuildFile; fileRef = 44E9A0277BAAADC403F357B6 /* scalnull.c */; };
 		EB45DF9E771F0747993E409D /* Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DCB631EA19D704B871C6241B /* Tests.swift */; };
 		EC57F7C6FC0368A58232E94F /* getcolui.c in Sources */ = {isa = PBXBuildFile; fileRef = EE02DAB322F9247B3B808AE9 /* getcolui.c */; };
+		ED9C15401C46D76CA1B700B7 /* Folder.swift in Sources */ = {isa = PBXBuildFile; fileRef = F91687BA9817DF2CDCD1A867 /* Folder.swift */; };
 		EE992D64858781898BABB368 /* LineFit.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30F7F59E4B4F0457072683C5 /* LineFit.swift */; };
 		F0CB65C9ECBF02EF42CAD40F /* PointDensity.swift in Sources */ = {isa = PBXBuildFile; fileRef = EBCF3B1918C2840B63DD3105 /* PointDensity.swift */; };
 		F32BC1B024F48EB7990BA82E /* Avro.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3DA5B0A5C8A3BFE68A9CAAEA /* Avro.swift */; };
@@ -244,6 +245,7 @@
 		F23D438A9710975A73348C17 /* cfileio.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = cfileio.c; sourceTree = "<group>"; };
 		F308BD87EE639AF0B377DE65 /* PlotAxis.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlotAxis.swift; sourceTree = "<group>"; };
 		F6135B41AFF5CAC16A0748ED /* TablePane.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TablePane.swift; sourceTree = "<group>"; };
+		F91687BA9817DF2CDCD1A867 /* Folder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Folder.swift; sourceTree = "<group>"; };
 		FBBEEC63FCE9FE4034607C7F /* Views.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Views.swift; sourceTree = "<group>"; };
 		FCFCE9295DB24087EBDF2C64 /* drvrsmem.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = drvrsmem.c; sourceTree = "<group>"; };
 		FE5A044F27C1A4DC7C623A25 /* ImageScaling.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImageScaling.swift; sourceTree = "<group>"; };
@@ -297,6 +299,7 @@
 				33CE0DC5A6BF1A28007EEB4D /* Decompression.swift */,
 				A2DD126ADB4E1A13D167A112 /* FITSFile.swift */,
 				BA87779F4B898C80268D650C /* FITSHeader.swift */,
+				F91687BA9817DF2CDCD1A867 /* Folder.swift */,
 				FE5A044F27C1A4DC7C623A25 /* ImageScaling.swift */,
 				30F7F59E4B4F0457072683C5 /* LineFit.swift */,
 				F0A6A3280AEA62067B99F8AE /* Lists.swift */,
@@ -688,6 +691,7 @@
 				115F73BDE6664B3707E6A3A0 /* Decompression.swift in Sources */,
 				D6E9F6FD95E00E052E2459A4 /* FITSFile.swift in Sources */,
 				BA1C36A4BA85FE5DDDECCE3D /* FITSHeader.swift in Sources */,
+				ED9C15401C46D76CA1B700B7 /* Folder.swift in Sources */,
 				9E83448A11A7B87131BE3787 /* ImageScaling.swift in Sources */,
 				EE992D64858781898BABB368 /* LineFit.swift in Sources */,
 				7436B4CB5A58AB338D0FD4C1 /* Lists.swift in Sources */,

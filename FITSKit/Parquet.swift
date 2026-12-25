@@ -5,8 +5,15 @@ import Foundation
 /// Fields of structures become columns of their own. Lists that are of the same length everywhere become arrays.
 struct Parquet {
     /// How the values are to be understood.
-    enum Meaning {
+    enum Meaning: Equatable {
         case integer(bits: Int, isSigned: Bool), real, float, half, logical, text, unknown, bytes, date, timestamp(perSecond: Int64), decimal(scale: Int), oldTimestamp
+
+        var isNumber: Bool {
+            switch self {
+            case .integer, .real, .float, .half, .decimal: return true
+            default: return false
+            }
+        }
     }
 
     /// A column with values.
@@ -34,6 +41,14 @@ struct Parquet {
             bytes.append(contentsOf: slice)
             ends.append(bytes.count)
         }
+
+        mutating func append(_ other: Values) {
+            integers.append(contentsOf: other.integers)
+            reals.append(contentsOf: other.reals)
+            let start = bytes.count
+            bytes.append(contentsOf: other.bytes)
+            ends.append(contentsOf: other.ends.lazy.map { $0 + start })
+        }
     }
 
     private static let damaged = FITSError("The Parquet file is damaged")
@@ -41,15 +56,41 @@ struct Parquet {
     private let bytes: Bytes
     private var leaves: [Leaf] = []
     private var schema: [Thrift] = []
+    private var groups: [Thrift] = []
+    private var rowCount = 0
+    /// Units and descriptions.
+    private var known: [String: TextTable.Listed] = [:]
 
     static func read(_ bytes: Bytes, name: String) throws -> NewTable {
-        var reader = Parquet(bytes: bytes)
-        return try reader.read(name: name)
+        let reader = try Parquet(bytes: bytes)
+        return NewTable(name: name, columns: try concurrently(reader.leaves.count) { i in
+            let leaf = reader.leaves[i], (values, defined, repeated) = try reader.readValues(i)
+            return try column(name: leaf.name, leaf.meaning, values, defined: defined, repeated: repeated, highest: (leaf.defined, leaf.repeated, leaf.listed),
+                              rowCount: reader.rowCount, known: reader.known[leaf.name])
+        })
     }
 
-    private init(bytes: Bytes) { self.bytes = bytes }
+    /// The same of several files. Those that cannot be read are left out.
+    static func readParts(_ files: [URL], _ failed: inout [(url: URL, error: Error)]) throws -> [NewColumn] {
+        var tables: [(rowCount: Int, columns: [ColumnParts])] = []
+        for file in files {
+            do {
+                let data = try Data(contentsOf: file, options: .alwaysMapped)
+                tables.append(try data.withUnsafeBytes { data in
+                    let reader = try Parquet(bytes: data.bindMemory(to: UInt8.self))
+                    return (reader.rowCount, try concurrently(reader.leaves.count) { i in
+                        let leaf = reader.leaves[i], (values, defined, repeated) = try reader.readValues(i)
+                        return try ColumnParts(name: leaf.name, leaf.meaning, values, defined: defined, repeated: repeated,
+                                               highest: (leaf.defined, leaf.repeated, leaf.listed), rowCount: reader.rowCount, known: reader.known[leaf.name])
+                    })
+                })
+            } catch { failed.append((file, error)) }
+        }
+        return try ColumnParts.joined(tables, keepsLists: false)
+    }
 
-    private mutating func read(name: String) throws -> NewTable {
+    private init(bytes: Bytes) throws {
+        self.bytes = bytes
         let count = bytes.count
         guard count > 12, bytes[(count - 4)...].elementsEqual("PAR1".utf8) else { throw FITSError("The Parquet file is not complete, or is encrypted") }
         let length = Int(try load(bytes, count - 8, as: UInt32.self))
@@ -60,7 +101,7 @@ struct Parquet {
         guard !schema.isEmpty else { throw Self.damaged }
         var next = 1
         for _ in 0..<max(schema[0][5].integer ?? 0, 0) { try addLeaves(&next, path: [], names: [], defined: 0, repeated: 0, listed: 0) }
-        let rowCount = file[3].integer ?? 0, groups = file[4].list
+        (rowCount, groups) = (file[3].integer ?? 0, file[4].list)
         guard rowCount >= 0, groups.reduce(0, { $0 &+ ($1[3].integer ?? 0) }) == rowCount, groups.allSatisfy({ $0[3].integer ?? 0 >= 0 }) else { throw Self.damaged }
         guard rowCount.multipliedReportingOverflow(by: 8 * max(leaves.count, 1)).partialValue < ProcessInfo.processInfo.physicalMemory,
               !rowCount.multipliedReportingOverflow(by: 8 * max(leaves.count, 1)).overflow else {
@@ -68,21 +109,9 @@ struct Parquet {
         }
 
         // Units and descriptions, as astropy puts them there
-        var known: [String: TextTable.Listed] = [:]
         if let text = file[5].list.first(where: { $0[1].text == "table_meta_yaml" })?[2].text {
             known = Dictionary(TextTable.listed(text.components(separatedBy: "\n")).map { ($0.name, $0) }, uniquingKeysWith: { a, _ in a })
         }
-
-        var results = [Result<NewColumn, Error>?](repeating: nil, count: leaves.count)
-        let leaves = leaves, reader = self
-        results.withUnsafeMutableBufferPointer { results in
-            // Each is written by one thread only
-            nonisolated(unsafe) let results = results
-            DispatchQueue.concurrentPerform(iterations: leaves.count) { i in
-                results[i] = Result { try reader.column(leaves[i], number: i, groups, rowCount: rowCount, known: known[leaves[i].name]) }
-            }
-        }
-        return NewTable(name: name, columns: try results.map { try $0!.get() })
     }
 
     // MARK: Schema
@@ -141,7 +170,8 @@ struct Parquet {
 
     // MARK: Columns
 
-    private func column(_ leaf: Leaf, number: Int, _ groups: [Thrift], rowCount: Int, known: TextTable.Listed?) throws -> NewColumn {
+    private func readValues(_ number: Int) throws -> (Values, defined: [UInt8], repeated: [UInt8]) {
+        let leaf = leaves[number]
         var values = Values(), defined: [UInt8] = [], repeated: [UInt8] = []
         for group in groups {
             guard number < group[1].list.count else { throw Self.damaged }
@@ -149,8 +179,7 @@ struct Parquet {
             guard chunk[1].text == nil else { throw FITSError("The data of this Parquet file are in other files") }
             try readChunk(chunk[3], leaf, rows: group[3].integer ?? 0, &values, &defined, &repeated)
         }
-        return try Self.column(name: leaf.name, leaf.meaning, values, defined: defined, repeated: repeated, highest: (leaf.defined, leaf.repeated, leaf.listed),
-                               rowCount: rowCount, known: known)
+        return (values, defined, repeated)
     }
 
     /// Makes a column of the values and of their levels, which tell what is undefined and where the lists start.
@@ -235,12 +264,12 @@ struct Parquet {
         }
     }
 
-    private static func integer(_ value: Int64, _ meaning: Meaning) -> Int64 {
+    static func integer(_ value: Int64, _ meaning: Meaning) -> Int64 {
         if case .integer(let bits, false) = meaning, bits < 64 { return value & (1 << Int64(bits) - 1) }
         return value
     }
 
-    private static func real(_ values: Values, _ i: Int, _ meaning: Meaning) -> Double {
+    static func real(_ values: Values, _ i: Int, _ meaning: Meaning) -> Double {
         switch meaning {
         case .decimal(let scale):
             guard values.integers.isEmpty else { return Double(values.integers[i]) / pow(10, Double(scale)) }
@@ -258,7 +287,7 @@ struct Parquet {
     }
 
     /// The values as text.
-    private struct Texts {
+    struct Texts {
         let meaning: Meaning, values: Values
         /// Of seconds, as many as all the times need.
         private var digits = 0

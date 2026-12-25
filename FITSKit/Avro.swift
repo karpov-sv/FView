@@ -7,15 +7,29 @@ import Foundation
 struct Avro {
     /// Values of a column.
     private final class Leaf {
-        let name: String, comment: String?, meaning: Parquet.Meaning
+        let name: String, meaning: Parquet.Meaning, known: TextTable.Listed
         let defined, repeated, listed: Int
         var values = Parquet.Values()
         /// The levels of all the entries, the undefined ones too.
         var definedLevels: [UInt8] = [], repeatedLevels: [UInt8] = []
 
         init(name: String, comment: String?, meaning: Parquet.Meaning, defined: Int, repeated: Int, listed: Int) {
-            (self.name, self.comment, self.meaning) = (name, comment, meaning)
+            (self.name, self.meaning, known) = (name, meaning, TextTable.Listed(number: 0, name: name, unit: nil, comment: comment))
             (self.defined, self.repeated, self.listed) = (defined, repeated, listed)
+        }
+
+        /// How much there was before the last file, to return to if it is damaged.
+        private var mark = (integers: 0, reals: 0, bytes: 0, ends: 0, levels: 0)
+
+        func setMark() { mark = (values.integers.count, values.reals.count, values.bytes.count, values.ends.count, definedLevels.count) }
+
+        func returnToMark() {
+            values.integers.removeSubrange(mark.integers...)
+            values.reals.removeSubrange(mark.reals...)
+            values.bytes.removeSubrange(mark.bytes...)
+            values.ends.removeSubrange(mark.ends...)
+            definedLevels.removeSubrange(mark.levels...)
+            repeatedLevels.removeSubrange(mark.levels...)
         }
 
         func add(defined: Int, repeated: Int) {
@@ -39,22 +53,66 @@ struct Avro {
     private static let deepest = 40, mostNodes = 100_000
     private static let largestBlock = 1 << 30
 
-    private var bytes: Bytes
+    private var bytes = Bytes(start: nil, count: 0)
     private var at = 0
     private var leaves: [Leaf] = []
     /// Types with names, with the namespaces they are in.
     private var types: [String: (type: [String: Any], space: String)] = [:]
     private var nodeCount = 0
+    private var schema: [UInt8] = []
+    private var root = Node.nothing
+    private var rowCount = 0
 
     static func read(_ bytes: Bytes, name: String) throws -> NewTable {
-        var reader = Avro(bytes: bytes)
-        return try reader.read(name: name)
+        var reader = Avro()
+        _ = try reader.add(bytes)
+        return NewTable(name: name, columns: try reader.leaves.map { leaf in
+            try Parquet.column(name: leaf.name, leaf.meaning, leaf.values, defined: leaf.definedLevels, repeated: leaf.repeatedLevels,
+                               highest: (leaf.defined, leaf.repeated, leaf.listed), rowCount: reader.rowCount, known: leaf.known, keepsLists: true)
+        })
     }
 
-    private init(bytes: Bytes) { self.bytes = bytes }
+    /// The same of several files. Those that cannot be read are left out.
+    static func readParts(_ files: [URL], _ failed: inout [(url: URL, error: Error)]) throws -> [NewColumn] {
+        // Of alerts there may be many thousands, each in a file
+        let pieces = min(files.count, 4 * ProcessInfo.processInfo.activeProcessorCount)
+        let results = try concurrently(pieces) { piece in
+            var readers: [Avro] = [], failed: [(url: URL, error: Error)] = []
+            for file in files[(files.count * piece / pieces)..<(files.count * (piece + 1) / pieces)] {
+                do {
+                    let data = try Data(contentsOf: file)
+                    try data.withUnsafeBytes { data in
+                        let bytes = data.bindMemory(to: UInt8.self)
+                        guard bytes.starts(with: "Obj\u{1}".utf8) else { throw FITSError("This is not an Avro file with its schema") }
+                        // Nearly always the schema is that of the last one
+                        if let last = readers.indices.last, try readers[last].add(bytes) { return }
+                        var reader = Avro()
+                        _ = try reader.add(bytes)
+                        readers.append(reader)
+                    }
+                } catch { failed.append((file, error)) }
+            }
+            let tables = try readers.map { reader in
+                (rowCount: reader.rowCount, columns: try reader.leaves.map { leaf in
+                    // They are not needed any more, and may take a lot
+                    defer { leaf.values = .init() }
+                    return try ColumnParts(name: leaf.name, leaf.meaning, leaf.values, defined: leaf.definedLevels, repeated: leaf.repeatedLevels,
+                                           highest: (leaf.defined, leaf.repeated, leaf.listed), rowCount: reader.rowCount, known: leaf.known)
+                })
+            }
+            return (tables: tables, failed: failed)
+        }
+        failed = results.flatMap(\.failed)
+        return try ColumnParts.joined(results.flatMap(\.tables), keepsLists: true)
+    }
 
-    private mutating func read(name: String) throws -> NewTable {
-        at = 4
+    private init() {}
+
+    /// Adds the rows of a file.
+    ///
+    /// - Returns: Whether they are of the same schema as those before. If not, they are not added.
+    private mutating func add(_ file: Bytes) throws -> Bool {
+        (bytes, at) = (file, 4)
         var header: [String: Bytes] = [:]
         while case let count = try blockCount(), count > 0 {
             for _ in 0..<count {
@@ -63,10 +121,23 @@ struct Avro {
             }
         }
         let marker = try slice(16)
-        guard let text = header["avro.schema"], let schema = try? JSONSerialization.jsonObject(with: Data(text), options: .fragmentsAllowed) else { throw Self.damaged }
+        guard let text = header["avro.schema"] else { throw Self.damaged }
         let codec = header["avro.codec"].map { String(decoding: $0, as: UTF8.self) } ?? "null"
-        let root = try node(schema, space: "", path: [], comment: nil, defined: 0, repeated: 0, listed: 0, depth: 0)
+        if schema.isEmpty {
+            guard let json = try? JSONSerialization.jsonObject(with: Data(text), options: .fragmentsAllowed) else { throw Self.damaged }
+            root = try node(json, space: "", path: [], comment: nil, defined: 0, repeated: 0, listed: 0, depth: 0)
+            schema = Array(text)
+        } else if !schema.elementsEqual(text) { return false }
 
+        for leaf in leaves { leaf.setMark() }
+        do { rowCount += try readRows(codec, marker) } catch {
+            for leaf in leaves { leaf.returnToMark() }
+            throw error
+        }
+        return true
+    }
+
+    private mutating func readRows(_ codec: String, _ marker: Bytes) throws -> Int {
         var rowCount = 0
         while at < bytes.count {
             let count = try length(), block = try slice(length())
@@ -83,11 +154,7 @@ struct Avro {
             }
             rowCount += count
         }
-        return NewTable(name: name, columns: try leaves.map { leaf in
-            let known = TextTable.Listed(number: 0, name: leaf.name, unit: nil, comment: leaf.comment)
-            return try Parquet.column(name: leaf.name, leaf.meaning, leaf.values, defined: leaf.definedLevels, repeated: leaf.repeatedLevels,
-                                      highest: (leaf.defined, leaf.repeated, leaf.listed), rowCount: rowCount, known: known, keepsLists: true)
-        })
+        return rowCount
     }
 
     private static func decompress(_ block: Bytes, _ codec: String) throws -> [UInt8] {

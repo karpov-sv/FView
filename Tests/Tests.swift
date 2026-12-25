@@ -1069,6 +1069,55 @@ final class Tests: XCTestCase {
         }
     }
 
+    func testFolders() throws {
+        func parts(_ name: String, _ meaning: Parquet.Meaning, integers: [Int64] = [], reals: [Double] = [], texts: [String] = [], defined: [UInt8], repeated: [UInt8] = []) throws -> ColumnParts {
+            var values = Parquet.Values()
+            (values.integers, values.reals) = (integers, reals)
+            for text in texts { values.append(text.utf8) }
+            return try ColumnParts(name: name, meaning, values, defined: defined, repeated: repeated, highest: repeated.isEmpty ? (1, 0, 0) : (2, 1, 1),
+                                   rowCount: repeated.isEmpty ? defined.count : repeated.filter { $0 == 0 }.count, known: nil)
+        }
+        let int = Parquet.Meaning.integer(bits: 32, isSigned: true)
+        // Columns of other types, missing ones, and a value where there are lists elsewhere
+        let table = NewTable(name: "all", columns: try ColumnParts.joined([
+            (2, [parts("n", int, integers: [1, 2], defined: [1, 1]), parts("x", int, integers: [5], defined: [1, 0]), parts("t", int, defined: [0, 0]),
+                 parts("l", .real, reals: [1, 2, 3], defined: [2, 2, 2], repeated: [0, 1, 0])]),
+            (1, [parts("late", .text, texts: ["b"], defined: [1]), parts("x", .float, reals: [1.5], defined: [1]), parts("t", .text, texts: ["a"], defined: [1]),
+                 parts("l", .real, reals: [7], defined: [1]), parts("n", .text, texts: ["z"], defined: [1])]),
+        ], keepsLists: true))
+        XCTAssertEqual(table.columns.map(\.name), ["n", "x", "t", "l", "late"])
+        XCTAssertEqual(table.columns.map(\.rowCount), [3, 3, 3, 3, 3])
+        XCTAssertEqual(table.columns.map(\.kind), [.text, .real, .text, .real, .text])
+        XCTAssertThrowsError(try parts("bad", .real, defined: [1, 1], repeated: [1, 0]))
+
+        let folder = directory.appendingPathComponent("alerts"), inner = folder.appendingPathComponent("more")
+        try FileManager.default.createDirectory(at: inner, withIntermediateDirectories: true)
+        XCTAssertThrowsError(try FITSFile(url: folder))
+        /// With a field after the first one or not.
+        func alert(_ id: UInt8, _ name: String, isLonger: Bool) -> Data {
+            let second = isLonger ? #",{"name":"s","type":"string"}"# : ""
+            let schema = #"{"type":"record","name":"a","fields":[{"name":"id","type":"int"}"# + second + "]}"
+            let marker = [UInt8](repeating: 9, count: 16)
+            func number(_ value: Int) -> [UInt8] { value < 64 ? [UInt8(value * 2)] : [UInt8(value * 2 & 127) | 128, UInt8((value * 2) >> 7)] }
+            func text(_ value: String) -> [UInt8] { number(value.utf8.count) + Array(value.utf8) }
+            var row: [UInt8] = [id * 2]
+            if isLonger { row += text(name) }
+            var bytes = Array("Obj\u{1}".utf8)
+            for part in [number(1), text("avro.schema"), text(schema), [0], marker, number(1), number(row.count), row, marker] { bytes += part }
+            return Data(bytes)
+        }
+        for i in 1...12 { try alert(UInt8(i), "n\(i)", isLonger: i != 3).write(to: folder.appendingPathComponent("\(i).avro")) }
+        try alert(13, "last", isLonger: true).write(to: inner.appendingPathComponent("13.avro"))
+        // Ends in the middle of its row
+        try alert(5, "n5", isLonger: true).dropLast(17).write(to: folder.appendingPathComponent("5.avro"))
+        let file = try FITSFile(url: folder), hdu = try XCTUnwrap(file.hdus.last), columns = hdu.content.columns
+        XCTAssertEqual(hdu.name, "alerts")
+        XCTAssertEqual(file.problem?.hasPrefix("1 of 13 files could not be read, as 5.avro"), true)
+        XCTAssertEqual(try file.readText(hdu, columns: columns, rows: Array(0..<12)), [
+            ["1", "2", "3", "4", "6", "7", "8", "9", "10", "11", "12", "13"], ["n1", "n2", "-", "n4", "n6", "n7", "n8", "n9", "n10", "n11", "n12", "last"],
+        ])
+    }
+
     func testListsInCells() throws {
         // Written by pyarrow
         let url = directory.appendingPathComponent("lists.parquet")

@@ -14,6 +14,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true }
 
+    /// Of Parquet or Avro files, to be shown as a single table.
+    @objc func openFolder(_ sender: Any?) {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.message = "Choose a folder of Parquet or Avro files, to open them as a single table"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        NSDocumentController.shared.openDocument(withContentsOf: url, display: true) { _, _, error in
+            if let error { NSApp.presentError(error) }
+        }
+    }
+
     // MARK: Menu
 
     private func makeMenu() -> NSMenu {
@@ -46,6 +58,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // AppKit adds Open Recent by itself, after the item with openDocument
         add("File", [
             item("Open…", #selector(NSDocumentController.openDocument(_:)), "o"),
+            item("Open Folder…", #selector(openFolder(_:)), "o", [.command, .shift]),
             .separator(),
             item("Close", #selector(NSWindow.performClose(_:)), "w"),
         ])
