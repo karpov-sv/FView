@@ -22,7 +22,7 @@ xcodebuild -project FView.xcodeproj -scheme FView -derivedDataPath build/Derived
 
 ## Architecture
 
-- `Vendor/cfitsio`: unmodified CFITSIO sources, built as a static library. Swift mostly sees the short function names (`ffgpxvll`, not `fits_read_pixll`), the long ones being macros. Always pass a real `anynul` pointer: CFITSIO crashes on NaN pixels without it.
+- `Vendor/cfitsio`: CFITSIO sources, built as a static library. The only change is in `ffgttb` of `getkey.c`, where three errors were compared and not assigned (`return(*status == BAD_NAXES)`), and a damaged header gave a random number of columns: to be made again after an update, unless it has it. Swift mostly sees the short function names (`ffgpxvll`, not `fits_read_pixll`), the long ones being macros. Always pass a real `anynul` pointer: CFITSIO crashes on NaN pixels without it.
 - `FITSKit`: reading and mathematics, with no interface code; this is what the tests cover, with synthetic files.
 - `App`: the interface. `Document` opens the file, `ViewerModel` has the selected HDU, `ImageModel` the plane, cuts and readout of an image, `SpectrumModel` a spectrum or a light curve, `TableModel` the rows of a table.
 

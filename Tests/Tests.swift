@@ -1133,8 +1133,7 @@ final class Tests: XCTestCase {
 
         // Damaged ones are to be refused, or saved as something, but not to crash
         let data = try Data(contentsOf: url), bad = directory.appendingPathComponent("bad.fits")
-        // From the names of the columns on: with some of the numbers before them damaged, CFITSIO makes up how many columns there are
-        for i in stride(from: 2880 + 8 * 80, to: data.count, by: 19) {
+        for i in Array(2880..<(2880 + 8 * 80)) + Array(stride(from: 2880 + 8 * 80, to: data.count, by: 19)) {
             var damaged = data
             damaged[i] ^= 0x7f
             try damaged.write(to: bad)

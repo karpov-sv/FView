@@ -86,7 +86,7 @@ The Xcode project is made by [XcodeGen](https://github.com/yonaskolb/XcodeGen): 
 xcodebuild -project FView.xcodeproj -scheme FView -derivedDataPath build/DerivedData test
 ```
 
-`FITSKit` has the reading and the mathematics, `App` the interface, and `Vendor/cfitsio` the unmodified sources of CFITSIO, under [their own licence](Vendor/cfitsio/License.txt). `CLAUDE.md` describes the architecture.
+`FITSKit` has the reading and the mathematics, `App` the interface, and `Vendor/cfitsio` the sources of CFITSIO, with one bug fixed in `getkey.c`, under [their own licence](Vendor/cfitsio/License.txt). `CLAUDE.md` describes the architecture.
 
 ## Licence
 
