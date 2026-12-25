@@ -62,6 +62,22 @@ extension FITSColumn {
         }
     }
 
+    /// The same measured at the known place of the object, whether it was detected or not: prvDiaForcedSources.psfFlux for prvDiaSources.psfFlux.
+    public func forced(in columns: [FITSColumn]) -> FITSColumn? {
+        let own = group.lowercased()
+        guard isList, !own.isEmpty else { return nil }
+        return columns.first {
+            let other = $0.group.lowercased()
+            return $0.isList && $0.ownName == ownName && other != own && other.replacing("forced", with: "") == own
+        }
+    }
+
+    /// The faintest magnitudes that could be detected: diffmaglim for magpsf.
+    public func limits(in columns: [FITSColumn]) -> FITSColumn? {
+        guard isList, isMagnitude, has("psf"), !isError else { return nil }
+        return columns.first { $0.isList && isAlong($0) && $0.isMagnitude && $0.has("maglim") }
+    }
+
     /// The bands that the values in this column are in.
     public func bands(in columns: [FITSColumn]) -> FITSColumn? {
         guard isList else { return nil }
@@ -85,52 +101,99 @@ extension FITSFile {
         return text.isEmpty ? [] : text.components(separatedBy: "\n")
     }
 
-    /// Two lists of a row against each other, by the bands if there are any, with the names of these.
-    ///
-    /// For lists of the previous detections of an alert, its own one is added to them, and told as `current`.
-    public func plotLists(of hdu: FITSHDU, row: Int, x: FITSColumn, y: FITSColumn, columns: [FITSColumn]) throws -> (plot: Plot, bands: [String], current: (series: Int, index: Int)?) {
-        var xs = try readList(x, of: hdu, row: row), ys = try readList(y, of: hdu, row: row)
-        guard xs.count == ys.count else { throw FITSError("The lists are of \(xs.count) and \(ys.count) values") }
-        let errorColumn = y.errors(in: columns), bandColumn = y.bands(in: columns)
-        var errors = try errorColumn.map { try readList($0, of: hdu, row: row) }
-        if errors?.count != ys.count { errors = nil }
-        var bands: [String] = []
-        if let column = bandColumn {
-            bands = column.isTextList ? readTexts(column, of: hdu, row: row)
-                : try readList(column, of: hdu, row: row).map { $0.isFinite ? String(format: "%.0f", $0) : "" }
+    /// Lists of a row against each other.
+    public struct ListPlot: Sendable {
+        public enum Kind: Sendable { case detection, forced, limit }
+
+        public struct Part: Sendable, Equatable {
+            public let kind: Kind
+            /// Empty if there are none.
+            public let band: String
         }
-        let hasBands = bandColumn != nil && bands.count == ys.count
-        var hasCurrent = false
+
+        public var plot: Plot
+        /// What each of the series is.
+        public var parts: [Part]
+        /// Where the detection of the alert itself is, unless it is one of the list.
+        public var current: (series: Int, index: Int)?
+
+        /// All of them, by wavelength as far as it is known.
+        public var bands: [String]
+    }
+
+    private struct ListPoint {
+        let x, y, error: Double
+        let kind: ListPlot.Kind
+        let band: String
+        var isCurrent = false
+    }
+
+    /// The bands as they are named. Empty if they are not those of all the values.
+    private func readBands(_ column: FITSColumn?, of hdu: FITSHDU, row: Int, count: Int) throws -> [String] {
+        guard let column else { return [] }
+        let bands = column.isTextList ? readTexts(column, of: hdu, row: row)
+            : try readList(column, of: hdu, row: row).map { $0.isFinite ? String(format: "%.0f", $0) : "" }
+        return bands.count == count ? bands : []
+    }
+
+    private func readPoints(of hdu: FITSHDU, row: Int, x: FITSColumn, y: FITSColumn, columns: [FITSColumn], kind: ListPlot.Kind) throws -> [ListPoint] {
+        let xs = try readList(x, of: hdu, row: row), ys = try readList(y, of: hdu, row: row)
+        guard xs.count == ys.count else { throw FITSError("The lists are of \(xs.count) and \(ys.count) values") }
+        let errors = try y.errors(in: columns).map { try readList($0, of: hdu, row: row) } ?? []
+        let bands = try readBands(y.bands(in: columns), of: hdu, row: row, count: ys.count)
+        return ys.indices.map {
+            ListPoint(x: xs[$0], y: ys[$0], error: errors.count == ys.count ? errors[$0] : .nan, kind: kind, band: bands.isEmpty ? "" : bands[$0])
+        }
+    }
+
+    /// Two lists of a row against each other, by the bands if there are any.
+    ///
+    /// For lists of the previous detections of an alert, its own one is added to them. The forced photometry and the limits are
+    /// added too, if there are any and they are asked for.
+    public func plotLists(of hdu: FITSHDU, row: Int, x: FITSColumn, y: FITSColumn, columns: [FITSColumn],
+                          withForced: Bool = false, withLimits: Bool = false) throws -> ListPlot {
+        var points = try readPoints(of: hdu, row: row, x: x, y: y, columns: columns, kind: .detection)
+        if withLimits, let column = y.limits(in: columns) {
+            let limits = try readList(column, of: hdu, row: row)
+            if limits.count == points.count {
+                for (i, point) in points.enumerated() where !point.y.isFinite && limits[i].isFinite {
+                    points[i] = ListPoint(x: point.x, y: limits[i], error: .nan, kind: .limit, band: point.band)
+                }
+            }
+        }
         if let ownX = x.current(in: columns), let ownY = y.current(in: columns), ownX.isNumber, ownY.isNumber {
             func value(_ column: FITSColumn) throws -> Double { try readColumn(column, of: hdu, row: row, count: 1)[0] }
             let newX = try value(ownX), newY = try value(ownY)
             // Some have it in the list as well
-            if newX.isFinite, newY.isFinite, !zip(xs, ys).contains(where: { $0 == newX && $1.isFinite }) {
-                xs.append(newX)
-                ys.append(newY)
-                errors?.append(try errorColumn?.current(in: columns).flatMap { $0.isNumber ? try value($0) : nil } ?? .nan)
-                if hasBands { bands.append(bandColumn?.current(in: columns).map { cellText($0, of: hdu, row: row) } ?? "") }
-                hasCurrent = true
+            if newX.isFinite, newY.isFinite, !points.contains(where: { $0.x == newX && $0.y.isFinite && $0.kind == .detection }) {
+                let error = try y.errors(in: columns)?.current(in: columns).flatMap { $0.isNumber ? try value($0) : nil } ?? .nan
+                let band = y.bands(in: columns)?.current(in: columns).map { cellText($0, of: hdu, row: row) } ?? ""
+                points.append(ListPoint(x: newX, y: newY, error: error, kind: .detection, band: band, isCurrent: true))
             }
         }
-        // By wavelength, as far as it is known
-        func place(_ band: String) -> Int { band.last.flatMap { Array("ugrizy").firstIndex(of: $0) } ?? 6 }
-        var names = Array(Set(bands)).sorted { (place($0), $0) < (place($1), $1) }
-        if !hasBands || names.count > Self.mostBands { names = [] }
+        if withForced, let forcedX = x.forced(in: columns), let forcedY = y.forced(in: columns) {
+            points += try readPoints(of: hdu, row: row, x: forcedX, y: forcedY, columns: columns, kind: .forced)
+        }
+
+        func place(_ band: String) -> Int { band.lowercased().last.flatMap { Array("ugrizy").firstIndex(of: $0) } ?? 6 }
+        var bands = Array(Set(points.map(\.band))).sorted { (place($0), $0) < (place($1), $1) }
+        let isByBand = bands.count <= Self.mostBands
+        if !isByBand { bands = [""] }
         func title(_ column: FITSColumn) -> String { column.name + (column.unit.map { ", \($0)" } ?? "") }
-        var plot = Plot.points(x: xs, y: ys, xLabel: title(x), yLabel: title(y))
-        if names.isEmpty {
-            plot.series[0].error = errors
-            return (plot, names, hasCurrent ? (0, ys.count - 1) : nil)
-        } else {
-            plot.series = names.map { name in
-                let own = bands.indices.filter { bands[$0] == name }
-                return Plot.Series(x: own.map { xs[$0] }, y: own.map { ys[$0] }, error: errors.map { all in own.map { all[$0] } })
+        var result = ListPlot(plot: .points(x: [], y: [], xLabel: title(x), yLabel: title(y)), parts: [], bands: bands.filter { !$0.isEmpty })
+        result.plot.series = []
+        // The detections go first, to be found by the pointer before what is at the same place
+        for kind in [ListPlot.Kind.detection, .forced, .limit] {
+            for band in bands {
+                let own = points.filter { $0.kind == kind && (!isByBand || $0.band == band) }
+                guard !own.isEmpty else { continue }
+                if let i = own.firstIndex(where: \.isCurrent) { result.current = (result.plot.series.count, i) }
+                let errors = own.map(\.error)
+                result.plot.series.append(Plot.Series(x: own.map(\.x), y: own.map(\.y), error: errors.contains(where: \.isFinite) ? errors : nil))
+                result.parts.append(ListPlot.Part(kind: kind, band: band))
             }
         }
-        // The last one of all is the last one of its band too
-        let own = hasCurrent ? names.firstIndex(of: bands[bands.count - 1]) : nil
-        return (plot, names, own.map { ($0, plot.series[$0].x.count - 1) })
+        return result
     }
 
     // MARK: Files in the cells

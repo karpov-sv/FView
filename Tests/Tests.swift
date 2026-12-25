@@ -1081,7 +1081,7 @@ final class Tests: XCTestCase {
             + row("9", "15", "0.5", "2", "", "", "", "", "", "", "", "")
             + row("9", "15", "0.5", "2", "8 9", "16 15", "0.1 0.5", "1 2", "", "", "", "") + "</TABLEDATA></DATA></TABLE></RESOURCE></VOTABLE>")
         let hdu = try XCTUnwrap(table.file.hdus.last), columns = hdu.content.columns
-        func plot(_ row: Int, _ i: Int = 4) throws -> (plot: Plot, bands: [String], current: (series: Int, index: Int)?) {
+        func plot(_ row: Int, _ i: Int = 4) throws -> FITSFile.ListPlot {
             try table.file.plotLists(of: hdu, row: row, x: columns[i], y: columns[i + 1], columns: columns)
         }
         let first = try plot(0)
@@ -1098,6 +1098,35 @@ final class Tests: XCTestCase {
         XCTAssertNil(known.current)
         // These are not of the same kind
         XCTAssertEqual(try plot(0, 8).plot.pointCount, 2)
+    }
+
+    func testForcedAndLimits() throws {
+        func fields(_ group: String, _ names: String...) -> String { names.map { "<FIELD name='\(group).\($0)' datatype='\($0 == "band" ? "int" : "double")' arraysize='*'/>" }.joined() }
+        func row(_ cells: String...) -> String { "<TR>" + cells.map { "<TD>\($0)</TD>" }.joined() + "</TR>" }
+        let table = try other("both.vot", "<VOTABLE><RESOURCE><TABLE>" + fields("prvSources", "mjd", "psfFlux", "band") + fields("prvForcedSources", "mjd", "psfFlux", "psfFluxErr", "band")
+            + fields("ztf", "jd", "magpsf", "diffmaglim", "band") + "<DATA><TABLEDATA>"
+            + row("1 2", "10 20", "1 2", "1 2 3", "11 21 31", "1 2 3", "1 2 3", "4 5 6", "18 NaN NaN", "20 21 NaN", "1 2 2")
+            + row("", "", "", "3", "31", "1", "3", "", "", "", "") + "</TABLEDATA></DATA></TABLE></RESOURCE></VOTABLE>")
+        let hdu = try XCTUnwrap(table.file.hdus.last), columns = hdu.content.columns
+        func plot(_ row: Int, _ x: Int, _ isWith: Bool = true) throws -> FITSFile.ListPlot {
+            try table.file.plotLists(of: hdu, row: row, x: columns[x], y: columns[x + 1], columns: columns, withForced: isWith, withLimits: isWith)
+        }
+        let both = try plot(0, 0)
+        XCTAssertEqual(both.parts, [.init(kind: .detection, band: "1"), .init(kind: .detection, band: "2"), .init(kind: .forced, band: "1"),
+                                    .init(kind: .forced, band: "2"), .init(kind: .forced, band: "3")])
+        XCTAssertEqual(both.bands, ["1", "2", "3"])
+        XCTAssertEqual(both.plot.series.map(\.y), [[10], [20], [11], [21], [31]])
+        XCTAssertEqual(both.plot.series.map(\.error), [nil, nil, [1], [2], [3]])
+        XCTAssertEqual(try plot(0, 0, false).parts.count, 2)
+        // With no detections at all, and by themselves
+        XCTAssertEqual(try plot(1, 0).parts, [.init(kind: .forced, band: "3")])
+        XCTAssertEqual(Set(try plot(0, 3).parts.map(\.kind)), [.detection])
+
+        let limits = try plot(0, 7)
+        XCTAssertEqual(limits.parts, [.init(kind: .detection, band: "1"), .init(kind: .detection, band: "2"), .init(kind: .limit, band: "2")])
+        XCTAssertEqual(limits.plot.series[2].x, [5])
+        XCTAssertEqual(limits.plot.series[2].y, [21])
+        XCTAssertNil(columns[1].limits(in: columns))
     }
 
     func testNamesOfLists() throws {

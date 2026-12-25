@@ -43,7 +43,7 @@ How an image gets to the screen:
 
 A plot of a table or of an image profile can move to a window of its own (`PlotWindowController`); `ViewerModel` then keeps the model it is of when another HDU is selected. The zoom is in `PlotZoom`, for it to stay as the view is made anew.
 
-For the row selected in a table, `ColumnPlotModel` also plots lists in its cells against each other, with errors and bands found by the names of the columns (`FITSKit/Lists.swift`), and `CutoutsPane` shows the images in its cells, each being a FITS file in memory.
+For the row selected in a table, `ColumnPlotModel` also plots lists in its cells against each other, with errors, bands, forced photometry and limits found by the names of the columns (`FITSKit/Lists.swift`), and `CutoutsPane` shows the images in its cells, each being a FITS file in memory.
 
 Crowded points of a table are coloured by their density (`FITSKit/PointDensity.swift`), decided anew for each range shown.
 

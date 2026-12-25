@@ -14,6 +14,9 @@ struct PlotData {
         var style = Style.line
         /// Shown as a band around the line, or as a bar of each point.
         var error: [Double]?
+        /// Of points: filled, open, or arrows down from a limit, whatever way the axis goes.
+        enum Symbol { case disc, circle, limit }
+        var symbol = Symbol.disc
         /// Nil for one of those that series take in turn.
         var colour: NSColor?
         /// Dimmed, and not taken into account for the range.
@@ -39,7 +42,7 @@ struct PlotData {
     var isLogarithmicX = false
     /// Whether to colour the points of the first series by their density, once there are too many to tell apart.
     var showsDensity = false
-    var pointSize = 3.0
+    var pointSize: CGFloat = 3
     var markers: [Marker] = []
     var xLabel: String
     var yLabel: String
@@ -458,6 +461,8 @@ final class PlotView: NSView {
         if series.style == .points {
             if let error = series.error { drawBars(series, error, colour, area, context) }
             context.setFillColor((series.isFlagged ? colour : colour.withAlphaComponent(0.6)).cgColor)
+            context.setStrokeColor(colour.withAlphaComponent(0.6).cgColor)
+            context.setLineWidth(1)
             // Those falling on the same place are drawn once, as there may be millions
             let visible = area.insetBy(dx: -2, dy: -2), columns = Int(visible.width * 2) + 1
             var isTaken = [Bool](repeating: false, count: columns * (Int(visible.height * 2) + 1))
@@ -466,7 +471,16 @@ final class PlotView: NSView {
                 if isTaken[place] { continue }
                 isTaken[place] = true
                 let size = data.pointSize
-                context.fillEllipse(in: CGRect(x: point.x - size / 2, y: point.y - size / 2, width: size, height: size))
+                switch series.symbol {
+                case .disc: context.fillEllipse(in: CGRect(x: point.x - size / 2, y: point.y - size / 2, width: size, height: size))
+                case .circle: context.strokeEllipse(in: CGRect(x: point.x - size / 2 - 1, y: point.y - size / 2 - 1, width: size + 2, height: size + 2))
+                case .limit:
+                    let x = point.x, y = point.y
+                    context.addLines(between: [CGPoint(x: x - 3, y: y), CGPoint(x: x + 3, y: y)])
+                    context.addLines(between: [CGPoint(x: x, y: y), CGPoint(x: x, y: y - 8)])
+                    context.addLines(between: [CGPoint(x: x - 2.5, y: y - 5), CGPoint(x: x, y: y - 8), CGPoint(x: x + 2.5, y: y - 5)])
+                    context.strokePath()
+                }
             }
             return
         }

@@ -27,7 +27,13 @@ final class ColumnPlotModel {
     var row: Int? { isOfLists ? table?.currentRow : nil }
     /// The detection of the alert itself, among those of the lists.
     private var current: PlotPoint?
-    /// What the series are of, for lists.
+    /// What each series is, for lists.
+    private var parts: [FITSFile.ListPlot.Part] = []
+    /// Whether to add to them what else there is.
+    var showsForced = true { didSet { if showsForced != oldValue { load() } } }
+    var showsLimits = true { didSet { if showsLimits != oldValue { load() } } }
+    var hasForced: Bool { isOfLists && columns[x].forced(in: columns) != nil && columns[y].forced(in: columns) != nil }
+    var hasLimits: Bool { isOfLists && columns[y].limits(in: columns) != nil }
     private(set) var bands: [String] = []
     var isInverted: Bool
     var isFlippedX = false
@@ -84,7 +90,7 @@ final class ColumnPlotModel {
     func load() {
         generation += 1
         if isOfLists { return loadLists() }
-        bands = []
+        (bands, parts) = ([], [])
         let asked = generation, hdu = hdu, x = x, y = y
         Task {
             do {
@@ -112,25 +118,25 @@ final class ColumnPlotModel {
             plot = nil
             return
         }
-        let asked = generation, hdu = hdu, x = columns[x], y = columns[y], all = table.columns
+        let asked = generation, hdu = hdu, x = columns[x], y = columns[y], all = table.columns, withForced = showsForced, withLimits = showsLimits
         Task {
             do {
-                let new = try await reader.read { try $0.plotLists(of: hdu, row: row, x: x, y: y, columns: all) }
+                let new = try await reader.read { try $0.plotLists(of: hdu, row: row, x: x, y: y, columns: all, withForced: withForced, withLimits: withLimits) }
                 guard asked == generation else { return }
                 hovered = nil
                 problem = nil
                 plot = new.plot
-                bands = new.bands
+                (bands, parts) = (new.bands, new.parts)
                 current = new.current.map { PlotPoint(series: $0.series, index: $0.index) }
                 shownRow = row
                 typicalRange = new.plot.typicalRange
-                pointCount = new.plot.series.reduce(0) { $0 + zip($1.x, $1.y).reduce(0) { $0 + ($1.0.isFinite && $1.1.isFinite ? 1 : 0) } }
+                pointCount = zip(new.plot.series, new.parts).filter { $1.kind == .detection }.map(\.0).reduce(0) { $0 + zip($1.x, $1.y).reduce(0) { $0 + ($1.0.isFinite && $1.1.isFinite ? 1 : 0) } }
                 hasNonPositive = (new.plot.series.contains { $0.x.contains { $0 <= 0 } }, new.plot.series.contains { $0.y.contains { $0 <= 0 } })
             } catch {
                 guard asked == generation else { return }
                 problem = "Row \(row + 1): \(error.localizedDescription)"
                 plot = nil
-                bands = []
+                (bands, parts) = ([], [])
             }
         }
     }
@@ -168,7 +174,11 @@ final class ColumnPlotModel {
         guard let plot else { return PlotData(series: [], xLabel: "", yLabel: "") }
         var data = PlotData(series: plot.series.map { .init(x: $0.x, y: $0.y, style: .points, error: $0.error) }, xLabel: plot.xLabel, yLabel: plot.yLabel)
         if isOfLists {
-            for i in bands.indices { data.series[i].colour = Self.colour(of: bands[i], i) }
+            for (i, part) in parts.enumerated() where i < data.series.count {
+                // The same for all that is of a band
+                data.series[i].colour = bands.firstIndex(of: part.band).map { Self.colour(of: part.band, $0) } ?? .controlAccentColor
+                data.series[i].symbol = part.kind == .detection ? .disc : part.kind == .forced ? .circle : .limit
+            }
             // Alerts have the times without detections too
             let xs = plot.series.lazy.flatMap { zip($0.x, $0.y) }.filter { $0.0.isFinite && $0.1.isFinite }.map(\.0)
             if !isLogarithmicX, let low = xs.min(), let high = xs.max(), low < high {
@@ -179,7 +189,7 @@ final class ColumnPlotModel {
         data.yRange = typicalRange
         data.isInverted = isInverted
         data.showsDensity = !isOfLists
-        if isOfLists, pointCount < 1000 { data.pointSize = 5 }
+        if isOfLists, plot.pointCount < 1000 { data.pointSize = 5 }
         data.isFlippedX = isFlippedX
         data.isLogarithmicX = isLogarithmicX
         return data
@@ -201,11 +211,17 @@ final class ColumnPlotModel {
         if isOfLists {
             let row = "row \(shownRow + 1)   "
             guard let hovered, hovered.series < plot.series.count, hovered.index < plot.series[hovered.series].x.count else {
-                return row + (pointCount == 0 ? "nothing in the lists" : "\(pointCount) point\(pointCount == 1 ? "" : "s")" + (typicalRange == nil || isLogarithmicY ? "" : "   far values are out of the range"))
+                func count(_ kind: FITSFile.ListPlot.Kind) -> Int { zip(plot.series, parts).reduce(0) { $0 + ($1.1.kind == kind ? $1.0.x.count : 0) } }
+                let forced = count(.forced), limits = count(.limit)
+                return row + (plot.pointCount == 0 ? "nothing in the lists" : "\(pointCount) point\(pointCount == 1 ? "" : "s")"
+                    + (forced > 0 ? "   \(forced) forced" : "") + (limits > 0 ? "   \(limits) limit\(limits == 1 ? "" : "s")" : "")
+                    + (typicalRange == nil || isLogarithmicY ? "" : "   far values are out of the range"))
             }
-            let series = plot.series[hovered.series], i = hovered.index, error = series.error.map { String(format: " ± %.3g", $0[i]) } ?? ""
-            return row + String(format: "%@ = %.10g   %@ = %.8g", columns[x].name, series.x[i], columns[y].name, series.y[i]) + error
-                + (bands.isEmpty ? "" : "   " + bands[hovered.series]) + (hovered == current ? "   this alert" : "")
+            let series = plot.series[hovered.series], i = hovered.index, part = hovered.series < parts.count ? parts[hovered.series] : nil
+            let error = series.error.flatMap { $0[i].isFinite ? String(format: " ± %.3g", $0[i]) : nil } ?? ""
+            return row + String(format: "%@ = %.10g   %@ %@ %.8g", columns[x].name, series.x[i], columns[y].name, part?.kind == .limit ? ">" : "=", series.y[i]) + error
+                + (part.map { $0.band.isEmpty ? "" : "   " + $0.band } ?? "")
+                + (part?.kind == .forced ? "   forced" : part?.kind == .limit ? "   not detected" : hovered == current ? "   this alert" : "")
         }
         guard let i = hovered?.index, i < plot.series[0].x.count else {
             return "\(pointCount) points" + (typicalRange == nil || isLogarithmicY ? "" : "   far values are out of the range")
@@ -234,6 +250,8 @@ struct ColumnPlotPane: View {
                 .fixedSize()
                 axis("X", $model.x, isLogarithmic: $model.isLogarithmicX, isFlipped: $model.isFlippedX)
                 axis("Y", $model.y, isLogarithmic: $model.isLogarithmicY, isFlipped: $model.isInverted)
+                if model.hasForced { Toggle("Forced", isOn: $model.showsForced).toggleStyle(.button).help("Forced photometry, as open circles") }
+                if model.hasLimits { Toggle("Limits", isOn: $model.showsLimits).toggleStyle(.button).help("Limiting magnitudes where there was no detection, as arrows") }
                 Spacer(minLength: 0)
                 Toggle("Grid", isOn: $showsGrid)
                 PlotWindowButton(isDetached: isDetached, action: toggleWindow)
