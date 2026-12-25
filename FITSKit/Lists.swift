@@ -49,6 +49,19 @@ extension FITSColumn {
         return others.first { has(own, $0) } ?? (short.isEmpty || short == own ? nil : others.first { has(short, $0) })
     }
 
+    /// The value of the alert itself, which is not in the list of the previous ones:
+    /// candidate.magpsf for prv_candidates.magpsf, diaSource.psfFlux for prvDiaSources.psfFlux.
+    func current(in columns: [FITSColumn]) -> FITSColumn? {
+        func plain(_ group: Substring) -> String { group.lowercased().replacing("_", with: "") }
+        let previous = plain(group)
+        guard previous.hasPrefix("prv") || previous.hasPrefix("prev") else { return nil }
+        return columns.first { column in
+            let own = plain(column.group)
+            return !own.isEmpty && column.isScalar && column.ownName == ownName
+                && ["prv", "prev", "previous"].contains { previous == $0 + own || previous == $0 + own + "s" }
+        }
+    }
+
     /// The bands that the values in this column are in.
     public func bands(in columns: [FITSColumn]) -> FITSColumn? {
         guard isList else { return nil }
@@ -73,31 +86,51 @@ extension FITSFile {
     }
 
     /// Two lists of a row against each other, by the bands if there are any, with the names of these.
-    public func plotLists(of hdu: FITSHDU, row: Int, x: FITSColumn, y: FITSColumn, columns: [FITSColumn]) throws -> (plot: Plot, bands: [String]) {
-        let xs = try readList(x, of: hdu, row: row), ys = try readList(y, of: hdu, row: row)
+    ///
+    /// For lists of the previous detections of an alert, its own one is added to them, and told as `current`.
+    public func plotLists(of hdu: FITSHDU, row: Int, x: FITSColumn, y: FITSColumn, columns: [FITSColumn]) throws -> (plot: Plot, bands: [String], current: (series: Int, index: Int)?) {
+        var xs = try readList(x, of: hdu, row: row), ys = try readList(y, of: hdu, row: row)
         guard xs.count == ys.count else { throw FITSError("The lists are of \(xs.count) and \(ys.count) values") }
-        var errors = try y.errors(in: columns).map { try readList($0, of: hdu, row: row) }
+        let errorColumn = y.errors(in: columns), bandColumn = y.bands(in: columns)
+        var errors = try errorColumn.map { try readList($0, of: hdu, row: row) }
         if errors?.count != ys.count { errors = nil }
         var bands: [String] = []
-        if let column = y.bands(in: columns) {
+        if let column = bandColumn {
             bands = column.isTextList ? readTexts(column, of: hdu, row: row)
                 : try readList(column, of: hdu, row: row).map { $0.isFinite ? String(format: "%.0f", $0) : "" }
+        }
+        let hasBands = bandColumn != nil && bands.count == ys.count
+        var hasCurrent = false
+        if let ownX = x.current(in: columns), let ownY = y.current(in: columns), ownX.isNumber, ownY.isNumber {
+            func value(_ column: FITSColumn) throws -> Double { try readColumn(column, of: hdu, row: row, count: 1)[0] }
+            let newX = try value(ownX), newY = try value(ownY)
+            // Some have it in the list as well
+            if newX.isFinite, newY.isFinite, !zip(xs, ys).contains(where: { $0 == newX && $1.isFinite }) {
+                xs.append(newX)
+                ys.append(newY)
+                errors?.append(try errorColumn?.current(in: columns).flatMap { $0.isNumber ? try value($0) : nil } ?? .nan)
+                if hasBands { bands.append(bandColumn?.current(in: columns).map { cellText($0, of: hdu, row: row) } ?? "") }
+                hasCurrent = true
+            }
         }
         // By wavelength, as far as it is known
         func place(_ band: String) -> Int { band.last.flatMap { Array("ugrizy").firstIndex(of: $0) } ?? 6 }
         var names = Array(Set(bands)).sorted { (place($0), $0) < (place($1), $1) }
-        if bands.count != ys.count || names.count > Self.mostBands { names = [] }
+        if !hasBands || names.count > Self.mostBands { names = [] }
         func title(_ column: FITSColumn) -> String { column.name + (column.unit.map { ", \($0)" } ?? "") }
         var plot = Plot.points(x: xs, y: ys, xLabel: title(x), yLabel: title(y))
         if names.isEmpty {
             plot.series[0].error = errors
+            return (plot, names, hasCurrent ? (0, ys.count - 1) : nil)
         } else {
             plot.series = names.map { name in
                 let own = bands.indices.filter { bands[$0] == name }
                 return Plot.Series(x: own.map { xs[$0] }, y: own.map { ys[$0] }, error: errors.map { all in own.map { all[$0] } })
             }
         }
-        return (plot, names)
+        // The last one of all is the last one of its band too
+        let own = hasCurrent ? names.firstIndex(of: bands[bands.count - 1]) : nil
+        return (plot, names, own.map { ($0, plot.series[$0].x.count - 1) })
     }
 
     // MARK: Files in the cells

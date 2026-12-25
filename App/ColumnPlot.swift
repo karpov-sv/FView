@@ -25,6 +25,8 @@ final class ColumnPlotModel {
     var isOfLists: Bool { columns[x].isList }
     /// The row that these lists are in.
     var row: Int? { isOfLists ? table?.currentRow : nil }
+    /// The detection of the alert itself, among those of the lists.
+    private var current: PlotPoint?
     /// What the series are of, for lists.
     private(set) var bands: [String] = []
     var isInverted: Bool
@@ -119,6 +121,7 @@ final class ColumnPlotModel {
                 problem = nil
                 plot = new.plot
                 bands = new.bands
+                current = new.current.map { PlotPoint(series: $0.series, index: $0.index) }
                 shownRow = row
                 typicalRange = new.plot.typicalRange
                 pointCount = new.plot.series.reduce(0) { $0 + zip($1.x, $1.y).reduce(0) { $0 + ($1.0.isFinite && $1.1.isFinite ? 1 : 0) } }
@@ -198,11 +201,11 @@ final class ColumnPlotModel {
         if isOfLists {
             let row = "row \(shownRow + 1)   "
             guard let hovered, hovered.series < plot.series.count, hovered.index < plot.series[hovered.series].x.count else {
-                return row + (pointCount == 0 ? "nothing in the lists" : "\(pointCount) points" + (typicalRange == nil || isLogarithmicY ? "" : "   far values are out of the range"))
+                return row + (pointCount == 0 ? "nothing in the lists" : "\(pointCount) point\(pointCount == 1 ? "" : "s")" + (typicalRange == nil || isLogarithmicY ? "" : "   far values are out of the range"))
             }
             let series = plot.series[hovered.series], i = hovered.index, error = series.error.map { String(format: " ± %.3g", $0[i]) } ?? ""
             return row + String(format: "%@ = %.10g   %@ = %.8g", columns[x].name, series.x[i], columns[y].name, series.y[i]) + error
-                + (bands.isEmpty ? "" : "   " + bands[hovered.series])
+                + (bands.isEmpty ? "" : "   " + bands[hovered.series]) + (hovered == current ? "   this alert" : "")
         }
         guard let i = hovered?.index, i < plot.series[0].x.count else {
             return "\(pointCount) points" + (typicalRange == nil || isLogarithmicY ? "" : "   far values are out of the range")

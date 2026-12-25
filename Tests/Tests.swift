@@ -1070,6 +1070,36 @@ final class Tests: XCTestCase {
         XCTAssertEqual(try file.rows(of: hdu, matching: "id > 1"), [false, true, true])
     }
 
+    func testDetectionOfAlert() throws {
+        func field(_ name: String, _ type: String, _ isList: Bool) -> String { "<FIELD name='\(name)' datatype='\(type)'\(isList ? " arraysize='*'" : "")/>" }
+        let names = [("jd", "double"), ("magpsf", "float"), ("sigmapsf", "float"), ("fid", "int")]
+        func row(_ cells: String...) -> String { "<TR>" + cells.map { "<TD>\($0)</TD>" }.joined() + "</TR>" }
+        let table = try other("alerts.vot", "<VOTABLE><RESOURCE><TABLE>" + names.map { field("candidate." + $0.0, $0.1, false) }.joined()
+            + names.map { field("prv_candidates." + $0.0, $0.1, true) }.joined() + names.map { field("prv_forced." + $0.0, $0.1, true) }.joined() + "<DATA><TABLEDATA>"
+            + row("9", "15", "0.5", "2", "1 2 3", "18 17 NaN", "0.1 0.2 NaN", "1 2 1", "1 2", "20 21", "1 1", "1 1")
+            // Without any before, and with itself in the list
+            + row("9", "15", "0.5", "2", "", "", "", "", "", "", "", "")
+            + row("9", "15", "0.5", "2", "8 9", "16 15", "0.1 0.5", "1 2", "", "", "", "") + "</TABLEDATA></DATA></TABLE></RESOURCE></VOTABLE>")
+        let hdu = try XCTUnwrap(table.file.hdus.last), columns = hdu.content.columns
+        func plot(_ row: Int, _ i: Int = 4) throws -> (plot: Plot, bands: [String], current: (series: Int, index: Int)?) {
+            try table.file.plotLists(of: hdu, row: row, x: columns[i], y: columns[i + 1], columns: columns)
+        }
+        let first = try plot(0)
+        XCTAssertEqual(first.bands, ["1", "2"])
+        XCTAssertEqual(first.plot.series.map(\.x), [[1, 3], [2, 9]])
+        XCTAssertEqual(first.plot.series[1].y, [17, 15])
+        XCTAssertEqual(first.plot.series[1].error?.last, 0.5)
+        XCTAssertEqual([first.current?.series, first.current?.index], [1, 1])
+        let alone = try plot(1)
+        XCTAssertEqual(alone.bands, ["2"])
+        XCTAssertEqual(alone.plot.series.map(\.x), [[9]])
+        let known = try plot(2)
+        XCTAssertEqual(known.plot.pointCount, 2)
+        XCTAssertNil(known.current)
+        // These are not of the same kind
+        XCTAssertEqual(try plot(0, 8).plot.pointCount, 2)
+    }
+
     func testNamesOfLists() throws {
         func columns(_ names: String...) -> [FITSColumn] {
             names.enumerated().map { FITSColumn(index: $0.offset + 1, name: $0.element, format: "1QD", unit: nil, typeCode: -82, repeatCount: 0) }
