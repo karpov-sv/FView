@@ -866,7 +866,7 @@
 					"$(inherited)",
 					"-ObjC",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = "io.github.karpov-sv.FView";
+				PRODUCT_BUNDLE_IDENTIFIER = "io.github.karpov-sv.FView.debug";
 				SDKROOT = macosx;
 			};
 			name = Debug;

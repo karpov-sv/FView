@@ -45,8 +45,13 @@ targets:
     platform: macOS
     sources: [App]
     settings:
-      PRODUCT_BUNDLE_IDENTIFIER: io.github.karpov-sv.FView
-      INFOPLIST_FILE: App/Info.plist
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.karpov-sv.FView
+        INFOPLIST_FILE: App/Info.plist
+      configs:
+        # Or macOS may open files with one of these, and with nothing once it is deleted
+        Debug:
+          PRODUCT_BUNDLE_IDENTIFIER: io.github.karpov-sv.FView.debug
     dependencies:
       - target: FITSKit
   Tests:
