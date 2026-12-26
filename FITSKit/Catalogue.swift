@@ -7,13 +7,12 @@ public enum PositionKind: String, CaseIterable, Sendable {
     /// Pixels with the centre of the first one at 1, as FITS has it, or at 0.
     case pixels, pixelsFromZero
 
-    /// The columns with such positions, by their names: indices of them.
-    public func columns(in columns: [FITSColumn], isEquatorial: Bool = true) -> (x: Int, y: Int)? {
-        let pairs: [(String, String)]
+    /// Usual names of the columns with such positions, the better ones first.
+    private func pairs(isEquatorial: Bool) -> [(String, String)] {
         switch self {
         case .sky where isEquatorial:
             // Those of ICRS are for the epoch of the catalogue, and the ones computed by VizieR for 2000, when what moves was further away
-            pairs = [("RA", "DEC"), ("RA_ICRS", "DE_ICRS"), ("RA_ICRS", "DEC_ICRS"), ("RAJ2000", "DEJ2000"), ("RAJ2000", "DECJ2000"),
+            return [("RA", "DEC"), ("RA_ICRS", "DE_ICRS"), ("RA_ICRS", "DEC_ICRS"), ("RAJ2000", "DEJ2000"), ("RAJ2000", "DECJ2000"),
                      ("RA_J2000", "DEC_J2000"), ("ALPHAWIN_J2000", "DELTAWIN_J2000"), ("ALPHA_J2000", "DELTA_J2000"),
                      ("ALPHAPSF_J2000", "DELTAPSF_J2000"), ("ALPHAPEAK_J2000", "DELTAPEAK_J2000"), ("ALPHAWIN_SKY", "DELTAWIN_SKY"),
                      ("ALPHA_SKY", "DELTA_SKY"), ("XWIN_WORLD", "YWIN_WORLD"), ("X_WORLD", "Y_WORLD"), ("RADEG", "DEDEG"), ("RADEG", "DECDEG"),
@@ -21,16 +20,34 @@ public enum PositionKind: String, CaseIterable, Sendable {
                      ("ALPHA", "DELTA"), ("RA_TARG", "DEC_TARG"), ("INDEX_RA", "INDEX_DEC"), ("FIELD_RA", "FIELD_DEC"),
                      ("RA.ICRS", "DE.ICRS"), ("RA_HMS", "DEC_DMS"), ("RAHMS", "DECDMS"), ("RA_STR", "DEC_STR"), ("RASTR", "DECSTR")]
         case .sky:
-            pairs = [("GLON", "GLAT"), ("ELON", "ELAT"), ("L", "B")]
+            return [("GLON", "GLAT"), ("ELON", "ELAT"), ("L", "B")]
         case .pixels:
-            pairs = [("XWIN_IMAGE", "YWIN_IMAGE"), ("X_IMAGE", "Y_IMAGE"), ("X_IMAGE_DBL", "Y_IMAGE_DBL"), ("XPSF_IMAGE", "YPSF_IMAGE"),
+            return [("XWIN_IMAGE", "YWIN_IMAGE"), ("X_IMAGE", "Y_IMAGE"), ("X_IMAGE_DBL", "Y_IMAGE_DBL"), ("XPSF_IMAGE", "YPSF_IMAGE"),
                      ("XPEAK_IMAGE", "YPEAK_IMAGE"), ("FIELD_X", "FIELD_Y"), ("X", "Y")]
         case .pixelsFromZero:
             // Of photutils
-            pairs = [("XCENTROID", "YCENTROID"), ("X_CENTROID", "Y_CENTROID"), ("XCENTER", "YCENTER"), ("X_FIT", "Y_FIT"), ("X", "Y")]
+            return [("XCENTROID", "YCENTROID"), ("X_CENTROID", "Y_CENTROID"), ("XCENTER", "YCENTER"), ("X_FIT", "Y_FIT"), ("X", "Y")]
         }
-        // VizieR has an underscore before those it has computed
-        let names = columns.map { $0.name.uppercased().drop { $0 == "_" } }
+    }
+
+    /// VizieR has an underscore before those it has computed.
+    private static func plain(_ name: String) -> Substring { name.uppercased().drop { $0 == "_" } }
+
+    /// Those that tell something of an object besides where it is: neither coordinates nor errors, unless there is nothing else.
+    public static func descriptive(_ columns: [FITSColumn]) -> [FITSColumn] {
+        let places = Set([true, false].flatMap { PositionKind.sky.pairs(isEquatorial: $0) }.flatMap { [$0.0, $0.1] })
+        let scalar = columns.filter(\.isScalar)
+        let best = scalar.filter { column in
+            let name = plain(column.name)
+            return !places.contains(String(name)) && !name.hasPrefix("E_") && !name.contains("ERR")
+        }
+        return best.isEmpty ? scalar : best
+    }
+
+    /// The columns with such positions, by their names: indices of them.
+    public func columns(in columns: [FITSColumn], isEquatorial: Bool = true) -> (x: Int, y: Int)? {
+        let pairs = pairs(isEquatorial: isEquatorial)
+        let names = columns.map { Self.plain($0.name) }
         // Text is taken only for angles, and if there are no numbers
         for isText in self == .sky ? [false, true] : [false] {
             for pair in pairs {

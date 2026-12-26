@@ -198,7 +198,7 @@ struct ImagePane: View {
             Divider()
             HStack {
                 Text((viewer.pointed ?? model).readout).textSelection(.enabled).layoutPriority(1)
-                if let catalogue = viewer.catalogue { CatalogueReadout(model: catalogue).padding(.leading, 8) }
+                if let catalogue = viewer.catalogue { CatalogueReadout(model: catalogue, isSelectedOnly: viewer.showsMarkDetails).padding(.leading, 8) }
                 Spacer()
                 if model.isSaving {
                     ProgressView().controlSize(.small)

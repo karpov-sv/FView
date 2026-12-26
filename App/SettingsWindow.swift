@@ -20,7 +20,7 @@ final class SettingsWindowController: NSWindowController {
         }
         let settings = AppSettings.shared
         add("General", "gearshape", 225, GeneralSettings(settings: settings))
-        add("Images", "photo", 510, ImageSettings(settings: settings))
+        add("Images", "photo", 540, ImageSettings(settings: settings))
         add("Plots", "chart.xyaxis.line", 565, PlotSettings(settings: settings))
         add("Spectral Lines", "waveform.path.ecg", 380, LineSettings(settings: settings))
 
@@ -82,6 +82,7 @@ private struct ImageSettings: View {
                 Toggle("Coordinate grid", isOn: $settings.showsGrid)
                 Toggle("North and east arrows", isOn: $settings.showsCompass)
                 Toggle("Panner", isOn: $settings.showsPanner)
+                Toggle("Details of marks at the pointer", isOn: $settings.showsMarkDetails)
                 Toggle("Centre circles on the source", isOn: $settings.centersOnSource)
                 Picker("Blink every", selection: $settings.blinkInterval) { BlinkChoices() }
             } footer: {

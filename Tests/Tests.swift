@@ -755,6 +755,18 @@ final class Tests: XCTestCase {
         XCTAssertThrowsError(try file.correction(chosen, of: hdu, plane: 0))
     }
 
+    func testDescriptiveColumns() throws {
+        func names(_ columns: [String]) throws -> [String] {
+            let file = try FITSFile(url: write("described\(columns.count).fits") { fptr, status in
+                self.table(fptr, columns.map { ($0, "D", "", [1, 2]) }, rows: 2, &status)
+            })
+            guard case .table(_, let found)? = file.hdus.last?.content else { return [] }
+            return PositionKind.descriptive(found).map(\.name)
+        }
+        XCTAssertEqual(try names(["_RAJ2000", "RA_ICRS", "DE_ICRS", "e_RA_ICRS", "Source", "Plx", "e_Plx", "Gmag", "GLON", "FLUXERR_APER"]), ["Source", "Plx", "Gmag"])
+        XCTAssertEqual(try names(["RA", "DEC", "e_RA"]), ["RA", "DEC", "e_RA"])
+    }
+
     func testVizieR() throws {
         func position(_ text: String) -> [Double]? { SkyRegion.position(text).map { [$0.ra, $0.dec] } }
         for text in ["10:00:36 -00:12:00", "10 00 36 -00 12 00", "10h00m36s -0d12m00s", "150.15 -0.2", "150.15, -0.2", "150.15-0.2".replacing("-", with: " -")] {

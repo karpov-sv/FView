@@ -69,6 +69,14 @@ final class CatalogueModel {
     }
     @ObservationIgnored private var image: UUID
     @ObservationIgnored private var hoveredRow: Int?
+    /// What is to be told of the row of the mark under the pointer.
+    @ObservationIgnored private var onDescribe: ((Int, [Detail]) -> Void)?
+
+    /// The value of a column in a row.
+    struct Detail {
+        let name, value: String
+        let unit: String?
+    }
 
     private var isEquatorial: Bool { sky?.equatorial ?? true }
 
@@ -204,8 +212,9 @@ final class CatalogueModel {
     }
 
     /// Finds the mark at a point of the image, and gives where it is.
+    /// - Parameter tell: Called a bit later with what is in its row, if it is another one than before.
     @discardableResult
-    func hover(at point: CGPoint?, within reach: Double) -> CGPoint? {
+    func hover(at point: CGPoint?, within reach: Double, tell: ((Int, [Detail]) -> Void)? = nil) -> CGPoint? {
         guard let marks, let point, let i = marks.nearest(to: point, within: reach) else {
             hoveredRow = nil
             if !readout.isEmpty { readout = "" }
@@ -213,7 +222,7 @@ final class CatalogueModel {
         }
         let row = marks.rows[i]
         if row != hoveredRow {
-            hoveredRow = row
+            (hoveredRow, onDescribe) = (row, tell)
             readout = "row \(row + 1)"
             describe(row)
         }
@@ -224,17 +233,21 @@ final class CatalogueModel {
         Task {
             // Passing over many of them, only the last one is worth reading
             try? await Task.sleep(for: .milliseconds(50))
-            guard row == hoveredRow, let text = await text(of: row), row == hoveredRow else { return }
-            readout = text
+            guard row == hoveredRow, let details = await details(of: row), row == hoveredRow else { return }
+            readout = line(row, details)
+            onDescribe?(row, details)
         }
     }
 
-    private func text(of row: Int) async -> String? {
+    private func details(of row: Int) async -> [Detail]? {
         // The positions are seen as they are
-        let shown = Array(columns.enumerated().filter { $0.offset != x && $0.offset != y && $0.element.isScalar }.map(\.element).prefix(8)), hdu = hdu
+        let known = [x, y].compactMap { $0.map { columns[$0].index } }, hdu = hdu
+        let shown = Array(PositionKind.descriptive(columns.filter { !known.contains($0.index) }).prefix(40))
         guard let texts = try? await reader.read({ try $0.readText(hdu, columns: shown, rows: [row]) }) else { return nil }
-        return (["row \(row + 1)"] + zip(shown, texts).filter { !$1[0].isEmpty }.map { "\($0.name) = \($1[0])" }).joined(separator: "   ")
+        return Array(zip(shown, texts).filter { !$1[0].isEmpty && $1[0].lowercased() != "nan" }.map { Detail(name: $0.name, value: $1[0], unit: $0.unit) }.prefix(12))
     }
+
+    private func line(_ row: Int, _ details: [Detail]) -> String { (["row \(row + 1)"] + details.prefix(8).map { "\($0.name) = \($0.value)" }).joined(separator: "   ") }
 
     // MARK: Selection
 
@@ -258,8 +271,8 @@ final class CatalogueModel {
             selectedReadout = rows.isEmpty ? "" : "\(rows.count) rows selected"
             return
         }
-        let text = await text(of: row)
-        if rows == selection.rows { selectedReadout = text ?? "" }
+        let details = await details(of: row)
+        if rows == selection.rows { selectedReadout = details.map { line(row, $0) } ?? "" }
     }
 }
 
@@ -370,7 +383,7 @@ struct CatalogueMenu: View {
 }
 
 struct CatalogueBar: View {
-    let viewer: ViewerModel
+    @Bindable var viewer: ViewerModel
     @Bindable var model: CatalogueModel
     @State private var filter: String
 
@@ -409,6 +422,11 @@ struct CatalogueBar: View {
                 Text(verbatim: "\(marks.rows.count) of \(model.rowCount)").monospacedDigit().foregroundStyle(.secondary).lineLimit(1).fixedSize()
                     .help("Rows with positions in the image, of all in the table")
             }
+            Toggle(isOn: $viewer.showsMarkDetails) { Image(systemName: "text.bubble") }
+                .toggleStyle(.button)
+                .buttonStyle(.borderless)
+                .help("Show what is in the row of a mark next to the pointer")
+                .accessibilityLabel("Details at the Pointer")
             Button { viewer.showCatalogueTable() } label: { Image(systemName: "tablecells") }
                 .buttonStyle(.borderless)
                 .help("Go to the table. Clicking a mark selects its row there, double-clicking it goes to that row, and the rows selected there are highlighted here")
@@ -433,9 +451,11 @@ struct CatalogueBar: View {
 /// By itself, for moving the pointer not to update the rest.
 struct CatalogueReadout: View {
     let model: CatalogueModel
+    /// Whether that of the mark under the pointer is seen next to it already.
+    let isSelectedOnly: Bool
 
     var body: some View {
-        let text = model.readout.isEmpty ? model.selectedReadout : model.readout
+        let text = isSelectedOnly || model.readout.isEmpty ? model.selectedReadout : model.readout
         Text(text).help(text).truncationMode(.tail)
             .task(id: model.selection.rows) { await model.describeSelection() }
     }

@@ -18,6 +18,7 @@
 		1413550CF97BB419A19AABBC /* Orientation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9819E7E68DEDCCB6A0647E38 /* Orientation.swift */; };
 		15DD8071F409ED2F1186C8D4 /* psf.c in Sources */ = {isa = PBXBuildFile; fileRef = 11A511777F7FA33B48B43F92 /* psf.c */; };
 		19A0470ED18804BCAE33BCB0 /* ImagePicture.swift in Sources */ = {isa = PBXBuildFile; fileRef = ADBC2AED4925DF48F858A35B /* ImagePicture.swift */; };
+		1BC5A7C3B5AD744C7A3DFEE8 /* MarkTip.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6976167800840F788B8C2AC3 /* MarkTip.swift */; };
 		1C4ADB90878D85B7CFC15447 /* cfileio.c in Sources */ = {isa = PBXBuildFile; fileRef = F23D438A9710975A73348C17 /* cfileio.c */; };
 		1CA96B6122BA5C3B910CD915 /* PlotAxis.swift in Sources */ = {isa = PBXBuildFile; fileRef = F308BD87EE639AF0B377DE65 /* PlotAxis.swift */; };
 		20781440B4B16B56E0DD81BC /* fitscore.c in Sources */ = {isa = PBXBuildFile; fileRef = 2662B1E17C6686012D21649D /* fitscore.c */; };
@@ -257,6 +258,7 @@
 		65C69310730F5314AF9935FF /* Document.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Document.swift; sourceTree = "<group>"; };
 		67E3F683A89FEF03BC3B73F6 /* putcolk.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = putcolk.c; sourceTree = "<group>"; };
 		6943C927E7044636DE673017 /* getcolb.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = getcolb.c; sourceTree = "<group>"; };
+		6976167800840F788B8C2AC3 /* MarkTip.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarkTip.swift; sourceTree = "<group>"; };
 		6E20E9DB369842B174BA8C9C /* getcolsb.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = getcolsb.c; sourceTree = "<group>"; };
 		72CB1EE9C4E3081C9EB67F66 /* Colormap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Colormap.swift; sourceTree = "<group>"; };
 		7339305350630ECA8BC63BEE /* libcfitsio.a */ = {isa = PBXFileReference; explicitFileType = archive.ar; includeInIndex = 0; path = libcfitsio.a; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -497,6 +499,7 @@
 				7B652DB5FEB2EF288964CDC2 /* LineMarks.swift */,
 				609929EADEE8DF7D20804CD0 /* LineOverlay.swift */,
 				8B35F85FAC944118152EC66B /* main.swift */,
+				6976167800840F788B8C2AC3 /* MarkTip.swift */,
 				1E4EDA96F438C1995AC78561 /* ObjectsView.swift */,
 				F6D60C40EFECE164843E6AAB /* OnlineData.swift */,
 				15EE8897F15138A7993897EA /* OpenFile.swift */,
@@ -823,6 +826,7 @@
 				9509B1AEABDE123505ADA43B /* ImageRenderer.swift in Sources */,
 				0E8E6857F42D811EC8393C91 /* LineMarks.swift in Sources */,
 				73924AB0FC063C67ABCEBC19 /* LineOverlay.swift in Sources */,
+				1BC5A7C3B5AD744C7A3DFEE8 /* MarkTip.swift in Sources */,
 				71FBBEEF14F3EACE7D22D151 /* ObjectsView.swift in Sources */,
 				D193B491000B9760E0DD61BC /* OnlineData.swift in Sources */,
 				BE724773E651537225ED1614 /* OpenFile.swift in Sources */,

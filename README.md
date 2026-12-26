@@ -58,7 +58,7 @@ Files opened later join the window that is there, with their HDUs in the list on
 - **Line cut**: values along a line, which may be averaged over a width.
 - **Radial profile**: centred on the source, with a Moffat fit. Option-click takes the point as it is.
 - **Online Data** in the File menu gets catalogues from VizieR for a region of the sky, which is that of the image in front unless given by hand. There is a list of the common ones, and any other can be given by its number, with conditions on its columns. What was found is marked over the image, and its table is added to the window, to be saved as any other. If one of the servers of VizieR does not work, another is asked.
-- **Catalogues**: positions from any open table, or from another file, marked over the image. Clicking a mark selects its row in the table, and the other way round. Double-clicking it goes to that row.
+- **Catalogues**: positions from any open table, or from another file, marked over the image. Clicking a mark selects its row in the table, and the other way round. Double-clicking it goes to that row. What is in the row is shown next to the pointer, or in the status bar if that is turned off; for the selected row it is always there.
 
 ## Spectra and light curves
 

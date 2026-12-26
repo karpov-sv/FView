@@ -100,7 +100,12 @@ final class ImageCanvas: MTKView {
     /// Where the pointer is in another of the images side by side, in the layout.
     private var pointer: CGPoint?
     /// The mark under the pointer.
-    private var hoveredMark: CGPoint?
+    private var hoveredMark: CGPoint? {
+        didSet { if hoveredMark != oldValue { isDescribed = false } }
+    }
+    /// What is known of it, once it is read.
+    private let tip = MarkTip()
+    private var isDescribed = false
     private var lineDrag: LineDrag?
     private var circleDrag: CircleDrag?
     /// The box to zoom into, in the view.
@@ -185,6 +190,7 @@ final class ImageCanvas: MTKView {
         }
         panner.isHidden = true
         addSubview(panner)
+        addSubview(tip)
     }
 
     @available(*, unavailable)
@@ -441,6 +447,12 @@ final class ImageCanvas: MTKView {
         lineLayer.path = path
         markLayer.path = mark
         CATransaction.commit()
+        placeTip()
+    }
+
+    private func placeTip() {
+        guard isDescribed, viewer.showsMarkDetails, let hoveredMark else { return tip.isHidden = true }
+        tip.place(at: viewPoint(hoveredMark), distance: markRadius + 8, in: bounds.insetBy(dx: 4, dy: 4))
     }
 
     private var zoomBox: CGRect? {
@@ -878,7 +890,12 @@ final class ImageCanvas: MTKView {
     private func hoverMark(at point: CGPoint?) {
         // The catalogue knows those of the selected one
         guard model === viewer.image else { return }
-        let new = viewer.catalogue?.hover(at: point, within: (markRadius + 3) / pixelScale)
+        let new = viewer.catalogue?.hover(at: point, within: markReach) { [weak self] row, details in
+            guard let self, hoveredMark != nil else { return }
+            tip.update(row: row, details)
+            isDescribed = true
+            placeTip()
+        }
         guard new != hoveredMark else { return }
         hoveredMark = new
         placeCuts()

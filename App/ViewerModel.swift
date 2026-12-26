@@ -84,6 +84,8 @@ final class ViewerModel: Identifiable {
     var isOverplottingProfiles = AppSettings.shared.overplotsProfiles
     var isNormalizingProfiles = AppSettings.shared.normalizesProfiles
     var showsPanner = AppSettings.shared.showsPanner
+    /// Whether what is in the row of a mark is shown next to the pointer.
+    var showsMarkDetails = AppSettings.shared.showsMarkDetails
 
     // MARK: Groups
 

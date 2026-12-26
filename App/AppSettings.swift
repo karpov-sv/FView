@@ -57,6 +57,10 @@ final class AppSettings {
     var showsPanner: Bool {
         didSet { defaults.set(showsPanner, forKey: "defaultPanner") }
     }
+    /// Of the marks of a catalogue, next to the pointer.
+    var showsMarkDetails: Bool {
+        didSet { defaults.set(showsMarkDetails, forKey: "defaultMarkDetails") }
+    }
     /// Whether circles are to be centred on the source.
     var centersOnSource: Bool {
         didSet { defaults.set(centersOnSource, forKey: "defaultCentering") }
@@ -130,6 +134,7 @@ final class AppSettings {
         showsGrid = defaults.bool(forKey: "defaultGrid")
         showsCompass = defaults.bool(forKey: "defaultCompass")
         showsPanner = flag("defaultPanner", true)
+        showsMarkDetails = flag("defaultMarkDetails", true)
         centersOnSource = flag("defaultCentering", true)
         let interval = defaults.double(forKey: "defaultBlinkInterval")
         blinkInterval = ViewerModel.blinkIntervals.contains(interval) ? interval : 0.5
