@@ -195,10 +195,10 @@ final class ViewerModel: Identifiable {
         }
     }
 
-    /// Adds an image or a spectrum to the group of the selected one, or takes it from there.
-    func toggleInGroup(_ hdu: HDUReference) {
-        guard let selection else { return }
-        groups.toggle(hdu, inGroupOf: selection)
+    /// Adds an image or a spectrum to the group of the selected one, or of another, or takes it from there.
+    func toggleInGroup(_ hdu: HDUReference, of other: HDUReference? = nil) {
+        guard let other = other ?? selection else { return }
+        groups.toggle(hdu, inGroupOf: other)
         overplot()
     }
 

@@ -36,9 +36,22 @@ final class OnlineData {
         var title: String { self == .seconds ? "arcsec" : self == .minutes ? "arcmin" : "deg" }
     }
 
+    enum Kind: String, CaseIterable {
+        case catalogues = "Catalogues", images = "Images"
+    }
+
+    var kind = Kind.catalogues {
+        didSet { if kind != oldValue { (status, problem) = ("", nil) } }
+    }
+
+    // MARK: Region
+
     var position = ""
     var radius = 10.0
     var unit = Unit.minutes
+
+    // MARK: Catalogues
+
     /// Its number in VizieR.
     var catalogue = VizieR.common[0].id
     var constraints = ""
@@ -47,8 +60,26 @@ final class OnlineData {
     /// Whether to mark what was found over the image, instead of going to the table.
     var marks = true
 
-    private(set) var status = ""
-    private(set) var problem: String?
+    // MARK: Images
+
+    var search = ""
+    /// The surveys that have a region, if they were asked for.
+    var registry: (region: SkyRegion, surveys: [HiPS.Survey])?
+    /// Those to get, as written: identifiers with commas between them.
+    var survey = "CDS/P/DSS2/red"
+    /// Pixels for a side.
+    var imageLimit = 2000
+    /// Whether to ask for the pixels of the image in the window, instead of a region.
+    var hasSameGrid = false {
+        didSet { if hasSameGrid { takeRegion(isQuiet: true) } }
+    }
+    /// Whether to show it at the same place as the image in the window, in one group with it.
+    var compares = true
+
+    // MARK: Fetching
+
+    var status = ""
+    var problem: String?
     private(set) var isFetching = false
     @ObservationIgnored private var task: Task<Void, Never>?
     /// What was taken from an image, to be replaced by that of another one unless changed by hand.
@@ -56,16 +87,25 @@ final class OnlineData {
     /// The one that answered last, to start with. The others may be down.
     @ObservationIgnored private var working: VizieR.Server?
 
-    private var window: DocumentWindowController? { DocumentWindowController.all.first }
+    /// The images that those from the surveys were asked for.
+    @ObservationIgnored let origins = NSMapTable<OpenFile, ImageModel>.weakToWeakObjects()
+
+    var window: DocumentWindowController? { DocumentWindowController.all.first }
+    /// The image in the window, or the one that it was asked for if it is from a survey: otherwise the region would grow each time.
+    var image: ImageModel? {
+        guard let viewer = window?.viewer, let shown = viewer.image else { return nil }
+        guard let origin = origins.object(forKey: viewer.current), viewer.reference(of: origin) != nil else { return shown }
+        return origin
+    }
 
     func followImage() {
-        guard !isFetching, position.isEmpty || taken.map({ $0 == (position, radius, unit) }) == true, window?.viewer.image?.sky != nil else { return }
+        guard !isFetching, position.isEmpty || taken.map({ $0 == (position, radius, unit) }) == true, image?.sky != nil else { return }
         takeRegion(isQuiet: true)
     }
 
     func takeRegion(isQuiet: Bool = false) {
-        guard let image = window?.viewer.image, let sky = image.sky, let region = sky.region(width: image.width, height: image.height) else {
-            if !isQuiet { problem = window?.viewer.image == nil ? "There is no image in the front window" : "The image has no coordinates in ICRS or J2000" }
+        guard let image, let sky = image.sky, let region = sky.region(width: image.width, height: image.height) else {
+            if !isQuiet { problem = image == nil ? "There is no image in the front window" : "The image has no coordinates in ICRS or J2000" }
             return
         }
         unit = region.radius >= 1 ? .degrees : region.radius * 60 >= 1 ? .minutes : .seconds
@@ -79,32 +119,44 @@ final class OnlineData {
 
     func cancel() { task?.cancel() }
 
-    func fetch() {
+    /// As it is written.
+    func region() throws -> SkyRegion {
+        guard let at = SkyRegion.position(position) else { throw VizieR.Failure("Give the position as 10:00:36.5 +02:12:00, or in degrees") }
+        guard radius > 0, radius / unit.rawValue <= 180 else { throw VizieR.Failure("The radius is wrong") }
+        return SkyRegion(ra: at.ra, dec: at.dec, radius: radius / unit.rawValue)
+    }
+
+    /// One thing at a time.
+    func start(_ body: @escaping @MainActor () async throws -> Void) {
         guard !isFetching else { return }
-        (problem, status) = (nil, "")
-        let query: VizieR.Query
-        do {
-            guard let at = SkyRegion.position(position) else { throw VizieR.Failure("Give the position as 10:00:36.5 +02:12:00, or in degrees") }
-            guard radius > 0, radius / unit.rawValue <= 180 else { throw VizieR.Failure("The radius is wrong") }
-            query = try VizieR.Query(catalogue: catalogue, region: SkyRegion(ra: at.ra, dec: at.dec, radius: radius / unit.rawValue), constraints: constraints, limit: limit, hasAllColumns: hasAllColumns)
-        } catch {
-            problem = error.localizedDescription
-            return
-        }
-        isFetching = true
-        task = Task { [weak window] in
-            do {
-                let (answer, server) = try await ask(query)
-                try Task.checkCancellation()
-                working = server
-                status = describe(answer, query, server)
-                problem = answer.problem.map { "Some may be missing: \($0)" }
-                if let file = answer.file { show(file, name: file.url.lastPathComponent, in: window) }
-            } catch {
+        (problem, status, isFetching) = (nil, "", true)
+        task = Task {
+            do { try await body() } catch {
                 status = ""
                 problem = Task.isCancelled ? nil : error.localizedDescription
             }
             isFetching = false
+        }
+    }
+
+    func get(_ url: URL, timeout: Double = 60) async throws -> Data {
+        var request = URLRequest(url: url)
+        request.timeoutInterval = timeout
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        let (data, response) = try await URLSession.shared.data(for: request)
+        if let code = (response as? HTTPURLResponse)?.statusCode, code != 200 { throw VizieR.Failure(HiPS.problem(data) ?? "The server is not available (\(code))") }
+        return data
+    }
+
+    func fetch() {
+        start { [self] in
+            let query = try VizieR.Query(catalogue: catalogue, region: region(), constraints: constraints, limit: limit, hasAllColumns: hasAllColumns), window = window
+            let (answer, server) = try await ask(query)
+            try Task.checkCancellation()
+            working = server
+            status = describe(answer, query, server)
+            problem = answer.problem.map { "Some may be missing: \($0)" }
+            if let file = answer.file { show(file, name: file.url.lastPathComponent, in: window) }
         }
     }
 
@@ -122,11 +174,7 @@ final class OnlineData {
         for server in servers {
             status = "Asking \(server.name)…"
             do {
-                var request = URLRequest(url: query.url(on: server))
-                request.timeoutInterval = 60
-                request.cachePolicy = .reloadIgnoringLocalCacheData
-                let (data, response) = try await URLSession.shared.data(for: request)
-                if let code = (response as? HTTPURLResponse)?.statusCode, code != 200 { throw VizieR.Failure("The server is not available (\(code))") }
+                let data = try await get(query.url(on: server))
                 let name = query.name
                 return (try await Task.detached { try VizieR.read(data, name: name) }.value, server)
             } catch {
@@ -152,13 +200,18 @@ final class OnlineData {
 }
 
 private struct OnlineDataView: View {
-    let model: OnlineData
+    @Bindable var model: OnlineData
 
     var body: some View {
         VStack(spacing: 0) {
-            RegionView(model: model).padding(12)
+            RegionView(model: model).padding(12).disabled(model.kind == .images && model.hasSameGrid)
+            Picker("Data", selection: $model.kind) { ForEach(OnlineData.Kind.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
+                .pickerStyle(.segmented).labelsHidden().fixedSize().padding(.bottom, 10).disabled(model.isFetching)
             Divider()
-            CataloguesView(model: model)
+            switch model.kind {
+            case .catalogues: CataloguesView(model: model)
+            case .images: ImagesView(model: model)
+            }
         }
     }
 }
@@ -223,21 +276,29 @@ private struct CataloguesView: View {
                     }
                 }
                 Toggle("Mark over the image", isOn: $model.marks).help("In the front window, if it has an image with coordinates. The table is added to its files")
-                HStack(alignment: .firstTextBaseline) {
-                    if model.isFetching { ProgressView().controlSize(.small) }
-                    VStack(alignment: .leading, spacing: 2) {
-                        if !model.status.isEmpty { Text(model.status).foregroundStyle(.secondary) }
-                        if let problem = model.problem { Text(problem).foregroundStyle(.orange).textSelection(.enabled) }
-                    }
-                    .font(.callout)
-                    .fixedSize(horizontal: false, vertical: true)
-                    Spacer()
-                    if model.isFetching { Button("Cancel") { model.cancel() }.keyboardShortcut(.cancelAction) } else {
-                        Button("Fetch") { model.fetch() }.keyboardShortcut(.defaultAction)
-                    }
-                }
+                FetchBar(model: model) { model.fetch() }
             }
             .padding(12)
+        }
+    }
+}
+
+/// How it goes, and what starts and stops it.
+struct FetchBar: View {
+    let model: OnlineData
+    let fetch: () -> Void
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline) {
+            if model.isFetching { ProgressView().controlSize(.small) }
+            VStack(alignment: .leading, spacing: 2) {
+                if !model.status.isEmpty { Text(model.status).foregroundStyle(.secondary) }
+                if let problem = model.problem { Text(problem).foregroundStyle(.orange).textSelection(.enabled) }
+            }
+            .font(.callout)
+            .fixedSize(horizontal: false, vertical: true)
+            Spacer()
+            if model.isFetching { Button("Cancel") { model.cancel() }.keyboardShortcut(.cancelAction) } else { Button("Fetch", action: fetch).keyboardShortcut(.defaultAction) }
         }
     }
 }

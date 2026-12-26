@@ -372,7 +372,7 @@ struct CatalogueMenu: View {
             }
             Divider()
             Button("Other File…") { viewer.markFromFile() }
-            Button("Online Catalogue…") { OnlineDataWindowController.shared.showWindow(nil) }
+            Button("Online Data…") { OnlineDataWindowController.shared.showWindow(nil) }
             Button("Objects in the Image") { viewer.detectObjects() }.disabled(viewer.image?.isDetecting != false)
         } label: {
             Label("Mark a Catalogue", systemImage: "mappin.and.ellipse").labelStyle(.iconOnly)

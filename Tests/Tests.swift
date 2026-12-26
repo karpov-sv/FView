@@ -755,6 +755,84 @@ final class Tests: XCTestCase {
         XCTAssertThrowsError(try file.correction(chosen, of: hdu, plane: 0))
     }
 
+    func testHiPS() throws {
+        let region = SkyRegion(ra: 180, dec: -10.5, radius: 0.25)
+        let all = HiPS.common.flatMap(\.surveys)
+        XCTAssertEqual(Set(all.map(\.id)).count, all.count)
+        XCTAssertEqual(HiPS.name(of: "CDS/P/PanSTARRS/DR1/r"), "Pan-STARRS r")
+        XCTAssertEqual(HiPS.name(of: "CDS/P/SHASSA/SM"), "SHASSA SM")
+        XCTAssertTrue(HiPS.registry(of: region, id: "CDS/P/DSS2/*").absoluteString.contains("%26%26%20hips_tile_format%3D%2Afits%2A&ID=CDS/P/DSS2/&RA=180.000000&DEC=-10.500000&SR=0.250000&"))
+
+        // The size of the pixels is by the order, whatever else is said
+        let found = try HiPS.surveys(Data(#"[{"ID":"b","obs_title":["Second","x"],"hips_order":"8","hips_tile_width":"512","hips_pixel_scale":"0.229"},{"ID":"CDS/P/a/r","hips_order":"99"},{"obs_title":"none"}]"#.utf8))
+        XCTAssertEqual(found.map(\.id), ["CDS/P/a/r", "b"])
+        XCTAssertEqual(found.map(\.name), ["a r", "Second"])
+        XCTAssertEqual(try XCTUnwrap(found[1].scale), 4.473e-4, accuracy: 1e-7)
+        XCTAssertNil(found[0].scale)
+        XCTAssertEqual(try HiPS.surveys(Data("[\n\n]".utf8)).count, 0)
+        XCTAssertThrowsError(try HiPS.surveys(Data("<html>".utf8)))
+
+        // No finer than the survey, and no larger than asked for
+        let coarse = try HiPS.request("CDS/P/NVSS", region: region, scale: 0.0025, limit: 2000)
+        XCTAssertEqual(coarse.size, 200)
+        XCTAssertEqual(coarse.scale, 0.0025, accuracy: 1e-12)
+        XCTAssertTrue(coarse.url.absoluteString.hasSuffix("?hips=CDS/P/NVSS&width=200&height=200&fov=0.5000000&projection=TAN&coordsys=icrs&ra=180.000000&dec=-10.500000&format=fits"))
+        XCTAssertEqual(try HiPS.request("a", region: region, scale: 1e-5, limit: 2000).size, 2000)
+        XCTAssertEqual(try HiPS.request("a", region: region, scale: nil, limit: 1_000_000).size, HiPS.largest)
+        XCTAssertLessThan(HiPS.largest * HiPS.largest, 50_000_000)
+        XCTAssertEqual(try HiPS.request("a", region: region, scale: 0.4, limit: 2000).size, 100)
+        XCTAssertThrowsError(try HiPS.request("a", region: SkyRegion(ra: 0, dec: 0, radius: 90), scale: nil, limit: 2000))
+
+        func image(_ name: String, _ values: [Double]) throws -> Data { try Data(contentsOf: write(name) { self.image($0, [2, 2], values, [], &$1) }) }
+        XCTAssertEqual(try HiPS.read(image("sky.fits", [1, 2, .nan, 3]), name: "A/B r").url.lastPathComponent, "A_B r")
+        for (n, values) in [[Double](repeating: .nan, count: 4), [0, 0, 0, 0], [5, .nan, 5, 5]].enumerated() {
+            XCTAssertThrowsError(try HiPS.read(image("blank\(n).fits", values), name: "a")) { XCTAssertEqual($0.localizedDescription, "The survey has nothing here") }
+        }
+        XCTAssertThrowsError(try HiPS.read(Data(#"{"title": "Unknown HiPS", "description": "Could not find it"}"#.utf8), name: "a")) { XCTAssertEqual($0.localizedDescription, "Could not find it") }
+    }
+
+    func testHiPSGrid() throws {
+        let place = ["CRVAL1  = 180.0", "CRVAL2  = 10.0", "CRPIX1  = 2.25", "CRPIX2  = 1.5"]
+        let matrix = ["CD1_1   = -2.5E-4", "CD1_2   = 1.5E-4", "CD2_1   = 1.4E-4", "CD2_2   = 2.6E-4"]
+        let cases: [[String]] = [
+            ["CTYPE1  = 'RA---TAN'", "CTYPE2  = 'DEC--TAN'", "RADECSYS= 'FK5'", "EQUINOX = 2000.0"] + place + matrix,
+            ["CTYPE1  = 'RA---TAN'", "CTYPE2  = 'DEC--TAN'", "CDELT1  = -3E-4", "CDELT2  = 3E-4", "CROTA2  = 25.0"] + place,
+            ["CTYPE1  = 'RA---TAN-SIP'", "CTYPE2  = 'DEC--TAN-SIP'", "A_ORDER = 3", "A_2_0   = 1.5E-2", "A_0_3   = -1.25E-3", "B_ORDER = 2", "B_1_1   = 2E-2", "RADESYS = 'ICRS'"] + place + matrix,
+            ["CTYPE1  = 'RA---TPV'", "CTYPE2  = 'DEC--TPV'", "PV1_0   = 1E-5", "PV1_4   = 20.0", "PV2_1   = 1.01", "PV2_5   = 3.0"] + place + matrix,
+            ["CTYPE1  = 'RA---ZPN'", "CTYPE2  = 'DEC--ZPN'", "PV2_1   = 1.0", "PV2_3   = 50.0"] + place + matrix,
+            // The declination first, each axis having its own polynomial
+            ["CTYPE1  = 'DEC--TPV'", "CTYPE2  = 'RA---TPV'", "CRVAL1  = 10.0", "CRVAL2  = 180.0", "CRPIX1  = 2.25", "CRPIX2  = 1.5", "PV1_4   = 20.0", "PV2_1   = 1.01"] + matrix,
+            ["CTYPE1  = 'GLON-TAN'", "CTYPE2  = 'GLAT-TAN'"] + place + matrix,
+        ]
+        for (n, cards) in cases.enumerated() {
+            let file = try FITSFile(url: write("grid\(n).fits") { self.image($0, [4, 3], [], cards, &$1) }), header = file.hdus[0].header
+            let sky = try XCTUnwrap(SkyCoordinates(header)), grid = try XCTUnwrap(HiPS.Grid(header, width: 4, height: 3))
+            let sent = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(grid.json.utf8)) as? [String: Any])
+            XCTAssertEqual(sent["NAXIS1"] as? Int, 4)
+            XCTAssertTrue(try HiPS.request("a", grid: grid).absoluteString.contains("?hips=a&wcs=%7B%22NAXIS%22%3A2%2C"))
+
+            // As the service does it: the coordinates of its own, without the distortions
+            let answer = try Data(contentsOf: write("answer\(n).fits") {
+                self.image($0, [4, 3], (0..<12).map(Double.init), ["WCSAXES = 2", "CTYPE1  = 'RA---TAN'", "CTYPE2  = 'DEC--TAN'", "PC1_1   = 5.0", "CDELT1  = 1.0", "LATPOLE = 10.0", "CPYRIGHT= 'Someone'"], &$1)
+            })
+            let read = try HiPS.read(answer, name: "a", grid: grid), its = read.hdus[0]
+            let new = try XCTUnwrap(SkyCoordinates(its.header))
+            XCTAssertEqual(its.header.string("CPYRIGHT"), "Someone")
+            XCTAssertNil(its.header.string("PC1_1"))
+            XCTAssertEqual(try read.readPlane(its, maxSize: 100).pixels, (0..<12).map(Float.init))
+            XCTAssertTrue(new.isSameSystem(as: sky))
+            for (x, y) in [(1.0, 1.0), (4, 1), (2, 3), (4.5, 3.5)] {
+                let a = try XCTUnwrap(sky.position(x: x, y: y)), b = try XCTUnwrap(new.position(x: x, y: y))
+                XCTAssertEqual(a.longitude, b.longitude, accuracy: 1e-11, "\(n)")
+                XCTAssertEqual(a.latitude, b.latitude, accuracy: 1e-11, "\(n)")
+            }
+            XCTAssertThrowsError(try HiPS.read(answer, name: "a", grid: XCTUnwrap(HiPS.Grid(header, width: 5, height: 3))))
+            XCTAssertThrowsError(try HiPS.request("a", grid: XCTUnwrap(HiPS.Grid(header, width: 9000, height: 6000))))
+        }
+        let plain = try FITSFile(url: write("nowhere.fits") { self.image($0, [4, 3], [], [], &$1) })
+        XCTAssertNil(HiPS.Grid(plain.hdus[0].header, width: 4, height: 3))
+    }
+
     func testDescriptiveColumns() throws {
         func names(_ columns: [String]) throws -> [String] {
             let file = try FITSFile(url: write("described\(columns.count).fits") { fptr, status in
