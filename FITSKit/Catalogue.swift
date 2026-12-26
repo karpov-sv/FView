@@ -8,7 +8,7 @@ public enum PositionKind: String, CaseIterable, Sendable {
     case pixels, pixelsFromZero
 
     /// Usual names of the columns with such positions, the better ones first.
-    private func pairs(isEquatorial: Bool) -> [(String, String)] {
+    func pairs(isEquatorial: Bool) -> [(String, String)] {
         switch self {
         case .sky where isEquatorial:
             // Those of ICRS are for the epoch of the catalogue, and the ones computed by VizieR for 2000, when what moves was further away

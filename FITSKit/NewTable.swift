@@ -103,6 +103,16 @@ final class NewColumn {
         }
     }
 
+    /// All of them, if it is a column of texts.
+    var texts: [String] {
+        guard kind == .text else { return [] }
+        var start = 0
+        return ends.map { end in
+            defer { start = end }
+            return String(decoding: text[start..<end], as: UTF8.self)
+        }
+    }
+
     // MARK: Writing
 
     var rowCount: Int { (isInHeap || kind == .text ? ends.count : max(integers.count, reals.count)) / count }

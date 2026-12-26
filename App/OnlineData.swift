@@ -37,7 +37,7 @@ final class OnlineData {
     }
 
     enum Kind: String, CaseIterable {
-        case catalogues = "Catalogues", images = "Images"
+        case catalogues = "Catalogues", images = "Images", tables = "TAP"
     }
 
     var kind = Kind.catalogues {
@@ -59,6 +59,10 @@ final class OnlineData {
     var hasAllColumns = false
     /// Whether to mark what was found over the image, instead of going to the table. Of several, it is the first one.
     var marks = true
+
+    // MARK: Tables
+
+    let queries = QueryModel()
 
     // MARK: Images
 
@@ -253,15 +257,15 @@ final class OnlineData {
         throw VizieR.Failure(failures.joined(separator: "\n"))
     }
 
-    private func show(_ file: FITSFile, name: String, in window: DocumentWindowController?, isMarked: Bool) {
-        guard marks, let window, let viewer = Optional(window.viewer), viewer.image?.sky != nil else { return Document.show(file, name: name) }
+    func show(_ file: FITSFile, name: String, in window: DocumentWindowController?, isMarked: Bool) {
+        func hasPositions(_ hdu: FITSHDU) -> Bool {
+            guard case .table(_, let columns) = hdu.content else { return false }
+            return PositionKind.sky.columns(in: columns) != nil
+        }
+        guard marks, let window, let viewer = Optional(window.viewer), viewer.image?.sky != nil, file.hdus.contains(where: hasPositions) else { return Document.show(file, name: name) }
         Document.show(file, name: name, in: window, staysBehind: true) { file in
             guard isMarked else { return }
             let tables = file.catalogues
-            func hasPositions(_ hdu: FITSHDU) -> Bool {
-                guard case .table(_, let columns) = hdu.content else { return false }
-                return PositionKind.sky.columns(in: columns) != nil
-            }
             if let hdu = tables.first(where: hasPositions) ?? tables.first { viewer.mark(hdu, of: file) }
         }
     }
@@ -279,6 +283,7 @@ private struct OnlineDataView: View {
             switch model.kind {
             case .catalogues: CataloguesView(model: model)
             case .images: ImagesView(model: model)
+            case .tables: QueryView(model: model, queries: model.queries)
             }
         }
     }

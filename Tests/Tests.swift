@@ -833,6 +833,67 @@ final class Tests: XCTestCase {
         XCTAssertNil(HiPS.Grid(plain.hdus[0].header, width: 4, height: 3))
     }
 
+    func testTAP() throws {
+        func table(_ fields: [String], _ rows: [[String]], after: String = "") -> Data {
+            let names = fields.map { "<FIELD name=\"\($0)\" datatype=\"char\" arraysize=\"*\"/>" }.joined()
+            let cells = rows.map { row -> String in "<TR>" + row.map { "<TD>\($0)</TD>" }.joined() + "</TR>" }.joined()
+            let text = "<?xml version='1.0'?><VOTABLE><RESOURCE type=\"results\"><INFO name=\"QUERY_STATUS\" value=\"OK\"/><TABLE>\(names)<DATA><TABLEDATA>\(cells)</TABLEDATA></DATA></TABLE>\(after)</RESOURCE></VOTABLE>\n"
+            return Data(text.utf8)
+        }
+        let tables = try TAP.tables(table(["description", "TABLE_NAME"], [["Second\n   one", "s.b10"], ["", "s.b9"], ["Again", "s.b9"], ["none", ""]]))
+        XCTAssertEqual(tables, [TAP.Table(name: "s.b9", about: ""), TAP.Table(name: "s.b10", about: "Second one")])
+        XCTAssertTrue(TAP.columnsQuery("a'b").hasSuffix("= 'a''b'"))
+
+        // The main position by its UCD, then by the names
+        let columns = try TAP.columns(table(["column_name", "unit", "ucd", "description"], [["ra2", "deg", "pos.eq.ra", ""], ["ra", "deg", "pos.eq.ra;meta.main", "x"], ["dec", "deg", "POS.EQ.DEC;META.MAIN", ""], ["size", "", "", ""], ["B-V", "", "", ""]]))
+        let region = SkyRegion(ra: 180, dec: -10.5, radius: 0.25)
+        XCTAssertEqual(TAP.query("s.t", columns: columns, chosen: ["B-V", "size", "ra"], region: region),
+                       "SELECT ra, \"size\", \"B-V\"\nFROM s.t\nWHERE 1 = CONTAINS(\n  POINT('ICRS', ra, dec),\n  CIRCLE('ICRS', 180.000000, -10.500000, 0.250000))")
+        XCTAssertEqual(TAP.query("II/246/out", columns: Array(columns.suffix(2)), region: region), "SELECT *\nFROM \"II/246/out\"")
+        XCTAssertEqual(TAP.query("\"II/246/out\"", columns: [], region: nil), "SELECT *\nFROM \"II/246/out\"")
+        let named = ["RAJ2000", "DEJ2000"].map { TAP.Column(name: $0, unit: "", ucd: "", about: "") }
+        XCTAssertEqual(TAP.position(in: named)?.dec, "DEJ2000")
+        XCTAssertEqual(TAP.name(of: "-- from nowhere\nselect * from\n \"II/246/out\" where 1=1"), "II/246/out")
+        XCTAssertEqual(TAP.name(of: "SELECT a FROM gaiadr3.gaia_source AS g"), "gaiadr3.gaia_source")
+        XCTAssertEqual(TAP.name(of: "SELECT 1"), "Query")
+
+        XCTAssertEqual(TAP.address(" dc.g-vo.org/tap/ ")?.absoluteString, "https://dc.g-vo.org/tap")
+        XCTAssertNil(TAP.address("file:///etc"))
+        XCTAssertNil(TAP.address(""))
+        XCTAssertTrue(TAP.common.allSatisfy { TAP.address($0.id)?.absoluteString == $0.id })
+        let service = try XCTUnwrap(TAP.address("https://a.org/tap")), sent = TAP.request("SELECT a+b\nFROM t", to: service, limit: 7, isJob: true)
+        XCTAssertEqual(sent.url?.absoluteString, "https://a.org/tap/async")
+        XCTAssertEqual(sent.httpBody.map { String(decoding: $0, as: UTF8.self) }, "REQUEST=doQuery&LANG=ADQL&FORMAT=votable&MAXREC=7&QUERY=SELECT%20a%2Bb%0AFROM%20t")
+
+        // Jobs
+        let at = try XCTUnwrap(TAP.link("http://a.org:80/tap/async/1", from: service))
+        XCTAssertEqual(at.absoluteString, "https://a.org/tap/async/1")
+        XCTAssertNil(TAP.link("file:///etc/passwd", from: service))
+        XCTAssertEqual(TAP.start(at).url?.absoluteString, "https://a.org/tap/async/1/phase")
+        func job(_ text: String) throws -> TAP.Job { try TAP.job(Data(text.utf8), at: at) }
+        let done = try job("<uws:job><uws:phase>COMPLETED</uws:phase><uws:results><uws:result id=\"result\" xlink:href=\"/tap/x?a=1&amp;b=2\"/></uws:results></uws:job>")
+        XCTAssertEqual(done.state, .done)
+        XCTAssertEqual(done.result.absoluteString, "https://a.org/tap/x?a=1&b=2")
+        XCTAssertEqual(try job("<job><phase>EXECUTING</phase></job>").state, .running)
+        XCTAssertEqual(try job("<job><phase>PENDING</phase></job>").result.absoluteString, "https://a.org/tap/async/1/results/result")
+        let failed = try job("<uws:job><uws:phase>ERROR</uws:phase><uws:errorSummary><uws:message><![CDATA[Unknown column\n - &#039;x&#039; &lt;1&gt;]]></uws:message></uws:errorSummary></uws:job>")
+        XCTAssertEqual(failed.state, .failed)
+        XCTAssertEqual(failed.problem, "Unknown column - 'x' <1>")
+        XCTAssertThrowsError(try job("<html/>"))
+
+        // Answers
+        let whole = try TAP.read(table(["a"], [["x"], ["y"]]), name: "s/t", limit: 10)
+        XCTAssertEqual(whole.count, 2)
+        XCTAssertFalse(whole.isCut)
+        XCTAssertEqual(whole.file?.url.lastPathComponent, "s_t")
+        XCTAssertTrue(try TAP.read(table(["a"], [["x"], ["y"]]), name: "t", limit: 2).isCut)
+        XCTAssertTrue(try TAP.read(table(["a"], [["x"]], after: "<INFO name=\"QUERY_STATUS\" value=\"OVERFLOW\">More</INFO>"), name: "t", limit: 10).isCut)
+        XCTAssertNil(try TAP.read(table(["a"], []), name: "t", limit: 10).file)
+        XCTAssertThrowsError(try TAP.read(table(["a"], [["x"]], after: "<INFO value=\"ERROR\" name=\"QUERY_STATUS\">Out of\n time</INFO>"), name: "t", limit: 10)) { XCTAssertEqual($0.localizedDescription, "Out of time") }
+        XCTAssertThrowsError(try TAP.read(table(["a"], [["x"]]).dropLast(30), name: "t", limit: 10))
+        XCTAssertThrowsError(try TAP.read(Data("<html></html>".utf8), name: "t", limit: 10))
+    }
+
     func testDescriptiveColumns() throws {
         func names(_ columns: [String]) throws -> [String] {
             let file = try FITSFile(url: write("described\(columns.count).fits") { fptr, status in
