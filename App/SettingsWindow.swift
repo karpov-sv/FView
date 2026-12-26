@@ -19,7 +19,7 @@ final class SettingsWindowController: NSWindowController {
             tabs.addTabViewItem(item)
         }
         let settings = AppSettings.shared
-        add("General", "gearshape", 165, GeneralSettings(settings: settings))
+        add("General", "gearshape", 225, GeneralSettings(settings: settings))
         add("Images", "photo", 510, ImageSettings(settings: settings))
         add("Plots", "chart.xyaxis.line", 565, PlotSettings(settings: settings))
         add("Spectral Lines", "waveform.path.ecg", 380, LineSettings(settings: settings))
@@ -48,6 +48,13 @@ private struct GeneralSettings: View {
             Toggle(isOn: $settings.reopensWindows) {
                 Text("Reopen windows when starting")
                 Text("Those that were open when FView was quit")
+            }
+            Picker(selection: $settings.vizierServer) {
+                Text("Automatic").tag(VizieR.Server?.none)
+                ForEach(VizieR.Server.allCases, id: \.self) { Text($0.name).tag(VizieR.Server?.some($0)) }
+            } label: {
+                Text("VizieR server")
+                Text("Automatic takes the first one that answers")
             }
         }
         .formStyle(.grouped)

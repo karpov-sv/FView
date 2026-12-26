@@ -27,6 +27,11 @@ final class AppSettings {
         didSet { defaults.set(opensTogether, forKey: "opensTogether") }
     }
 
+    /// Where catalogues are taken from. Nil for the first one that answers.
+    var vizierServer: VizieR.Server? {
+        didSet { defaults.set(vizierServer?.rawValue, forKey: "vizierServer") }
+    }
+
     // MARK: Remembered
 
     /// Whether the inspector was open.
@@ -120,6 +125,7 @@ final class AppSettings {
         func flag(_ key: String, _ other: Bool = false) -> Bool { defaults.object(forKey: key) as? Bool ?? other }
         reopensWindows = defaults.bool(forKey: "reopensWindows")
         opensTogether = defaults.object(forKey: "opensTogether") as? Bool ?? true
+        vizierServer = defaults.string(forKey: "vizierServer").flatMap(VizieR.Server.init)
         showsInspector = defaults.bool(forKey: "showsInspector")
         showsGrid = defaults.bool(forKey: "defaultGrid")
         showsCompass = defaults.bool(forKey: "defaultCompass")

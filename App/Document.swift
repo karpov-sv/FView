@@ -68,6 +68,8 @@ final class Document: NSDocument {
     fileprivate(set) weak var window: DocumentWindowController?
     /// The one to go to, if it is not up to the settings.
     fileprivate weak var wanted: DocumentWindowController?
+    /// Whether it is only added to the files there, for what is shown to stay.
+    fileprivate var staysBehind = false
     var viewer: ViewerModel? { window?.viewer }
 
     override class var autosavesInPlace: Bool { false }
@@ -81,15 +83,16 @@ final class Document: NSDocument {
 
     /// Shows a file that is only in the memory.
     /// - Parameter ready: Called before it is shown.
-    static func show(_ file: FITSFile, name: String, in window: DocumentWindowController? = nil, ready: ((OpenFile) -> Void)? = nil) {
+    static func show(_ file: FITSFile, name: String, in window: DocumentWindowController? = nil, staysBehind: Bool = false, ready: ((OpenFile) -> Void)? = nil) {
         let document = Document()
         document.wanted = window
+        document.staysBehind = staysBehind && window != nil
         document.opened = file
         document.displayName = name
         NSDocumentController.shared.addDocument(document)
         document.makeWindowControllers()
         if let file = document.file { ready?(file) }
-        document.showWindows()
+        if !staysBehind || window == nil { document.showWindows() }
     }
 
     override func makeWindowControllers() {
@@ -224,7 +227,8 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSTo
         guard let file = document.file else { return }
         documents.append(document)
         document.window = self
-        model.add(file)
+        model.add(file, isSelected: !document.staysBehind)
+        document.staysBehind = false
         invalidateRestorableState()
     }
 

@@ -266,6 +266,10 @@ extension ViewerModel {
         let errorDescription: String? = "There are no tables in this file."
     }
 
+    private struct ClosedTable: LocalizedError {
+        let errorDescription: String? = "The table was closed, and it is not in a file."
+    }
+
     /// The open files with tables: this one first, then the others of the window.
     var catalogueSources: [(title: String, file: OpenFile)] {
         let here = [current] + files.filter { $0 !== current }
@@ -287,7 +291,17 @@ extension ViewerModel {
             show(table: catalogue.hdu.index, of: file)
             return
         }
+        // In another window
+        if let document = NSDocumentController.shared.documents.lazy.compactMap({ $0 as? Document }).first(where: { $0.file?.reader === catalogue.reader }), let file = document.file {
+            document.showWindows()
+            document.viewer?.show(table: catalogue.hdu.index, of: file)
+            return
+        }
         if let objects = catalogue.objects { return showTable(of: objects, catalogue) }
+        guard FileManager.default.fileExists(atPath: catalogue.url.path) else {
+            NSApp.presentError(ClosedTable())
+            return
+        }
         NSDocumentController.shared.openDocument(withContentsOf: catalogue.url, display: true) { document, _, error in
             if let error { NSApp.presentError(error) }
             guard let document = document as? Document, let file = document.file, let viewer = document.viewer,
@@ -343,6 +357,7 @@ struct CatalogueMenu: View {
             }
             Divider()
             Button("Other File…") { viewer.markFromFile() }
+            Button("Online Catalogue…") { OnlineDataWindowController.shared.showWindow(nil) }
             Button("Objects in the Image") { viewer.detectObjects() }.disabled(viewer.image?.isDetecting != false)
         } label: {
             Label("Mark a Catalogue", systemImage: "mappin.and.ellipse").labelStyle(.iconOnly)

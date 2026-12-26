@@ -27,6 +27,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
 
     @objc func showSettings(_ sender: Any?) { SettingsWindowController.shared.showWindow(nil) }
 
+    @objc func showOnlineData(_ sender: Any?) { OnlineDataWindowController.shared.showWindow(nil) }
+
     /// Of Parquet or Avro files, to be shown as a single table.
     @objc func openFolder(_ sender: Any?) {
         let panel = NSOpenPanel()
@@ -120,6 +122,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             item("Open…", #selector(NSDocumentController.openDocument(_:)), "o"),
             item("Open in New Window…", #selector(openInNewWindow(_:)), "o", [.command, .option]),
             item("Open Folder…", #selector(openFolder(_:)), "o", [.command, .shift]),
+            item("Online Data…", #selector(showOnlineData(_:)), "d", [.command, .shift]),
             .separator(),
             item("Move File to New Window", #selector(DocumentWindowController.moveFileToNewWindow(_:))),
             item("Close File", #selector(DocumentWindowController.closeFile(_:)), "w", [.command, .shift]),

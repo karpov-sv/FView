@@ -12,7 +12,8 @@ public enum PositionKind: String, CaseIterable, Sendable {
         let pairs: [(String, String)]
         switch self {
         case .sky where isEquatorial:
-            pairs = [("RA", "DEC"), ("RAJ2000", "DEJ2000"), ("RAJ2000", "DECJ2000"), ("RA_ICRS", "DE_ICRS"), ("RA_ICRS", "DEC_ICRS"),
+            // Those of ICRS are for the epoch of the catalogue, and the ones computed by VizieR for 2000, when what moves was further away
+            pairs = [("RA", "DEC"), ("RA_ICRS", "DE_ICRS"), ("RA_ICRS", "DEC_ICRS"), ("RAJ2000", "DEJ2000"), ("RAJ2000", "DECJ2000"),
                      ("RA_J2000", "DEC_J2000"), ("ALPHAWIN_J2000", "DELTAWIN_J2000"), ("ALPHA_J2000", "DELTA_J2000"),
                      ("ALPHAPSF_J2000", "DELTAPSF_J2000"), ("ALPHAPEAK_J2000", "DELTAPEAK_J2000"), ("ALPHAWIN_SKY", "DELTAWIN_SKY"),
                      ("ALPHA_SKY", "DELTA_SKY"), ("XWIN_WORLD", "YWIN_WORLD"), ("X_WORLD", "Y_WORLD"), ("RADEG", "DEDEG"), ("RADEG", "DECDEG"),

@@ -398,10 +398,10 @@ final class ViewerModel: Identifiable {
 
     // MARK: Files
 
-    func add(_ file: OpenFile) {
+    func add(_ file: OpenFile, isSelected: Bool = true) {
         files.append(file)
         updateGroups()
-        select(file)
+        if isSelected { select(file) }
     }
 
     /// There has to be another one left.

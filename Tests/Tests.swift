@@ -755,6 +755,81 @@ final class Tests: XCTestCase {
         XCTAssertThrowsError(try file.correction(chosen, of: hdu, plane: 0))
     }
 
+    func testVizieR() throws {
+        func position(_ text: String) -> [Double]? { SkyRegion.position(text).map { [$0.ra, $0.dec] } }
+        for text in ["10:00:36 -00:12:00", "10 00 36 -00 12 00", "10h00m36s -0d12m00s", "150.15 -0.2", "150.15, -0.2", "150.15-0.2".replacing("-", with: " -")] {
+            let at = try XCTUnwrap(position(text), text)
+            XCTAssertEqual(at[0], 150.15, accuracy: 1e-9, text)
+            XCTAssertEqual(at[1], -0.2, accuracy: 1e-9, text)
+        }
+        XCTAssertEqual(position("10 00 36 02 12 00")?[1] ?? 0, 2.2, accuracy: 1e-9)
+        for text in ["", "M31", "47 Tuc", "150.15", "400 10", "10 100", "10 00 36 +02 12 00 5 6 7"] { XCTAssertNil(position(text), text) }
+        let region = SkyRegion(ra: 150.15, dec: -0.2, radius: 0.5)
+        XCTAssertEqual(region.positionText, "10:00:36.00 -00:12:00.0")
+
+        // The circle has the corners in it
+        let cards = ["CTYPE1  = 'RA---TAN'", "CTYPE2  = 'DEC--TAN'", "CRVAL1  = 359.99", "CRVAL2  = 60", "CRPIX1  = 50.5", "CRPIX2  = 100.5", "CDELT1  = -0.001", "CDELT2  = 0.001"]
+        func sky(_ more: [String]) throws -> SkyCoordinates { try XCTUnwrap(SkyCoordinates(FITSHeader(cards: (cards + more).map { FITSCard($0) }))) }
+        let around = try XCTUnwrap(sky([]).region(width: 100, height: 200))
+        XCTAssertEqual(around.ra, 359.99, accuracy: 1e-6)
+        XCTAssertEqual(around.dec, 60, accuracy: 1e-6)
+        XCTAssertEqual(around.radius, 0.05 * 5.0.squareRoot(), accuracy: 1e-5)
+        XCTAssertNil(try sky(["EQUINOX = 1950"]).region(width: 100, height: 200))
+
+        let query = try VizieR.Query(catalogue: " I/355/gaiadr3 ", region: region, constraints: "Gmag < 18, Plx>=1; Gmag>10, Class=S*", limit: 50)
+        XCTAssertEqual(query.name, "Gaia DR3")
+        let url = query.url(on: .harvard).absoluteString
+        XCTAssertTrue(url.hasPrefix("https://vizier.cfa.harvard.edu/viz-bin/votable?-source=I/355/gaiadr3&-c=150.150000-0.200000&-c.rm=30.0000&-out.max=50&"), url)
+        XCTAssertTrue(url.hasSuffix("&-sort=Gmag&Gmag=%3C18%20%26%20%3E10&Plx=%3E%3D1&Class=S%2A"), url)
+        XCTAssertTrue(try VizieR.Query(catalogue: "J/A+A/1", region: SkyRegion(ra: 1, dec: 2, radius: 1), limit: 5).url(on: .harvard).absoluteString.contains("-source=J/A%2BA/1&-c=1.000000%2B2.000000&"))
+        for wrong in ["Gmag", "<18", "Gmag<", "10<Gmag<18"] {
+            XCTAssertThrowsError(try VizieR.Query(catalogue: "II/246", region: region, constraints: wrong, limit: 5), wrong) { XCTAssertEqual(($0 as? VizieR.Failure)?.isMistake, true) }
+        }
+
+        func answer(_ inside: String, _ end: String = "</VOTABLE>\n") throws -> VizieR.Answer {
+            try VizieR.read(Data(("<?xml version=\"1.0\"?>\n<VOTABLE version=\"1.4\">\n<INFO ID=\"Target\" name=\"-c\" value=\"150+2\">\n</INFO>" + inside + end).utf8), name: "J/A+A/1")
+        }
+        func table(_ name: String, _ rows: String) -> String {
+            "<RESOURCE><TABLE name=\"\(name)\"><FIELD name=\"_RAJ2000\" datatype=\"double\"/><FIELD name=\"Source\" datatype=\"long\"/><DATA><TABLEDATA>\(rows)</TABLEDATA></DATA></TABLE></RESOURCE>"
+        }
+        let row = "<TR><TD>10.5</TD><TD>3918213318846907648</TD></TR>", blank = "<INFO name=\"Error\" value=\" \"/><INFO name=\"Error\" value=\" -- no connection\"/>"
+        let good = try answer(table("a", row + row) + table("b", "") + blank)
+        XCTAssertEqual(good.count, 2)
+        XCTAssertFalse(good.isCut)
+        XCTAssertNil(good.problem)
+        let file = try XCTUnwrap(good.file)
+        XCTAssertEqual(file.url.lastPathComponent, "J_A+A_1")
+        // With the empty primary one, and without the table with no rows
+        XCTAssertEqual(file.hdus.count, 2)
+        XCTAssertTrue(try answer(table("a", row) + "<INFO name=\"Warning\" value=\"truncated result (maxtup=1)\"/>").isCut)
+        let part = try answer(table("a", row) + "<INFO name=\"Error\" value=\"(pipe) Request has been interrupted\"/>")
+        XCTAssertEqual(part.problem, "(pipe) Request has been interrupted")
+        // Told after all the rows, it is of something else
+        let late = "<INFO name=\"Error\" value=\"Postgres connect error\"/>"
+        func matches(_ count: Int) -> String { "<INFO name=\"matches\" value=\"\(count)\">matching records</INFO>" }
+        XCTAssertNil(try answer(table("a", row) + matches(1) + table("b", row) + matches(1) + late).problem)
+        XCTAssertEqual(try answer(table("a", row) + matches(2) + late).problem, "Postgres connect error")
+        XCTAssertEqual(try answer(table("a", row) + late).problem, "Postgres connect error")
+        XCTAssertEqual(try answer(table("a", "") + matches(0) + late).count, 0)
+        XCTAssertThrowsError(try answer(table("a", "") + late))
+        let nothing = try answer(table("a", ""))
+        XCTAssertNil(nothing.file)
+        XCTAssertEqual(nothing.count, 0)
+        XCTAssertNil(try answer("<RESOURCE></RESOURCE>").file)
+        // Nothing found is not the same as nothing done
+        func failure(_ inside: String, _ end: String = "</VOTABLE>") -> VizieR.Failure? {
+            do { _ = try answer(inside, end) } catch { return error as? VizieR.Failure }
+            return nil
+        }
+        XCTAssertEqual(failure(table("a", "") + "<INFO name=\"Error\" value=\"(pipe) Request has been interrupted\"/>")?.isMistake, false)
+        XCTAssertEqual(failure("<INFO ID=\"Error\" name=\"Error\" value=\"Table or Catalog not found: J/A+A/1\"/>")?.message, "Table or Catalog not found: J/A+A/1")
+        let wrong = failure(table("a", row) + "<INFO name=\"Warning\" value=\"Bad col/cst &quot;Foo=&lt;16&quot;, table: a\"/>")
+        XCTAssertEqual(wrong?.isMistake, true)
+        XCTAssertTrue(wrong?.message.contains("\"Foo=<16\"") ?? false)
+        XCTAssertNotNil(failure(table("a", row), ""))
+        XCTAssertThrowsError(try VizieR.read(Data("<!doctype html><html></html>".utf8), name: "a"))
+    }
+
     func testDetection() throws {
         // Stars over a slope with noise, and an overscan that is not to be looked in
         let width = 300, height = 260, stars = [(60.0, 50.0, 4000.0), (200.3, 120.6, 3000), (100.7, 200.2, 2500), (250, 220, 20_000)]
