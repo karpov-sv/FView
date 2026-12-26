@@ -333,8 +333,14 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSTo
     @objc func toggleCompass(_ sender: Any?) { model.showsCompass.toggle() }
 
     @objc func matchImages(_ sender: NSMenuItem) { if let matching = sender.representedObject as? Matching { model.matching = matching } }
+    func showInspector() {
+        guard !model.showsInspector else { return }
+        (contentViewController as? NSSplitViewController)?.toggleInspector(nil)
+    }
+
     @objc func showHeader(_ sender: Any?) { if let hdu = model.selected { HeaderWindowController.show(hdu, of: model.current) } }
     @objc func shareDisplay(_ sender: Any?) { model.shareDisplay() }
+    @objc func shareCorrections(_ sender: Any?) { model.shareCorrections() }
     @objc func toggleOverplotting(_ sender: Any?) { model.isOverplotting.toggle() }
     @objc func toggleTiling(_ sender: Any?) { model.isTiled.toggle() }
     @objc func toggleBlinking(_ sender: Any?) { model.isBlinking.toggle() }
@@ -363,7 +369,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSTo
         if [#selector(toggleBlinking(_:)), #selector(showNextImage(_:)), #selector(showPreviousImage(_:))].contains(item.action) {
             return !model.group.isEmpty
         }
-        if item.action == #selector(shareDisplay(_:)) { return model.image != nil && !model.group.isEmpty }
+        if item.action == #selector(shareDisplay(_:)) || item.action == #selector(shareCorrections(_:)) { return model.image != nil && !model.group.isEmpty }
         if item.action == #selector(toggleTiling(_:)) {
             item.state = model.isTiled ? .on : .off
             return model.image != nil && !model.group.isEmpty

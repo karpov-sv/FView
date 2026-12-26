@@ -23,7 +23,7 @@ enum ImagePicture {
     static func whole(_ model: ImageModel) async throws -> CGImage {
         guard let renderer = ImageRenderer.shared else { throw CocoaError(.fileWriteUnknown) }
         let (width, height, binning) = size(width: model.width, height: model.height)
-        let hdu = model.hdu, plane = model.plane, cuts = model.cuts, display = model.display
+        let hdu = model.hdu, correction = model.correction, plane = model.plane, cuts = model.cuts, display = model.display
         let rows = min(height, 256, max(1, pixelsRead / (model.width * binning)))
         // Written as the parts come, from the bottom, which is the end of it
         let data = NSMutableData(length: width * height * 4)!
@@ -32,7 +32,7 @@ enum ImagePicture {
         for first in stride(from: 0, to: height, by: rows) {
             let count = min(rows, height - first)
             let pixels = try await model.reader.read {
-                try $0.readTile(hdu, plane: plane, x: 0, y: first * binning, width: width, height: count, binning: binning, pixelBudget: .max)
+                try $0.readTile(hdu, plane: plane, x: 0, y: first * binning, width: width, height: count, binning: binning, pixelBudget: .max, corrected: correction)
             }
             guard let texture = renderer.texture(pixels, width: width, height: count) else { throw CocoaError(.fileWriteUnknown) }
             let quad = ImageRenderer.Quad(texture: texture, mesh: mesh, origin: [-1, -1], scale: [2, 2], span: [Float(width), Float(count)], footprint: 1)

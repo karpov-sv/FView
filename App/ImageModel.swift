@@ -69,6 +69,17 @@ final class ImageModel {
     private(set) var cuts: (low: Double, high: Double) = (0, 1) {
         didSet { options.cuts = cuts }
     }
+    /// Of the pixels, before all that is shown or measured.
+    var corrections: Corrections {
+        didSet {
+            options.corrections = corrections
+            if corrections.effective != oldValue.effective { load() }
+        }
+    }
+    /// What the overview was made with, for the rest to be the same.
+    private(set) var correction: ImageCorrection?
+    /// Counts the changes of it.
+    private(set) var correctionNumber = 0
     private(set) var overview: FITSPlane?
     private(set) var histogram: Histogram?
     private(set) var problem: String?
@@ -135,6 +146,7 @@ final class ImageModel {
         self.bitpix = bitpix
         self.options = options
         display = options.display
+        corrections = options.corrections
         if let known = options.cuts { cuts = known }
         width = axes[0]
         height = axes[1]
@@ -153,10 +165,10 @@ final class ImageModel {
         guard !isLoading else { return }
         isLoading = true
         loading = Task {
-            var done: Int?
-            while done != plane {
-                let wanted = plane
-                await load(plane: wanted)
+            var done: (plane: Int, corrections: Corrections)?
+            while done?.plane != plane || done?.corrections != corrections.effective {
+                let wanted = (plane: plane, corrections: corrections.effective)
+                await load(plane: wanted.plane, wanted.corrections)
                 done = wanted
             }
             isLoading = false
@@ -168,17 +180,43 @@ final class ImageModel {
 
     func wait() async { await loading?.value }
 
-    private func load(plane: Int) async {
-        let interval = display.interval, current = cuts, region = display.isLocal ? visible : nil
+    /// The corrections it was read with last.
+    @ObservationIgnored private var shown: Corrections?
+
+    private func load(plane: Int, _ corrections: Corrections) async {
+        // The levels are quite different without the background, and so are the cuts set by hand
+        let hasBackground = !corrections.subtractsBackground, hadBackground = shown.map { !$0.subtractsBackground } ?? hasBackground
+        let before = display, known = hasBackground != hadBackground ? options.manualCuts[hasBackground] : nil
+        let interval = known != nil ? nil : before.interval ?? (hasBackground != hadBackground ? AppSettings.shared.display.interval ?? .zscale : nil)
+        let current = known ?? cuts, region = interval != nil && before.isLocal ? visible : nil
+        let isSame = corrections == shown && overview?.planeIndex == plane, old = correction
         do {
-            let (image, limits, histogram) = try await reader.read { [hdu] file in
-                let image = try file.readPlane(hdu, maxSize: Self.overviewSize, plane: plane)
-                let part = region.map { file.readPart(hdu, x: $0.x, y: $0.y, of: image, maxSize: Self.overviewSize) } ?? image
+            let (image, correction, limits, histogram) = try await reader.read { [hdu] file in
+                let correction = isSame ? old : try file.correction(corrections, of: hdu, plane: plane)
+                let image = try file.readPlane(hdu, maxSize: Self.overviewSize, plane: plane, corrected: correction)
+                let part = region.map { file.readPart(hdu, x: $0.x, y: $0.y, of: image, maxSize: Self.overviewSize, corrected: correction) } ?? image
                 let limits = interval.map { part.limits($0) }.map { (low: Double($0.low), high: Double($0.high)) } ?? current
-                return (image, limits, Histogram(part.pixels, including: limits))
+                return (image, correction, limits, Histogram(part.pixels, including: limits))
+            }
+            let isCorrected = corrections != (shown ?? Corrections())
+            overview = image
+            self.correction = correction
+            shown = corrections
+            if isCorrected {
+                correctionNumber += 1
+                statistics = nil
+                readProfile()
+                readSharedProfile()
+            }
+            if hasBackground != hadBackground {
+                options.manualCuts[hadBackground] = before.interval == nil ? cuts : nil
+                if display == before {
+                    display.interval = interval
+                    if interval == nil { display.isLocal = false }
+                    cuts = limits
+                }
             }
             // The choice may have changed meanwhile
-            overview = image
             self.histogram = histogram
             if display.interval == interval, interval != nil {
                 cuts = limits
@@ -219,14 +257,15 @@ final class ImageModel {
         localCuts = Task {
             try? await Task.sleep(for: delay)
             guard !Task.isCancelled, display.isLocal, let interval = display.interval, let overview, let region = visible else { return }
-            let result = try? await reader.read { [hdu] file -> ((low: Double, high: Double), Histogram)? in
-                let part = file.readPart(hdu, x: region.x, y: region.y, of: overview, maxSize: Self.overviewSize)
+            let number = correctionNumber
+            let result = try? await reader.read { [hdu, correction] file -> ((low: Double, high: Double), Histogram)? in
+                let part = file.readPart(hdu, x: region.x, y: region.y, of: overview, maxSize: Self.overviewSize, corrected: correction)
                 // There is nothing to see in undefined pixels, whatever the cuts
                 guard part.pixels.contains(where: \.isFinite) else { return nil }
                 let limits = part.limits(interval), cuts = (low: Double(limits.low), high: Double(limits.high))
                 return (cuts, Histogram(part.pixels, including: cuts))
             }
-            guard !Task.isCancelled, display.isLocal, display.interval == interval, self.overview?.planeIndex == overview.planeIndex,
+            guard !Task.isCancelled, display.isLocal, display.interval == interval, self.overview?.planeIndex == overview.planeIndex, number == correctionNumber,
                   let (cuts, histogram) = result ?? nil else { return }
             self.cuts = cuts
             self.histogram = histogram
@@ -262,11 +301,11 @@ final class ImageModel {
         isReadingProfile = true
         Task {
             while let wanted = cut {
-                let plane = plane
+                let plane = plane, number = correctionNumber
                 let result = await read(wanted, plane: plane)
                 guard cut != nil else { break }
                 profile = result
-                if cut == wanted, self.plane == plane { break }
+                if cut == wanted, self.plane == plane, number == correctionNumber { break }
             }
             isReadingProfile = false
         }
@@ -281,24 +320,24 @@ final class ImageModel {
         isReadingSharedProfile = true
         Task {
             while let wanted = sharedCut {
-                let plane = plane, result = await read(wanted, plane: plane)
+                let plane = plane, number = correctionNumber, result = await read(wanted, plane: plane)
                 guard sharedCut != nil else { break }
                 sharedProfile = result
-                if sharedCut == wanted, self.plane == plane { break }
+                if sharedCut == wanted, self.plane == plane, number == correctionNumber { break }
             }
             isReadingSharedProfile = false
         }
     }
 
     private func read(_ cut: Cut, plane: Int) async -> CutProfile? {
-        try? await reader.read { [hdu] file -> CutProfile in
+        try? await reader.read { [hdu, correction] file -> CutProfile in
             switch cut {
             case .line(let line):
-                let (distances, values) = try file.readProfile(hdu, plane: plane, from: line.from, to: line.to, width: line.width)
+                let (distances, values) = try file.readProfile(hdu, plane: plane, from: line.from, to: line.to, width: line.width, corrected: correction)
                 return .line(line, distances: distances, values: values)
             case .radial(let aperture):
                 return .radial(aperture, try file.readRadialProfile(hdu, plane: plane, around: aperture.center, radius: aperture.radius,
-                                                                    reach: aperture.isCentering ? aperture.reach : nil))
+                                                                    reach: aperture.isCentering ? aperture.reach : nil, corrected: correction))
             }
         }
     }
@@ -356,14 +395,14 @@ final class ImageModel {
 
     /// Of the whole plane, in full resolution. Read in pieces, for the image not to wait for it.
     func readStatistics() async {
-        let plane = plane
+        let plane = plane, correction = correction
         guard statistics?.plane != plane else { return }
         // The slider may be moving
         try? await Task.sleep(for: .milliseconds(200))
         var result: ImageStatistics?
-        while !Task.isCancelled, let next = try? await reader.read({ [hdu, result] in $0.addStatistics(of: hdu, plane: plane, to: result) }) { result = next }
+        while !Task.isCancelled, let next = try? await reader.read({ [hdu, result] in $0.addStatistics(of: hdu, plane: plane, to: result, corrected: correction) }) { result = next }
         guard !Task.isCancelled, var result else { return }
-        let task = Task.detached { result.finish(); return result }
+        let task = Task.detached { result.finish(corrected: correction); return result }
         let finished = await task.value
         if !Task.isCancelled { statistics = finished }
     }
@@ -397,8 +436,9 @@ final class ImageModel {
                     (readout, self.value) = ("", "")
                     break
                 }
-                readout = describe(at, value)
-                self.value = value.map(text) ?? ""
+                let corrected = correction.map { correction in value.flatMap { correction.value($0, x: x, y: y) } } ?? value
+                readout = describe(at, corrected, raw: correction == nil ? nil : value)
+                self.value = corrected.map(text) ?? ""
                 if now == at { break }
                 at = now
             }
@@ -409,11 +449,12 @@ final class ImageModel {
     /// A value of a pixel, with the digits that it has in the file.
     func text(of value: Double) -> String {
         !value.isFinite ? "undefined"
+            : correction?.isLevelChanged == true ? String(format: "%.6g", value)
             : bitpix > 0 && value == value.rounded() ? String(format: "%.0f", value)
             : String(format: bitpix == -64 ? "%.10g" : "%.7g", value)
     }
 
-    private func describe(_ at: (x: Double, y: Double), _ value: Double?) -> String {
+    private func describe(_ at: (x: Double, y: Double), _ value: Double?, raw: Double?) -> String {
         // FITS has the centre of the first pixel at 1
         var parts = ["x \(Int(at.x) + 1)  y \(Int(at.y) + 1)"]
         if let text = sky?.text(x: at.x + 0.5, y: at.y + 0.5) { parts.append(text) }
@@ -425,6 +466,7 @@ final class ImageModel {
         if let value {
             parts.append("= " + text(of: value) + (unit.map { " " + $0 } ?? ""))
         }
+        if let raw, raw != value, raw.isFinite { parts.append((value == nil ? "cropped, " : "") + "raw " + String(format: bitpix == -64 ? "%.10g" : "%.7g", raw)) }
         return parts.joined(separator: "   ")
     }
 }

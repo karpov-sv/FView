@@ -283,6 +283,7 @@ struct ImagePane: View {
                     }
                     .toggleStyle(.button)
                 }
+                CorrectionsButton(viewer: viewer, model: model)
                 MatchMenu(viewer: viewer)
                 CatalogueMenu(viewer: viewer)
                 Spacer(minLength: 0)
@@ -394,24 +395,68 @@ private struct HistogramView: View {
 /// What is on the right: the header, with the statistics of an image, or the columns if there is none in the file.
 struct InspectorView: View {
     let model: ViewerModel
+    /// Of the header, for some of it to be seen under everything else.
+    private static let leastHeight = 280.0
+    @AppStorage("showsHeader") private var showsHeader = true
 
     var body: some View {
-        VStack(spacing: 0) {
-            OverviewView(model: model)
-            Divider()
-            if let image = model.image {
-                StatisticsView(viewer: model, model: image).id(ObjectIdentifier(image))
-                Divider()
-            } else if let table = model.table {
-                ColumnStatisticsView(viewer: model, model: table).id(ObjectIdentifier(table))
+        GeometryReader { pane in
+            // The header takes what is left, and the pane scrolls once that is too little
+            ScrollView {
+                VStack(spacing: 0) {
+                    OverviewView(model: model)
+                    Divider()
+                    if let image = model.image {
+                        CorrectionsView(model: image).id(ObjectIdentifier(image))
+                        Divider()
+                        StatisticsView(viewer: model, model: image).id(ObjectIdentifier(image))
+                        Divider()
+                    } else if let table = model.table {
+                        ColumnStatisticsView(viewer: model, model: table).id(ObjectIdentifier(table))
+                    }
+                    // With nothing inside, as what is there would not take the height left
+                    DisclosureGroup(isExpanded: $showsHeader) {} label: { Text(model.current.isConverted ? "Columns" : "Header").font(.headline) }
+                        .padding(8)
+                    if showsHeader {
+                        Group {
+                            if model.current.isConverted { ColumnsView(hdu: model.selected, open: openHeader) } else { HeaderView(hdu: model.selected, open: openHeader) }
+                        }
+                        .frame(minHeight: Self.leastHeight)
+                    }
+                }
+                .frame(minHeight: pane.size.height, alignment: .top)
             }
-            if model.current.isConverted { ColumnsView(hdu: model.selected) } else { HeaderView(hdu: model.selected) }
         }
+    }
+
+    private func openHeader() {
+        if let hdu = model.selected { HeaderWindowController.show(hdu, of: model.current) }
+    }
+}
+
+/// Over a header or a list of columns.
+private struct SearchField: View {
+    let title: String
+    @Binding var text: String
+    /// Opens the same in a window. Nil if it is in one.
+    let open: (() -> Void)?
+
+    var body: some View {
+        HStack {
+            TextField(title, text: $text).textFieldStyle(.roundedBorder)
+            if let open {
+                Button(action: open) { Image(systemName: "macwindow.on.rectangle") }
+                    .buttonStyle(.borderless).help("Open in a window of its own").accessibilityLabel("Open in Window")
+            }
+        }
+        .padding([.horizontal, .bottom], 8)
+        .padding(.top, open == nil ? 8 : 0)
     }
 }
 
 struct ColumnsView: View {
     let hdu: FITSHDU?
+    var open: (() -> Void)?
     @State private var search = ""
 
     private struct Row: Identifiable {
@@ -430,7 +475,7 @@ struct ColumnsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            TextField("Search the columns", text: $search).textFieldStyle(.roundedBorder).padding(8)
+            SearchField(title: "Search the columns", text: $search, open: open)
             Table(rows) {
                 TableColumn("Column") { Text($0.name).fontWeight(.medium).foregroundStyle(Color(.headerKeyword)).textSelection(.enabled).help($0.name) }.width(min: 60, ideal: 100)
                 TableColumn("Type") { Text($0.type).foregroundStyle(.secondary) }.width(min: 40, ideal: 76)
@@ -444,11 +489,12 @@ struct ColumnsView: View {
 
 struct HeaderView: View {
     let hdu: FITSHDU?
+    let open: () -> Void
     @State private var search = ""
 
     var body: some View {
         VStack(spacing: 0) {
-            TextField("Search the header", text: $search).textFieldStyle(.roundedBorder).padding(8)
+            SearchField(title: "Search the header", text: $search, open: open)
             HeaderTable(hdu: hdu, search: search)
         }
     }

@@ -10,6 +10,7 @@ struct StatisticsView: View {
     /// What to read them for: nothing while they are out of sight.
     private struct Wanted: Equatable {
         let plane: Int?
+        let correction: Int
     }
 
     var body: some View {
@@ -23,10 +24,10 @@ struct StatisticsView: View {
             }
             .padding(.top, 4)
         } label: {
-            Text(model.planeCount > 1 ? "Statistics of plane \(model.plane + 1)" : "Statistics").font(.headline)
+            Text((model.planeCount > 1 ? "Statistics of plane \(model.plane + 1)" : "Statistics") + (model.correction == nil ? "" : ", corrected")).font(.headline)
         }
         .padding(8)
-        .task(id: Wanted(plane: isExpanded && viewer.showsInspector ? model.plane : nil)) {
+        .task(id: Wanted(plane: isExpanded && viewer.showsInspector ? model.plane : nil, correction: model.correctionNumber)) {
             if isExpanded, viewer.showsInspector { await model.readStatistics() }
         }
     }

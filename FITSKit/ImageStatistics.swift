@@ -61,7 +61,9 @@ public struct ImageStatistics: Sendable {
     }
 
     /// To be called once all the values are there.
-    public mutating func finish() {
+    /// - Parameter correction: What they were corrected by. Pixels that it leaves out are not undefined ones.
+    public mutating func finish(corrected correction: ImageCorrection? = nil) {
+        if let correction { undefined -= count + undefined - correction.x.count * correction.y.count }
         func middle(_ values: [Double]) -> Double {
             let n = values.count
             return n == 0 ? .nan : n % 2 == 1 ? values[n / 2] : (values[n / 2 - 1] + values[n / 2]) / 2
@@ -76,7 +78,8 @@ public struct ImageStatistics: Sendable {
 extension FITSFile {
     /// Reads the next piece of a plane, for other reading to get in between. Nil after the last one.
     /// - Parameter statistics: Of the pieces before, nil for none.
-    public func addStatistics(of hdu: FITSHDU, plane: Int, to statistics: ImageStatistics?, pixels: Int = 2_000_000) -> ImageStatistics? {
+    public func addStatistics(of hdu: FITSHDU, plane: Int, to statistics: ImageStatistics?, pixels: Int = 2_000_000,
+                              corrected correction: ImageCorrection? = nil) -> ImageStatistics? {
         guard case .image(let axes, _) = hdu.content, axes.count >= 2 else { return nil }
         var statistics = statistics ?? ImageStatistics(plane: plane, width: axes[0], height: axes[1])
         let first = statistics.count + statistics.undefined, total = axes[0] * axes[1]
@@ -88,7 +91,14 @@ extension FITSFile {
         }
         // Whole rows, as the tiles of compressed images usually are
         let count = min(max(pixels / axes[0], 1) * axes[0], total - first)
-        if let values = try? readPixels(hdu, start: start, count: count) { statistics.add(values, first: first) } else { statistics.isIncomplete = true }
+        if var values = try? readPixels(hdu, start: start, count: count) {
+            if let correction {
+                values.withUnsafeMutableBufferPointer { correction.apply(to: $0, x: 0, y: first / axes[0], width: axes[0], height: count / axes[0]) }
+            }
+            statistics.add(values, first: first)
+        } else {
+            statistics.isIncomplete = true
+        }
         return statistics
     }
 }

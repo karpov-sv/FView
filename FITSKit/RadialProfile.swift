@@ -278,7 +278,8 @@ struct PixelBox {
 
 extension FITSFile {
     /// - Parameter reach: How far from the point to look for a source to be centred on. Nil to take the point as it is.
-    public func readRadialProfile(_ hdu: FITSHDU, plane: Int, around point: CGPoint, radius: Double, reach: Double?) throws -> RadialProfile {
+    public func readRadialProfile(_ hdu: FITSHDU, plane: Int, around point: CGPoint, radius: Double, reach: Double?,
+                                  corrected correction: ImageCorrection? = nil) throws -> RadialProfile {
         guard case .image(let axes, _) = hdu.content, axes.count >= 2 else { throw FITSError("Not an image") }
         // With the ring for the background, wherever the centre ends up
         let half = (reach ?? 0) + 1.5 * radius + 4
@@ -287,7 +288,7 @@ extension FITSFile {
         guard left < right, bottom < top else { throw FITSError("Outside of the image") }
         var pixels = [Double](repeating: .nan, count: (right - left) * (top - bottom))
         try select(hdu)
-        try readRectangle(axes, plane: plane, x: left, y: bottom, width: right - left, height: top - bottom, into: &pixels)
+        try readRectangle(axes, plane: plane, x: left, y: bottom, width: right - left, height: top - bottom, into: &pixels, corrected: correction)
         let box = PixelBox(x: left, y: bottom, width: right - left, height: top - bottom, values: pixels)
         return RadialProfile(box, around: point, radius: radius, reach: reach)
     }

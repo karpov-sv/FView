@@ -7,7 +7,7 @@ extension FITSFile {
     /// Positions are in pixels from the corner of the image, so that the centre of the first one is at 0.5.
     /// The distances are from the start of the line. With a width in pixels, the values are means across the line,
     /// of those that are defined.
-    public func readProfile(_ hdu: FITSHDU, plane: Int, from: CGPoint, to: CGPoint, width lineWidth: Int = 1) throws
+    public func readProfile(_ hdu: FITSHDU, plane: Int, from: CGPoint, to: CGPoint, width lineWidth: Int = 1, corrected correction: ImageCorrection? = nil) throws
         -> (distances: [Double], values: [Double]) {
         guard case .image(let axes, _) = hdu.content, axes.count >= 2 else { throw FITSError("Not an image") }
         let dx = Double(to.x - from.x), dy = Double(to.y - from.y), length = hypot(dx, dy)
@@ -52,7 +52,7 @@ extension FITSFile {
             guard left <= right, bottom <= top else { continue }
             let width = right - left + 1, height = top - bottom + 1
             var pixels = [Double](repeating: .nan, count: width * height)
-            try readRectangle(axes, plane: plane, x: left, y: bottom, width: width, height: height, into: &pixels)
+            try readRectangle(axes, plane: plane, x: left, y: bottom, width: width, height: height, into: &pixels, corrected: correction)
 
             for i in start...end {
                 var total = 0.0, count = 0.0

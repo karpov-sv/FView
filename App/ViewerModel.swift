@@ -292,6 +292,19 @@ final class ViewerModel: Identifiable {
         }
     }
 
+    /// Has the corrections of the selected image made to the others of the group.
+    func shareCorrections() {
+        guard let image else { return }
+        for hdu in group where hdu != selection {
+            guard let file = files.first(where: { $0.id == hdu.file }) else { continue }
+            if let known = images[hdu] ?? plotWindows[hdu]?.image {
+                known.corrections = image.corrections
+            } else {
+                file.options(of: file.hdus[hdu.index]).corrections = image.corrections
+            }
+        }
+    }
+
     /// Of a group shown, if it was read already.
     func known(_ hdu: HDUReference) -> ImageModel? { images[hdu] }
 

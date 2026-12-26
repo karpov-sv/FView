@@ -47,6 +47,8 @@ final class ImageCanvas: MTKView {
         var overview: MTLTexture?
         var overviewBinning = 1
         var plane = 0
+        /// Which corrections of the model it is with.
+        var correction = 0
         /// Nil for tiles that could not be read.
         var tiles: [Tile: MTLTexture?] = [:]
         var lastUse: [Tile: Int] = [:]
@@ -191,10 +193,11 @@ final class ImageCanvas: MTKView {
         self.cuts = cuts
         settings = display
         if let new {
-            if content.overview == nil || new.planeIndex != content.plane {
+            if content.overview == nil || new.planeIndex != content.plane || model.correctionNumber != content.correction {
                 content.overview = renderer?.texture(new.pixels, width: new.width, height: new.height)
                 content.overviewBinning = new.binning
                 content.plane = new.planeIndex
+                content.correction = model.correctionNumber
                 content.tiles = [:]
                 content.lastUse = [:]
             }
@@ -985,15 +988,15 @@ final class ImageCanvas: MTKView {
         content.isReading = true
         Task { [weak self] in
             while let tile = content.wanted.first {
-                let model = content.model, hdu = model.hdu, plane = content.plane
+                let model = content.model, hdu = model.hdu, plane = content.plane, number = content.correction, correction = model.correction
                 let size = Self.tileSize, x = tile.x * size * tile.binning, y = tile.y * size * tile.binning
                 let width = min(size, (model.width - x + tile.binning - 1) / tile.binning)
                 let height = min(size, (model.height - y + tile.binning - 1) / tile.binning)
                 let pixels = try? await model.reader.read {
-                    try $0.readTile(hdu, plane: plane, x: x, y: y, width: width, height: height, binning: tile.binning)
+                    try $0.readTile(hdu, plane: plane, x: x, y: y, width: width, height: height, binning: tile.binning, corrected: correction)
                 }
                 guard let self else { return }
-                guard plane == content.plane else { continue }
+                guard plane == content.plane, number == content.correction else { continue }
                 content.tiles.updateValue(pixels.flatMap { self.renderer?.texture($0, width: width, height: height) }, forKey: tile)
                 content.lastUse[tile] = frameNumber
                 content.wanted.removeAll { $0 == tile }

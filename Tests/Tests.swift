@@ -636,6 +636,69 @@ final class Tests: XCTestCase {
         }
     }
 
+    func testCorrections() throws {
+        // A curved background with a source, and an overscan on the left
+        let width = 300, height = 200
+        func sky(_ x: Int, _ y: Int) -> Double { 1000 + 0.002 * Double(x * x) + Double(y) }
+        var values = (0..<width * height).map { sky($0 % width, $0 / width) + Double($0 * 7919 % 11) - 5 }
+        for y in 0..<height { for x in 0..<20 { values[y * width + x] = 300 } }
+        values[100 * width + 150] = 9000
+        values[50 * width + 200] = .nan
+        let url = try write { self.image($0, [width, height], values, ["DATASEC = '[21:300,1:200]'"], &$1) }
+        let file = try FITSFile(url: url), hdu = file.hdus[0]
+
+        var chosen = Corrections()
+        XCTAssertNil(try file.correction(chosen, of: hdu, plane: 0))
+        chosen.crop = .dataSection
+        let cropped = try XCTUnwrap(file.correction(chosen, of: hdu, plane: 0))
+        XCTAssertEqual([cropped.x, cropped.y], [20..<300, 0..<200])
+        let edge = try file.readTile(hdu, plane: 0, x: 18, y: 10, width: 4, height: 1, binning: 1, corrected: cropped)
+        XCTAssertEqual(edge.map(\.isNaN), [true, true, false, false])
+        XCTAssertEqual(Double(edge[2]), values[10 * width + 20], accuracy: 1e-3)
+        // Averages are only of the pixels left
+        let binned = try file.readTile(hdu, plane: 0, x: 16, y: 10, width: 1, height: 1, binning: 8, corrected: cropped)[0]
+        XCTAssertGreaterThan(binned, 900)
+
+        chosen.subtractsBackground = true
+        chosen.cell = 32
+        let correction = try XCTUnwrap(file.correction(chosen, of: hdu, plane: 0))
+        XCTAssertNil(correction.value(300, x: 5, y: 5))
+        for (x, y) in [(60, 40), (150, 100), (250, 150), (120, 20)] {
+            XCTAssertEqual(try XCTUnwrap(correction.value(sky(x, y), x: x, y: y)), 0, accuracy: 2.5, "at \(x), \(y)")
+        }
+        // The same by whatever way it is read
+        let pixel = try XCTUnwrap(correction.value(values[100 * width + 151], x: 151, y: 100))
+        let tile = try file.readTile(hdu, plane: 0, x: 150, y: 100, width: 2, height: 1, binning: 1, corrected: correction)
+        XCTAssertEqual(Double(tile[1]), pixel, accuracy: 1e-3)
+        XCTAssertEqual(Double(tile[0]), 9000 - sky(150, 100), accuracy: 3)
+        let plane = try file.readPlane(hdu, maxSize: 1000, corrected: correction)
+        XCTAssertEqual(Double(plane.pixels[100 * width + 151]), pixel, accuracy: 1e-3)
+        XCTAssertTrue(plane.pixels[100 * width + 5].isNaN)
+        let profile = try file.readProfile(hdu, plane: 0, from: CGPoint(x: 151.5, y: 100.5), to: CGPoint(x: 160.5, y: 100.5), corrected: correction)
+        XCTAssertEqual(profile.values[0], pixel, accuracy: 1e-3)
+
+        var statistics: ImageStatistics?
+        while let next = file.addStatistics(of: hdu, plane: 0, to: statistics, pixels: 5000, corrected: correction) { statistics = next }
+        statistics?.finish(corrected: correction)
+        let all = try XCTUnwrap(statistics)
+        XCTAssertEqual([all.count, all.undefined], [280 * 200 - 1, 1])
+        XCTAssertEqual(all.median, 0, accuracy: 1)
+        XCTAssertEqual([all.maximum?.x, all.maximum?.y], [150, 100])
+
+        // Without cropping the overscan is there, but takes no part
+        chosen.crop = .none
+        let whole = try XCTUnwrap(file.correction(chosen, of: hdu, plane: 0))
+        XCTAssertEqual(try XCTUnwrap(whole.value(sky(25, 100), x: 25, y: 100)), 0, accuracy: 4)
+        XCTAssertLessThan(try XCTUnwrap(whole.value(300, x: 5, y: 100)), -700)
+
+        chosen.crop = .margins
+        chosen.margins.left = 200
+        chosen.margins.right = 100
+        XCTAssertThrowsError(try file.correction(chosen, of: hdu, plane: 0))
+        chosen.isOn = false
+        XCTAssertNil(try file.correction(chosen, of: hdu, plane: 0))
+    }
+
     func testPartOfImage() throws {
         // Two planes, of 0...63 and 64...127
         let url = try write { self.image($0, [8, 8, 2], (0..<128).map(Double.init), [], &$1) }

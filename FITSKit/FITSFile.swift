@@ -367,7 +367,8 @@ public final class FITSFile {
     ///
     /// Reads strip by strip, so the memory taken does not depend on the image size. Past
     /// `pixelBudget` only some of the rows go into the average, to bound the time as well.
-    public func readPlane(_ hdu: FITSHDU, maxSize: Int, plane wanted: Int? = nil, pixelBudget: Int = 60_000_000) throws -> FITSPlane {
+    public func readPlane(_ hdu: FITSHDU, maxSize: Int, plane wanted: Int? = nil, pixelBudget: Int = 60_000_000,
+                          corrected correction: ImageCorrection? = nil) throws -> FITSPlane {
         guard case .image(let axes, _) = hdu.content, axes.count >= 2, hdu.hasData else {
             throw FITSError("Not an image")
         }
@@ -404,6 +405,7 @@ public final class FITSFile {
                 isIncomplete = true
                 break
             }
+            if let correction { buffer.withUnsafeMutableBufferPointer { correction.apply(to: $0, x: 0, y: firstRow, width: nx, height: rows) } }
 
             buffer.withUnsafeBufferPointer { source in
                 for out in firstBin..<min(firstBin + binsPerRead, height) {
@@ -431,7 +433,7 @@ public final class FITSFile {
     ///
     /// As in `readPlane`, only some of the rows are averaged past the budget.
     public func readTile(_ hdu: FITSHDU, plane: Int, x: Int, y: Int, width: Int, height: Int, binning bin: Int,
-                         pixelBudget: Int = 4_000_000) throws -> [Float] {
+                         pixelBudget: Int = 4_000_000, corrected correction: ImageCorrection? = nil) throws -> [Float] {
         guard case .image(let axes, _) = hdu.content, axes.count >= 2 else { throw FITSError("Not an image") }
         let columns = min(width * bin, axes[0] - x)
         let rowsUsed = min(bin, max(1, pixelBudget / (columns * height)))
@@ -445,7 +447,7 @@ public final class FITSFile {
             let firstRow = y + firstBin * bin
             let rows = min(rowsUsed * binsPerRead, axes[1] - firstRow)
             guard rows > 0 else { break }
-            try readRectangle(axes, plane: plane, x: x, y: firstRow, width: columns, height: rows, into: &buffer)
+            try readRectangle(axes, plane: plane, x: x, y: firstRow, width: columns, height: rows, into: &buffer, corrected: correction)
             for out in firstBin..<min(firstBin + binsPerRead, height) {
                 let from = (out - firstBin) * bin, to = min(from + rowsUsed, rows)
                 guard from < to else { break }
@@ -467,12 +469,13 @@ public final class FITSFile {
     }
 
     /// A part of the plane that `overview` is of, reduced to the same size at most, for the cuts to be of what is seen when zoomed in.
-    public func readPart(_ hdu: FITSHDU, x: Range<Int>, y: Range<Int>, of overview: FITSPlane, maxSize: Int) -> FITSPlane {
+    public func readPart(_ hdu: FITSHDU, x: Range<Int>, y: Range<Int>, of overview: FITSPlane, maxSize: Int,
+                         corrected correction: ImageCorrection? = nil) -> FITSPlane {
         let bin = max(1, (max(x.count, y.count) + maxSize - 1) / maxSize)
         let width = (x.count + bin - 1) / bin, height = (y.count + bin - 1) / bin
         // Not read again if it would be no better, nor if it cannot be
         guard bin < overview.binning, let pixels = try? readTile(hdu, plane: overview.planeIndex, x: x.lowerBound, y: y.lowerBound,
-                                                                 width: width, height: height, binning: bin) else { return overview.part(x: x, y: y) }
+                                                                 width: width, height: height, binning: bin, corrected: correction) else { return overview.part(x: x, y: y) }
         var section: DataSection?
         if case .image(let axes, _) = hdu.content { section = DataSection(hdu.header, axes: axes) }
         return FITSPlane(width: width, height: height, pixels: pixels, binning: bin, planeIndex: overview.planeIndex,
@@ -482,7 +485,7 @@ public final class FITSFile {
 
     /// Full resolution pixels of the selected HDU, as `Float` or `Double`.
     func readRectangle<T: BinaryFloatingPoint & BitwiseCopyable>(_ axes: [Int], plane: Int, x: Int, y: Int, width: Int, height: Int,
-                                               into buffer: inout [T]) throws {
+                                               into buffer: inout [T], corrected correction: ImageCorrection? = nil) throws {
         var first = [x + 1, y + 1], last = [x + width, y + height], step = [Int](repeating: 1, count: axes.count)
         var rest = plane
         for length in axes.dropFirst(2) {
@@ -492,6 +495,7 @@ public final class FITSFile {
         }
         var null = T.nan
         try check { ffgsv(fptr, T.self == Double.self ? TDOUBLE : TFLOAT, &first, &last, &step, &null, &buffer, &anyNull, &$0) }
+        if let correction { buffer.withUnsafeMutableBufferPointer { correction.apply(to: $0, x: x, y: y, width: width, height: height) } }
     }
 
     /// The exact value of a pixel, counted from 0; NaN if undefined.
