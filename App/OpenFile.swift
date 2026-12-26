@@ -25,6 +25,8 @@ final class OpenFile: Identifiable {
     /// Whether the file is not a FITS one, and has nothing but tables.
     let isConverted: Bool
     let problem: String?
+    /// In bytes. Nil for a folder.
+    let size: Int?
     let reader: FileReader
     /// Those that are likely to be plotted, by HDU.
     let graphs: [Int: FITSFile.GraphKind]
@@ -44,6 +46,8 @@ final class OpenFile: Identifiable {
         hdus = file.hdus
         isConverted = file.isConverted
         problem = file.problem
+        let known = try? file.url.resourceValues(forKeys: [.fileSizeKey, .isDirectoryKey])
+        size = known?.isDirectory == true ? nil : known?.fileSize
         graphs = Dictionary(uniqueKeysWithValues: file.hdus.compactMap { hdu in file.graphKind(of: hdu).map { (hdu.index, $0) } })
         reader = FileReader(file)
     }

@@ -41,7 +41,7 @@ Files opened later join the window that is there, with their HDUs in the list on
 
 - Only what is on the screen is read in full detail, so large images open quickly. Cubes have a slider for their planes.
 - Cuts by zscale, percentile or the full range, or set on the histogram: drag its edges for the contrast, or its middle for the brightness. The automatic ones leave out the edges of the detector if the header has DATASEC. **Local** makes the automatic cuts follow the part of the image in sight, and turning it off keeps them. Linear, square root, asinh and logarithmic stretch, and ten colour maps: grey, heat, and Viridis, Inferno, Magma, Plasma, Cividis, Cool, Blues and Coolwarm of matplotlib.
-- Statistics of the plane shown, from all of its pixels, are over the header. Open that pane by the button on the right of the title bar, or by ⌥⌘I.
+- The pane on the right, opened by its button in the title bar or by ⌥⌘I, has an overview over the header: the object, the size and the type of the data, the telescope, filter and exposure, and the centre, field of view, pixel scale and orientation on the sky. Statistics of the plane shown are from all of its pixels.
 - Two-dimensional spectra have an axis of wavelengths along their side, and the wavelength under the pointer, when the header tells them. Spectral lines can be marked over them, and a line cut along the spectrum is plotted by wavelength.
 - Position, value and sky coordinates of the pixel under the pointer, always from the file itself. Undefined pixels are cross-hatched.
 - **Coordinate grid** (⌥⌘G) and arrows to the north and the east (⌥⌘N), by the coordinates in the header with their distortions.
@@ -70,6 +70,7 @@ Spectra have markers of common lines, shifted by a velocity or a redshift, and f
 
 - Any number of rows, read as they are scrolled to. Click a header to sort, and copy the selected rows to paste them in a spreadsheet.
 - Filters in the [syntax of CFITSIO](https://heasarc.gsfc.nasa.gov/docs/software/fitsio/c/c_user/node101.html), such as `MAG < 18 && DEC > 0`. Names with spaces or signs in them go between dollar signs: `$B-V$ > 1`.
+- Statistics of the columns of numbers, for the rows that satisfy the filter, in the pane on the right.
 - Plots of any column against another, with logarithmic and flipped axes. Crowded points are coloured by their density.
 
 Tables of alerts have more for the selected row:

@@ -394,7 +394,17 @@ struct InspectorView: View {
     let model: ViewerModel
 
     var body: some View {
-        if model.current.isConverted { ColumnsView(model: model) } else { HeaderView(model: model) }
+        VStack(spacing: 0) {
+            OverviewView(model: model)
+            Divider()
+            if let image = model.image {
+                StatisticsView(viewer: model, model: image).id(ObjectIdentifier(image))
+                Divider()
+            } else if let table = model.table {
+                ColumnStatisticsView(viewer: model, model: table).id(ObjectIdentifier(table))
+            }
+            if model.current.isConverted { ColumnsView(model: model) } else { HeaderView(model: model) }
+        }
     }
 }
 
@@ -448,10 +458,6 @@ struct HeaderView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if let image = model.image {
-                StatisticsView(viewer: model, model: image).id(ObjectIdentifier(image))
-                Divider()
-            }
             TextField("Search the header", text: $search).textFieldStyle(.roundedBorder).padding(8)
             Table(rows) {
                 TableColumn("Keyword") { Text($0.card.key).fontWeight(.medium).help($0.card.raw) }.width(min: 60, ideal: 80)

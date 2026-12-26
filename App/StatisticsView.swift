@@ -33,7 +33,7 @@ struct StatisticsView: View {
 
     private func table(_ statistics: ImageStatistics) -> some View {
         Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 12, verticalSpacing: 3) {
-            row("Size", "\(model.width) × \(model.height)", statistics.isIncomplete ? "a part is missing" : "")
+            if statistics.isIncomplete { row("Pixels", "\(statistics.count)", "a part is missing") }
             row("Undefined", "\(statistics.undefined)",
                 statistics.undefined > 0 ? String(format: "%.3g%%", 100 * Double(statistics.undefined) / Double(statistics.count + statistics.undefined)) : "")
             if let minimum = statistics.minimum, let maximum = statistics.maximum {

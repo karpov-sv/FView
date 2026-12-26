@@ -32,6 +32,10 @@ final class TableModel {
     private(set) var shownCount: Int
     /// The filter as applied. Empty for none.
     private(set) var filter = ""
+    /// Of the rows that satisfy the filter, by the numbers of the columns, as far as they were asked for.
+    private(set) var statistics: [Int: ColumnStatistics] = [:]
+    /// Counts the filters applied, for the statistics to be asked for again.
+    private(set) var filterCount = 0
     /// The plot under the table, if there is one.
     private(set) var plot: ColumnPlotModel?
     /// Whether it is in a window of its own instead.
@@ -187,6 +191,8 @@ final class TableModel {
             guard problem == nil else { return }
             filter = expression
             passing = new
+            statistics = [:]
+            filterCount += 1
             rearrange()
         }
     }
@@ -201,6 +207,19 @@ final class TableModel {
         wanted = []
         onRearrange?()
         plot?.arrange()
+    }
+
+    // MARK: Statistics
+
+    /// Nothing once it is out of sight.
+    func readStatistics(of column: FITSColumn) async {
+        guard statistics[column.index] == nil else { return }
+        // It may be only passing by
+        try? await Task.sleep(for: .milliseconds(100))
+        guard !Task.isCancelled else { return }
+        let hdu = hdu, passing = passing, asked = filterCount
+        guard let new = try? await reader.read({ try $0.statistics(of: column, in: hdu, rows: passing) }), asked == filterCount else { return }
+        statistics[column.index] = new
     }
 
     // MARK: Plot

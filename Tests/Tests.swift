@@ -544,6 +544,61 @@ final class Tests: XCTestCase {
         XCTAssertTrue(part.isIncomplete && part.count > 0 && part.count < 10_000)
     }
 
+    func testStatisticsOfColumns() throws {
+        let url = try write {
+            self.table($0, [("flux", "E", "", [1.5, .nan, 3.5, 100]), ("n", "J", "", [4, 1, 3, 2])], rows: 4, &$1)
+        }
+        let file = try FITSFile(url: url), hdu = file.hdus[1]
+        guard case .table(_, let columns) = hdu.content else { return XCTFail() }
+        let flux = try file.statistics(of: columns[0], in: hdu)
+        XCTAssertEqual([flux.minimum, flux.maximum], ["1.5", "100.0"])
+        XCTAssertEqual([flux.values.count, flux.values.undefined], [3, 1])
+        XCTAssertEqual([flux.values.median, flux.values.mean], [3.5, 35])
+        let some = try file.statistics(of: columns[0], in: hdu, rows: [true, true, true, false])
+        XCTAssertEqual([some.maximum, "\(some.values.mean)", "\(some.values.undefined)"], ["3.5", "2.5", "1"])
+        let none = try file.statistics(of: columns[1], in: hdu, rows: [false, false, false, false])
+        XCTAssertEqual([none.minimum, none.maximum], ["", ""])
+        XCTAssertEqual(try file.statistics(of: columns[1], in: hdu).maximum, "4")
+        // Too long for floating point
+        let text = directory.appendingPathComponent("ids.csv")
+        try "id,x\n4611686018427387905,1\n4611686018427387903,2\n".write(to: text, atomically: true, encoding: .utf8)
+        let other = try FITSFile(url: text), ids = try XCTUnwrap(other.hdus.last)
+        guard case .table(_, let long) = ids.content else { return XCTFail() }
+        let exact = try other.statistics(of: long[0], in: ids)
+        XCTAssertEqual([exact.minimum, exact.maximum], ["4611686018427387903", "4611686018427387905"])
+    }
+
+    func testOverview() throws {
+        let pixels = [Double](repeating: 1, count: 20_000)
+        let sky = ["CTYPE1  = 'RA---TAN'", "CTYPE2  = 'DEC--TAN'", "CRVAL1  = 150.0", "CRVAL2  = 20.0", "CRPIX1  = 100.5", "CRPIX2  = 50.5", "RADESYS = 'ICRS'"]
+        let url = try write {
+            self.image($0, [], [], ["OBJECT  = 'M 51'", "TELESCOP= 'Big'", "FILTER  = 'N/A'", "DATE-OBS= '2026-01-02T03:04:05'", "EXPTIME = 30.0"], &$1)
+            // The north to the left, and the east down
+            self.image($0, [200, 100], pixels, sky + ["CD1_1   = 0.0", "CD1_2   = -0.001", "CD2_1   = -0.001", "CD2_2   = 0.0", "BUNIT   = 'adu'"], &$1)
+            self.image($0, [200, 100], pixels, sky + ["CDELT1  = 0.001", "CDELT2  = 0.002", "OBJECT  = 'other'"], &$1)
+            self.image($0, [200, 100], pixels, ["CTYPE1  = 'RA---AIT'", "CTYPE2  = 'DEC--AIT'"], &$1)
+            self.image($0, [200, 100], pixels, ["CTYPE1  = 'WAVE'", "CUNIT1  = 'Angstrom'", "CRVAL1  = 4000.0", "CDELT1  = 2.0", "CRPIX1  = 1.0"], &$1)
+        }
+        let file = try FITSFile(url: url)
+        func rows(_ i: Int) -> [String: String] {
+            Dictionary(Overview.rows(of: file.hdus[i], primary: file.hdus[0]).map { ($0.title, $0.value + ($0.note.isEmpty ? "" : " | " + $0.note)) }, uniquingKeysWith: { a, _ in a })
+        }
+        XCTAssertEqual(rows(0), ["Object": "M 51", "Type": "Header only", "Telescope": "Big", "Observed": "2026-01-02 03:04:05", "Exposure": "30 s"])
+        let first = rows(1)
+        XCTAssertEqual(first["Object"], "M 51")
+        XCTAssertEqual([first["Size"], first["Values"]], ["200 × 100", "64-bit floating point | in adu"])
+        XCTAssertEqual(first["Centre"], "10:00:00.00 +20:00:00.0")
+        XCTAssertEqual([first["Field of view"], first["Pixel scale"]], ["12′ × 6′", "3.6″ | in the centre"])
+        XCTAssertEqual([first["North"], first["Projection"], first["System"]], ["90.0° to the left of up", "TAN", "ICRS"])
+        let second = rows(2)
+        XCTAssertEqual(second["Object"], "other")
+        XCTAssertEqual([second["Pixel scale"], second["North"]], ["3.6″ × 7.2″ | in the centre", "up | mirrored"])
+        XCTAssertEqual(rows(3)["Projection"], "AIT | not supported")
+        XCTAssertNil(rows(3)["Centre"])
+        XCTAssertEqual(rows(4)["Wavelength"], "4000 – 4398 Å")
+        XCTAssertEqual(Overview.rows(of: Plot.points(x: [3, .nan, 1], y: [1, 2, 3], xLabel: "Time, d", yLabel: "")).map(\.value), ["3", "1 – 3 d"])
+    }
+
     func testPartOfImage() throws {
         // Two planes, of 0...63 and 64...127
         let url = try write { self.image($0, [8, 8, 2], (0..<128).map(Double.init), [], &$1) }
