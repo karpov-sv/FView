@@ -306,7 +306,7 @@ struct TablePane: View {
                         CutoutsPane(model: model).frame(minHeight: 180, idealHeight: 240, maxHeight: 300)
                     }
                     if let plot = model.plot, !model.isPlotDetached {
-                        ColumnPlotPane(model: plot, isDetached: false) { viewer.togglePlotWindow(of: model) }
+                        ColumnPlotPane(viewer: viewer, model: plot, isDetached: false) { viewer.togglePlotWindow(of: model) }
                             .frame(minHeight: 280, maxHeight: .infinity)
                     }
                 }

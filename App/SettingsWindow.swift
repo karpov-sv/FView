@@ -19,8 +19,9 @@ final class SettingsWindowController: NSWindowController {
             tabs.addTabViewItem(item)
         }
         let settings = AppSettings.shared
-        add("General", "gearshape", 225, GeneralSettings(settings: settings))
-        add("Images", "photo", 390, ImageSettings(settings: settings))
+        add("General", "gearshape", 165, GeneralSettings(settings: settings))
+        add("Images", "photo", 510, ImageSettings(settings: settings))
+        add("Plots", "chart.xyaxis.line", 565, PlotSettings(settings: settings))
         add("Spectral Lines", "waveform.path.ecg", 380, LineSettings(settings: settings))
 
         let window = NSWindow(contentViewController: tabs)
@@ -48,10 +49,6 @@ private struct GeneralSettings: View {
                 Text("Reopen windows when starting")
                 Text("Those that were open when FView was quit")
             }
-            Toggle(isOn: $settings.showsInspector) {
-                Text("Show the header in new windows")
-                Text("With the statistics of images, on the right")
-            }
         }
         .formStyle(.grouped)
     }
@@ -71,12 +68,45 @@ private struct ImageSettings: View {
                 Picker("Stretch", selection: $settings.display.stretch) { StretchChoices() }
                 Picker("Colours", selection: $settings.display.colormap) { ColourChoices() }
                 Toggle("Invert", isOn: $settings.display.isInverted)
+            } footer: {
+                Text("For images not shown yet. Each then has its own").font(.callout).foregroundStyle(.secondary)
             }
             Section {
                 Toggle("Coordinate grid", isOn: $settings.showsGrid)
                 Toggle("North and east arrows", isOn: $settings.showsCompass)
+                Toggle("Panner", isOn: $settings.showsPanner)
+                Toggle("Centre circles on the source", isOn: $settings.centersOnSource)
+                Picker("Blink every", selection: $settings.blinkInterval) { BlinkChoices() }
             } footer: {
-                Text("For files opened from now on").font(.callout).foregroundStyle(.secondary)
+                Text("For windows opened from now on").font(.callout).foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+private struct PlotSettings: View {
+    @Bindable var settings: AppSettings
+
+    var body: some View {
+        Form {
+            Section { Toggle("Grid", isOn: $settings.showsPlotGrid) }
+            Section("Light curves of alerts") {
+                Toggle("Forced photometry", isOn: $settings.showsForced)
+                Toggle("Upper limits", isOn: $settings.showsLimits)
+            }
+            Section("Spectra and light curves of a group") {
+                Toggle("Overplot", isOn: $settings.overplots)
+                Toggle("Normalise", isOn: $settings.normalizes)
+                Toggle("Spread", isOn: $settings.spreads)
+            }
+            Section {
+                Toggle("Overplot", isOn: $settings.overplotsProfiles)
+                Toggle("Normalise", isOn: $settings.normalizesProfiles)
+            } header: {
+                Text("Profiles of images side by side")
+            } footer: {
+                Text("For windows and plots opened from now on").font(.callout).foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)

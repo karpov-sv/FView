@@ -127,6 +127,8 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSTo
     private(set) var documents: [Document]
     private let model: ViewerModel
     private var inspection: NSKeyValueObservation?
+    /// Its size then is not one to remember.
+    private var isFullScreen = false
     var viewer: ViewerModel { model }
 
     /// The document has to have its file already.
@@ -156,12 +158,19 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSTo
                               styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                               backing: .buffered, defer: true)
         window.contentViewController = split
-        window.setContentSize(NSSize(width: 1200, height: 760))
+        // As the last one was left, if it still fits
+        let known = AppSettings.shared.windowSize ?? NSSize(width: 1200, height: 760), most = NSScreen.main?.visibleFrame.size ?? known
+        window.setContentSize(NSSize(width: min(known.width, most.width), height: min(known.height, most.height)))
         window.center()
+        // The widths of the panes, and which are open
+        split.splitView.autosaveName = "Document"
         super.init(window: window)
         shouldCascadeWindows = true
         inspection = inspector.observe(\.isCollapsed, options: .initial) { [weak model] item, _ in
-            MainActor.assumeIsolated { model?.showsInspector = !item.isCollapsed }
+            MainActor.assumeIsolated {
+                model?.showsInspector = !item.isCollapsed
+                AppSettings.shared.showsInspector = !item.isCollapsed
+            }
         }
 
         let toolbar = NSToolbar(identifier: "Document")
@@ -269,6 +278,14 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSTo
         Self.all.insert(self, at: 0)
     }
 
+    func windowDidResize(_ notification: Notification) {
+        guard let window, !isFullScreen else { return }
+        AppSettings.shared.windowSize = window.contentRect(forFrameRect: window.frame).size
+    }
+
+    func windowWillEnterFullScreen(_ notification: Notification) { isFullScreen = true }
+    func windowDidExitFullScreen(_ notification: Notification) { isFullScreen = false }
+
     func windowWillClose(_ notification: Notification) {
         Self.all.removeAll { $0 === self }
         model.isBlinking = false
@@ -315,6 +332,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSTo
     @objc func toggleCompass(_ sender: Any?) { model.showsCompass.toggle() }
 
     @objc func matchImages(_ sender: NSMenuItem) { if let matching = sender.representedObject as? Matching { model.matching = matching } }
+    @objc func shareDisplay(_ sender: Any?) { model.shareDisplay() }
     @objc func toggleOverplotting(_ sender: Any?) { model.isOverplotting.toggle() }
     @objc func toggleTiling(_ sender: Any?) { model.isTiled.toggle() }
     @objc func toggleBlinking(_ sender: Any?) { model.isBlinking.toggle() }
@@ -339,6 +357,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSTo
         if [#selector(toggleBlinking(_:)), #selector(showNextImage(_:)), #selector(showPreviousImage(_:))].contains(item.action) {
             return !model.group.isEmpty
         }
+        if item.action == #selector(shareDisplay(_:)) { return model.image != nil && !model.group.isEmpty }
         if item.action == #selector(toggleTiling(_:)) {
             item.state = model.isTiled ? .on : .off
             return model.image != nil && !model.group.isEmpty

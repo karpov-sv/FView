@@ -43,7 +43,6 @@ final class ViewerModel: Identifiable {
     }
     /// Counts the changes of the selection, for only the last one to have a say.
     @ObservationIgnored private var request = 0
-    @ObservationIgnored private var display = AppSettings.shared.display
     /// Plots in windows of their own by HDU, with the models they are of, for these to stay when another HDU is selected.
     private struct PlotWindow {
         let controller: PlotWindowController
@@ -68,34 +67,23 @@ final class ViewerModel: Identifiable {
     let lineMarks = LineMarks()
     var tool = ImageTool.pan
     var plotTool = PlotTool.zoom
-    /// Of the next line: the last one used.
-    @ObservationIgnored var lineWidth = 1
-    /// Of the next circle: the last one used.
-    @ObservationIgnored var apertureRadius = 20.0
     /// Whether new circles are to be centred on the source.
-    @ObservationIgnored var isCentering = UserDefaults.standard.object(forKey: "centersOnSource") as? Bool ?? true {
-        didSet { UserDefaults.standard.set(isCentering, forKey: "centersOnSource") }
-    }
+    @ObservationIgnored var isCentering = AppSettings.shared.centersOnSource
 
     /// Whether images are turned for the north to be up.
     var isNorthUp = false {
         didSet { if isNorthUp != oldValue { forgetLayouts() } }
     }
+    /// Of the plots.
+    var showsPlotGrid = AppSettings.shared.showsPlotGrid
     /// Of the coordinates on the sky.
     var showsGrid = AppSettings.shared.showsGrid
     /// Where north and east are.
     var showsCompass = AppSettings.shared.showsCompass
-    /// Whether the profiles of all the images side by side are plotted together, and brought to the same level. Remembered for the windows opened later.
-    var isOverplottingProfiles = UserDefaults.standard.object(forKey: "overplotsProfiles") as? Bool ?? true {
-        didSet { UserDefaults.standard.set(isOverplottingProfiles, forKey: "overplotsProfiles") }
-    }
-    var isNormalizingProfiles = UserDefaults.standard.bool(forKey: "normalizesProfiles") {
-        didSet { UserDefaults.standard.set(isNormalizingProfiles, forKey: "normalizesProfiles") }
-    }
-    /// Remembered for the windows opened later.
-    var showsPanner = UserDefaults.standard.object(forKey: "showsPanner") as? Bool ?? true {
-        didSet { UserDefaults.standard.set(showsPanner, forKey: "showsPanner") }
-    }
+    /// Whether the profiles of all the images side by side are plotted together, and brought to the same level.
+    var isOverplottingProfiles = AppSettings.shared.overplotsProfiles
+    var isNormalizingProfiles = AppSettings.shared.normalizesProfiles
+    var showsPanner = AppSettings.shared.showsPanner
 
     // MARK: Groups
 
@@ -139,10 +127,8 @@ final class ViewerModel: Identifiable {
             blinking = isBlinking ? Task { [weak self] in await Self.blink { self } } : nil
         }
     }
-    /// In seconds. Remembered for the windows opened later.
-    var blinkInterval = UserDefaults.standard.object(forKey: "blinkInterval") as? Double ?? 0.5 {
-        didSet { UserDefaults.standard.set(blinkInterval, forKey: "blinkInterval") }
-    }
+    /// In seconds.
+    var blinkInterval = AppSettings.shared.blinkInterval
     @ObservationIgnored private var blinking: Task<Void, Never>?
     /// Whether it is the blinking that changes the selection.
     @ObservationIgnored private var isStepping = false
@@ -151,26 +137,23 @@ final class ViewerModel: Identifiable {
     @ObservationIgnored private var spectra: [HDUReference: SpectrumModel] = [:]
     /// Of the spectra plotted together, whichever is selected.
     @ObservationIgnored private(set) var overplotZoom = PlotZoom()
-    /// Whether the other spectra of the group are plotted too. Remembered for the windows opened later.
-    var isOverplotting = UserDefaults.standard.bool(forKey: "overplotsGroup") {
+    /// Whether the other spectra of the group are plotted too.
+    var isOverplotting = AppSettings.shared.overplots {
         didSet {
             overplotZoom.y = nil
-            UserDefaults.standard.set(isOverplotting, forKey: "overplotsGroup")
             overplot()
         }
     }
-    var isNormalizing = UserDefaults.standard.bool(forKey: "normalizesGroup") {
+    var isNormalizing = AppSettings.shared.normalizes {
         didSet {
             overplotZoom.y = nil
-            UserDefaults.standard.set(isNormalizing, forKey: "normalizesGroup")
             overplot()
         }
     }
 
-    var isSpreading = UserDefaults.standard.bool(forKey: "spreadsGroup") {
+    var isSpreading = AppSettings.shared.spreads {
         didSet {
             overplotZoom.y = nil
-            UserDefaults.standard.set(isSpreading, forKey: "spreadsGroup")
             overplot()
         }
     }
@@ -275,15 +258,15 @@ final class ViewerModel: Identifiable {
         // Asked for twice, or no longer of the same group
         if let known = images[hdu] { return known }
         guard !isPlot, frame === first else { return nil }
-        let image = plotWindows[hdu]?.image ?? ImageModel(hdu: its, primary: file.hdus.first, reader: file.reader, display: self.image?.display ?? display)
+        let image = plotWindows[hdu]?.image ?? ImageModel(hdu: its, primary: file.hdus.first, reader: file.reader, options: file.options(of: its))
         images[hdu] = image
         return image
     }
 
-    /// Shows another image of the group as the present one is shown.
+    /// Shows another image of the group.
     private func replaceImage(by new: ImageModel) {
         if let old = image, old !== new {
-            passDisplay(of: old, to: new)
+            passPlane(of: old, to: new)
             if matching != .off { carryCut(from: old, to: new) }
         }
         spectrum = nil
@@ -291,12 +274,22 @@ final class ViewerModel: Identifiable {
         image = new
     }
 
-    private func passDisplay(of old: ImageModel, to new: ImageModel) {
-        var display = old.display
-        // Cuts set by hand are for one image only
-        if display.interval == nil || new.display.interval == nil { (display.interval, display.isLocal) = (new.display.interval, new.display.isLocal) }
-        if new.display != display { new.display = display }
+    private func passPlane(of old: ImageModel, to new: ImageModel) {
         if matching != .off, new.planeCount == old.planeCount, new.plane != old.plane { new.plane = old.plane }
+    }
+
+    /// Shows the other images of the group with the cuts and the colours of the selected one, for this once: each has its own.
+    func shareDisplay() {
+        guard let image else { return }
+        for hdu in group where hdu != selection {
+            guard let file = files.first(where: { $0.id == hdu.file }) else { continue }
+            if let known = images[hdu] ?? plotWindows[hdu]?.image {
+                known.use(image.display, cuts: image.cuts)
+            } else {
+                let options = file.options(of: file.hdus[hdu.index])
+                (options.display, options.cuts) = (image.display, image.cuts)
+            }
+        }
     }
 
     /// Of a group shown, if it was read already.
@@ -310,10 +303,10 @@ final class ViewerModel: Identifiable {
         updateTiles()
     }
 
-    /// Shows the others as the selected one is shown.
+    /// Goes to the plane of the selected one in the others.
     func updateTiles() {
         guard let image else { return }
-        for hdu in tiles { if let other = images[hdu], other !== image { passDisplay(of: image, to: other) } }
+        for hdu in tiles { if let other = images[hdu], other !== image { passPlane(of: image, to: other) } }
     }
 
     private func carryCut(from old: ImageModel, to new: ImageModel) {
@@ -332,6 +325,8 @@ final class ViewerModel: Identifiable {
             groupCut = shared
         }
         if new.cut != shared.cuts[new.id] { new.cut = shared.cuts[new.id] }
+        // It is the same plot
+        new.options.isProfileLogarithmic = old.options.isProfileLogarithmic
     }
 
     /// Where an image is over the first one by the sky. Nil if it is that one, or cannot be.
@@ -468,8 +463,6 @@ final class ViewerModel: Identifiable {
     }
 
     private func select(after old: HDUReference?) {
-        // Kept for the next image
-        if let image { display = image.display }
         // The data of a spectrum, without going back to its plot
         if showsData {
             spectrum = nil
@@ -529,16 +522,19 @@ final class ViewerModel: Identifiable {
 
     private func show(_ plot: Plot, isSameGroup: Bool) {
         guard let selection else { return }
-        let known = isSameGroup ? spectra : [:], zoom = overplotZoom, range = spreadRange.flatMap { range in spectrum?.plot.converted(range, to: plot) }
+        let before = spectrum, known = isSameGroup ? spectra : [:], zoom = overplotZoom, range = spreadRange.flatMap { range in spectrum?.plot.converted(range, to: plot) }
         // On the axis of the new one, which may be in other units
-        if let before = spectrum?.plot, zoom.x != nil {
+        if let before = before?.plot, zoom.x != nil {
             zoom.x = zoom.x.flatMap { before.converted($0, to: plot) }
             if let full = before.converted(zoom.full, to: plot) { zoom.full = full }
         }
         if !showsData { clear() }
         spectra = known
         if isSameGroup { (overplotZoom, spreadRange) = (zoom, range) }
-        let model = spectra[selection] ?? SpectrumModel(plot, marks: lineMarks)
+        let options = current.options(of: current.hdus[selection.index])
+        // Plotted together, they have the same axes whichever is selected
+        if isSameGroup, isOverplotting, let before { options.isLogarithmic = before.options.isLogarithmic }
+        let model = spectra[selection] ?? SpectrumModel(plot, marks: lineMarks, options: options)
         spectra[selection] = model
         overplot(model)
         spectrum = model
@@ -568,7 +564,7 @@ final class ViewerModel: Identifiable {
     }
 
     private func imageModel(of hdu: FITSHDU, _ reference: HDUReference) -> ImageModel {
-        plotWindows[reference]?.image ?? ImageModel(hdu: hdu, primary: current.hdus.first, reader: current.reader, display: display)
+        plotWindows[reference]?.image ?? ImageModel(hdu: hdu, primary: current.hdus.first, reader: current.reader, options: current.options(of: hdu))
     }
 
     private func openData() {
@@ -603,7 +599,7 @@ final class ViewerModel: Identifiable {
         guard let plot = table.plot else { return }
         table.isPlotDetached = true
         table.onPlotRemoved = { [weak self] in self?.closePlotWindow(of) }
-        let content = ColumnPlotPane(model: plot, isDetached: true) { [weak self, weak table] in
+        let content = ColumnPlotPane(viewer: self, model: plot, isDetached: true) { [weak self, weak table] in
             if let table { self?.togglePlotWindow(of: table) }
         }
         openPlotWindow(of, content, table: table) { [weak table] in

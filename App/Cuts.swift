@@ -94,9 +94,9 @@ enum CutProfile {
 struct ProfilePane: View {
     @Bindable var viewer: ViewerModel
     let model: ImageModel
-    @AppStorage("logarithmicProfile") private var isLogarithmic = false
 
     var body: some View {
+        @Bindable var options = model.options
         VStack(spacing: 0) {
             HStack {
                 Text(description).textSelection(.enabled)
@@ -106,7 +106,7 @@ struct ProfilePane: View {
                     let width = Binding(get: { line.width }, set: { width in
                         var new = line
                         new.width = min(max(width, LineCut.widths.lowerBound), LineCut.widths.upperBound)
-                        viewer.lineWidth = new.width
+                        options.lineWidth = new.width
                         model.cut = .line(new)
                     })
                     Text("Width")
@@ -131,7 +131,7 @@ struct ProfilePane: View {
                             .help(model.cut?.aperture == nil ? "Divide each one by its median" : "Subtract the background of each one, and divide it by its peak")
                     }
                 }
-                Toggle("Log", isOn: $isLogarithmic)
+                Toggle("Log", isOn: $options.isProfileLogarithmic)
                 PlotWindowButton(isDetached: model.isPlotDetached) { viewer.togglePlotWindow(of: model) }
                 Button { model.cut = nil } label: { Image(systemName: "xmark") }
                     .buttonStyle(.borderless)
@@ -142,7 +142,7 @@ struct ProfilePane: View {
             .controlSize(.small)
             .padding(.horizontal, 8)
             .frame(height: 24)
-            PlotPane(data: data, zoom: model.plotZoom, isLogarithmic: isLogarithmic) { model.marked = $0?.index }
+            PlotPane(data: data, zoom: model.plotZoom, isLogarithmic: options.isProfileLogarithmic) { model.marked = $0?.index }
         }
     }
 

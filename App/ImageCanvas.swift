@@ -468,7 +468,7 @@ final class ImageCanvas: MTKView {
         case .new:
             guard hypot(at.x - grabbed.x, at.y - grabbed.y) * pixelScale > 3 else { return }
             let from = inside(grabbed)
-            line = LineCut(from: from, to: end(from), width: viewer.lineWidth)
+            line = LineCut(from: from, to: end(from), width: model.options.lineWidth)
             self.lineDrag = .to
         case .to: if let from = line?.from { line?.to = end(from) }
         case .from: if let to = line?.to { line?.from = end(to) }
@@ -520,7 +520,7 @@ final class ImageCanvas: MTKView {
                                  y: min(max(old.center.y + dy, 0), CGFloat(model.height) - 0.001))
         }
         new.reach = reach(new.radius)
-        viewer.apertureRadius = new.radius
+        model.options.apertureRadius = new.radius
         aperture = new
         placeCuts()
         if model.cut != nil { model.cut = .radial(new) }
@@ -530,7 +530,7 @@ final class ImageCanvas: MTKView {
         guard let drag = circleDrag else { return }
         circleDrag = nil
         if !drag.hasMoved, isInside(drag.start) {
-            aperture = newAperture(at: drag.start, isExact: drag.isExact, radius: viewer.apertureRadius)
+            aperture = newAperture(at: drag.start, isExact: drag.isExact, radius: model.options.apertureRadius)
         }
         if let aperture { model.cut = .radial(aperture) }
         // The model may have it centred already

@@ -104,7 +104,7 @@ struct BlinkBar: View {
                 .help("Tile: show the images of the group side by side (⌘T). With Match on they move together").accessibilityLabel("Tile")
             Spacer(minLength: 0)
             Picker("Every", selection: $viewer.blinkInterval) {
-                ForEach(ViewerModel.blinkIntervals, id: \.self) { Text("\($0.formatted()) s").tag($0) }
+                BlinkChoices()
             }
             .labelsHidden()
             .fixedSize()
@@ -117,6 +117,10 @@ struct BlinkBar: View {
     }
 }
 
+struct BlinkChoices: View {
+    var body: some View { ForEach(ViewerModel.blinkIntervals, id: \.self) { Text("\($0.formatted()) s").tag($0) } }
+}
+
 /// What the images of a group are matched by.
 struct MatchMenu: View {
     @Bindable var viewer: ViewerModel
@@ -127,6 +131,8 @@ struct MatchMenu: View {
                 ForEach(Matching.allCases, id: \.self) { Text($0.title).tag($0) }
             }
             .pickerStyle(.inline)
+            Divider()
+            Button("Use These Cuts and Colours for the Group") { viewer.shareDisplay() }.disabled(viewer.group.isEmpty)
         } label: {
             Label("Match", systemImage: viewer.matching.symbol).labelStyle(.iconOnly)
         }

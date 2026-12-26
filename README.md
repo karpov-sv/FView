@@ -48,7 +48,7 @@ Files opened later join the window that is there, with their HDUs in the list on
 - **Overplot** (⌥⌘B) plots the spectra, or the light curves, of a group together, with the axis of the selected one: wavelengths are converted between units, and between vacuum and air. **Normalise** divides each by its median. **Spread** puts them one above another, in the order of the list, by as much as those in sight need not to cross: shifted, or multiplied on a logarithmic scale.
 - **Blinking** (⌘B) shows the images of a group one after another; ⌘] and ⌘[ go through them by hand. The controls are over the list of the files.
 - **Tiles** (⌘T) show the images of a group side by side. Click one for the controls to be for it. With Match on they move together, and the pointer, the line or the circle of one is seen in all of them, with the values there. Their profiles are plotted together, in the colours by the names of the images; **Normalise** brings them to the same level.
-- **Match** (**View → Match Images**) keeps the images of a group at the same place and zoom: by the sky, turned and scaled as the one shown, or by pixels. It is off at first, each image being seen on its own.
+- **Match** (**View → Match Images**) keeps the images of a group at the same place and zoom: by the sky, turned and scaled as the one shown, or by pixels. It is off at first, each image being seen on its own. Cuts, stretch and colours are those of each image in any case; **View → Use Cuts and Colours for Group** gives those of the selected one to the others.
 - Scroll to move, pinch or ⌘-scroll to zoom, double-click to fit. A panner in the corner shows the whole image.
 - **Line cut**: values along a line, which may be averaged over a width.
 - **Radial profile**: centred on the source, with a Moffat fit. Option-click takes the point as it is.
@@ -85,7 +85,9 @@ Any plot can be moved to a window of its own.
 
 ## Settings
 
-**FView → Settings…** (⌘,) has the cuts, local or not, stretch and colours that images are first shown with, whether they have the coordinate grid and the arrows, a list of your own spectral lines, and whether to reopen the last windows when starting and to show the header in new windows, which are both off by default.
+**FView → Settings…** (⌘,) has what images and plots are first shown with: cuts, stretch and colours, the coordinate grid, the arrows and the panner, how fast to blink, the grid of plots, forced photometry and upper limits, and how spectra and profiles are plotted together. It also has a list of your own spectral lines, and whether to open files in the same window and to reopen the last windows when starting.
+
+What is changed in a window later is for that window only, and cuts, colours, logarithmic scales, and the sizes of lines and circles for that HDU only, for as long as its file is open. The size of the window and its panes are remembered for the next one.
 
 ## Limitations
 

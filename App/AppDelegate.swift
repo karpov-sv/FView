@@ -157,6 +157,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             catalogues,
             .separator(),
             matching,
+            item("Use Cuts and Colours for Group", #selector(DocumentWindowController.shareDisplay(_:))),
             item("Overplot Group", #selector(DocumentWindowController.toggleOverplotting(_:)), "b", [.command, .option]),
             item("Tile Group", #selector(DocumentWindowController.toggleTiling(_:)), "t"),
             item("Blink Group", #selector(DocumentWindowController.toggleBlinking(_:)), "b"),

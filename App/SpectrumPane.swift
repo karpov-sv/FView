@@ -21,6 +21,7 @@ final class SpectrumModel {
     @ObservationIgnored private var compositions: [Bool: Composition] = [:]
     var hovered: PlotPoint?
     let marks: LineMarks
+    let options: HDUOptions
     /// Of the line to fit, with the number of its series.
     private var fitted: (series: Int, range: ClosedRange<Double>)?
     private(set) var fit: LineFit?
@@ -28,8 +29,9 @@ final class SpectrumModel {
         didSet { refit() }
     }
 
-    init(_ plot: Plot, marks: LineMarks) {
+    init(_ plot: Plot, marks: LineMarks, options: HDUOptions) {
         self.plot = plot
+        self.options = options
         self.marks = marks
     }
 
@@ -222,10 +224,10 @@ final class SpectrumModel {
 struct SpectrumPane: View {
     @Bindable var viewer: ViewerModel
     @Bindable var model: SpectrumModel
-    @AppStorage("logarithmicSpectrum") private var isLogarithmic = false
-    @AppStorage("showsPlotGrid") private var showsGrid = true
 
     var body: some View {
+        @Bindable var options = model.options
+        let isLogarithmic = options.isLogarithmic
         VStack(spacing: 0) {
             VStack(spacing: 6) {
                 HStack {
@@ -243,8 +245,8 @@ struct SpectrumPane: View {
                     Spacer(minLength: 0)
                     Toggle("Overplot", isOn: $viewer.isOverplotting).disabled(viewer.group.isEmpty)
                         .help("Plot the others of the group too. They have filled circles in the list on the left: click them to change that")
-                    Toggle("Grid", isOn: $showsGrid)
-                    Toggle("Log", isOn: $isLogarithmic)
+                    Toggle("Grid", isOn: $viewer.showsPlotGrid)
+                    Toggle("Log", isOn: $options.isLogarithmic)
                 }
                 if model.hasLines, model.marks.isShiftable { ShiftControls(marks: model.marks) }
                 if let overplot = model.overplot { OverplotBar(viewer: viewer, overplot: overplot, shifts: model.shifts(isLogarithmic: isLogarithmic)) }
@@ -253,7 +255,7 @@ struct SpectrumPane: View {
             .controlSize(.small)
             .padding(8)
             Divider()
-            PlotPane(data: model.markedData(isLogarithmic: isLogarithmic), zoom: model.overplot == nil ? model.plotZoom : viewer.overplotZoom, isLogarithmic: isLogarithmic, showsGrid: showsGrid, tool: viewer.plotTool,
+            PlotPane(data: model.markedData(isLogarithmic: isLogarithmic), zoom: model.overplot == nil ? model.plotZoom : viewer.overplotZoom, isLogarithmic: isLogarithmic, showsGrid: viewer.showsPlotGrid, tool: viewer.plotTool,
                      onSelect: { model.fit($0) }, onHover: { model.hovered = $0 }, onRange: model.overplot == nil ? nil : { viewer.spread(over: $0) })
             Divider()
             SpectrumReadout(model: model)

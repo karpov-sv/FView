@@ -62,7 +62,7 @@ Spectra and light curves are grouped as images are, by `FITSFile.graphKind`, whi
 
 `LineMarks` has the spectral lines marked and their shift. It belongs to `ViewerModel`, for one-dimensional spectra, images of two-dimensional ones (`ImageModel.spectral`) and cuts through these to have the same.
 
-`AppSettings` has what is chosen in the Settings window. AppKit always saves the windows when quitting (`NSQuitAlwaysKeepsWindows`), and `DocumentController` reopens their documents only if that is chosen there.
+`AppSettings` has what is chosen in the Settings window: the defaults that a `ViewerModel` copies when made, so that changes in a window are for it only. What depends on the data (cuts and colours, logarithmic scales, sizes of lines and circles) is in `HDUOptions`, which `OpenFile` keeps for each HDU, and is not shared even in a group, unless asked for by `ViewerModel.shareDisplay`. By itself only the layout of the windows is remembered. AppKit always saves the windows when quitting (`NSQuitAlwaysKeepsWindows`), and `DocumentController` reopens their documents only if that is chosen there.
 
 `FITSFile.plot` (`FITSKit/Plot.swift`) decides whether an HDU is a spectrum or a light curve, by the names of its columns or the axes of its image; anything else is nil. An image or a table that is a spectrum too becomes an `ImageModel` or a `TableModel` only when the user asks for it.
 

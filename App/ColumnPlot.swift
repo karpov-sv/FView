@@ -30,8 +30,8 @@ final class ColumnPlotModel {
     /// What each series is, for lists.
     private var parts: [FITSFile.ListPlot.Part] = []
     /// Whether to add to them what else there is.
-    var showsForced = true { didSet { if showsForced != oldValue { load() } } }
-    var showsLimits = true { didSet { if showsLimits != oldValue { load() } } }
+    var showsForced = AppSettings.shared.showsForced { didSet { if showsForced != oldValue { load() } } }
+    var showsLimits = AppSettings.shared.showsLimits { didSet { if showsLimits != oldValue { load() } } }
     var hasForced: Bool { isOfLists && FITSColumn.hasForced(x: columns[x], y: columns[y], in: columns) }
     var hasLimits: Bool { isOfLists && columns[y].limits(in: columns) != nil }
     private(set) var bands: [String] = []
@@ -235,10 +235,10 @@ final class ColumnPlotModel {
 }
 
 struct ColumnPlotPane: View {
+    @Bindable var viewer: ViewerModel
     @Bindable var model: ColumnPlotModel
     let isDetached: Bool
     let toggleWindow: () -> Void
-    @AppStorage("showsPlotGrid") private var showsGrid = true
 
     var body: some View {
         VStack(spacing: 0) {
@@ -255,12 +255,12 @@ struct ColumnPlotPane: View {
                 if model.hasForced { Toggle("Forced", isOn: $model.showsForced).toggleStyle(.button).help("Forced photometry, as open circles") }
                 if model.hasLimits { Toggle("Limits", isOn: $model.showsLimits).toggleStyle(.button).help("Limiting magnitudes where there was no detection, as arrows") }
                 Spacer(minLength: 0)
-                Toggle("Grid", isOn: $showsGrid)
+                Toggle("Grid", isOn: $viewer.showsPlotGrid)
                 PlotWindowButton(isDetached: isDetached, action: toggleWindow)
             }
             .controlSize(.small)
             .padding(8)
-            PlotPane(data: model.data, zoom: model.zoom, isLogarithmic: model.isLogarithmicY, showsGrid: showsGrid, tool: model.tool,
+            PlotPane(data: model.data, zoom: model.zoom, isLogarithmic: model.isLogarithmicY, showsGrid: viewer.showsPlotGrid, tool: model.tool,
                      onClick: { model.select($0) }, onHover: { model.hovered = $0 })
             HStack {
                 ColumnReadout(model: model)

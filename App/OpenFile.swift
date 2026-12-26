@@ -2,6 +2,20 @@ import FITSKit
 import Foundation
 import Observation
 
+/// What is chosen for one HDU only. At first as in the Settings window, and then kept while its file is open.
+@MainActor @Observable
+final class HDUOptions {
+    @ObservationIgnored var display = AppSettings.shared.display
+    /// The last ones, to be used again when they do not follow from `display`.
+    @ObservationIgnored var cuts: (low: Double, high: Double)?
+    /// The scale of a spectrum, and of the profiles of an image.
+    var isLogarithmic = false
+    var isProfileLogarithmic = false
+    /// Of the next line and of the next circle: the last ones used.
+    @ObservationIgnored var lineWidth = 1
+    @ObservationIgnored var apertureRadius = 20.0
+}
+
 /// A file that is open, whatever window it is in.
 @MainActor @Observable
 final class OpenFile: Identifiable {
@@ -18,6 +32,7 @@ final class OpenFile: Identifiable {
     @ObservationIgnored private var plots: [Int: Plot?] = [:]
     /// By HDU. Stay when going from one to another.
     @ObservationIgnored private var rowSelections: [Int: RowSelection] = [:]
+    @ObservationIgnored private var options: [Int: HDUOptions] = [:]
     /// The HDU shown last, to come back to.
     @ObservationIgnored var selection: Int?
     /// Whether its HDUs are seen in the list.
@@ -67,6 +82,13 @@ final class OpenFile: Identifiable {
         let selection = RowSelection()
         rowSelections[hdu.index] = selection
         return selection
+    }
+
+    func options(of hdu: FITSHDU) -> HDUOptions {
+        if let known = options[hdu.index] { return known }
+        let new = HDUOptions()
+        options[hdu.index] = new
+        return new
     }
 
     func reference(_ index: Int) -> HDUReference { HDUReference(file: id, index: index) }

@@ -3,7 +3,7 @@ import FITSKit
 import Foundation
 import Observation
 
-/// Choices that stay when going from one image to another.
+/// How the values of an image become colours.
 struct DisplaySettings: Equatable {
     /// Nil when the cuts are set by hand.
     var interval: DisplayInterval? = .zscale
@@ -58,13 +58,17 @@ final class ImageModel {
     let spectral: (axis: SpectralAxis, isHorizontal: Bool, slit: SpectralAxis?)?
     private let bitpix: Int
     let reader: FileReader
+    let options: HDUOptions
 
     var display: DisplaySettings {
         didSet {
+            options.display = display
             if let interval = display.interval, interval != oldValue.interval || display.isLocal != oldValue.isLocal { applyCuts(interval) }
         }
     }
-    private(set) var cuts: (low: Double, high: Double) = (0, 1)
+    private(set) var cuts: (low: Double, high: Double) = (0, 1) {
+        didSet { options.cuts = cuts }
+    }
     private(set) var overview: FITSPlane?
     private(set) var histogram: Histogram?
     private(set) var problem: String?
@@ -124,15 +128,14 @@ final class ImageModel {
     @ObservationIgnored private var isReadingSharedProfile = false
 
     /// - Parameter primary: The first HDU of the file.
-    init(hdu: FITSHDU, primary: FITSHDU?, reader: FileReader, display: DisplaySettings) {
+    init(hdu: FITSHDU, primary: FITSHDU?, reader: FileReader, options: HDUOptions) {
         guard case .image(let axes, let bitpix) = hdu.content else { fatalError("Not an image") }
         self.hdu = hdu
         self.reader = reader
         self.bitpix = bitpix
-        // Cuts set by hand were for another image
-        var display = display
-        if display.interval == nil { display.interval = AppSettings.shared.display.interval }
-        self.display = display
+        self.options = options
+        display = options.display
+        if let known = options.cuts { cuts = known }
         width = axes[0]
         height = axes[1]
         let planes = axes.dropFirst(2).reduce(1, *)
@@ -238,6 +241,12 @@ final class ImageModel {
         new.isLocal = false
         display = new
         cuts = (low, high)
+    }
+
+    /// Takes them from another image, with the cuts if they were set by hand.
+    func use(_ display: DisplaySettings, cuts: (low: Double, high: Double)) {
+        self.display = display
+        if display.interval == nil { self.cuts = cuts }
     }
 
     // MARK: Profile

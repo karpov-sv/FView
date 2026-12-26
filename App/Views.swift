@@ -216,7 +216,6 @@ struct ImagePane: View {
             .padding(.horizontal, 8)
             .frame(height: 24)
         }
-        .onChange(of: model.display) { viewer.updateTiles() }
         .onChange(of: model.plane) { viewer.updateTiles() }
     }
 
