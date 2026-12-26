@@ -491,6 +491,8 @@ final class Tests: XCTestCase {
         XCTAssertEqual(header.string("LONGKEY"), "It's a don't / stop end")
         XCTAssertEqual(header.cards.first { $0.key == "LONGKEY" }?.comment, "first second")
         XCTAssertFalse(header.cards.contains { $0.key == "CONTINUE" })
+        XCTAssertEqual(header.cards.first { $0.key == "LONGKEY" }?.continuations.map { $0.trimmingCharacters(in: .whitespaces) },
+                       ["CONTINUE  'don''t / stop &' / second", "CONTINUE  'end'"])
         XCTAssertEqual(header.string("AFTER"), "R&")
         XCTAssertEqual(header.recordCount, header.cards.count + 2)
     }

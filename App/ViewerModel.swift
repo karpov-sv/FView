@@ -62,7 +62,7 @@ final class ViewerModel: Identifiable {
     /// The view of the image, for the menu commands to act on.
     @ObservationIgnored weak var canvas: ImageCanvas?
 
-    /// Whether the pane on the right is open.
+    /// Whether the inspector is open.
     var showsInspector = false
     let lineMarks = LineMarks()
     var tool = ImageTool.pan

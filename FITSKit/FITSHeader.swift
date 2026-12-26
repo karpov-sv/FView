@@ -4,6 +4,8 @@ import Foundation
 public struct FITSCard: Sendable {
     /// The whole 80 character record.
     public let raw: String
+    /// The CONTINUE records after it, whose text is in the value and the comment too.
+    public let continuations: [String]
     public let key: String
     /// Nil for commentary records, whose text is all in `comment`.
     public let value: String?
@@ -11,6 +13,7 @@ public struct FITSCard: Sendable {
 
     init(_ raw: String) {
         self.raw = raw
+        continuations = []
         // Back to the bytes of the file, never more than the 80 CFITSIO has room for
         var bytes = raw.utf8.count <= 80 ? Array(raw.utf8CString)
             : raw.unicodeScalars.prefix(80).map { CChar(truncatingIfNeeded: $0.value) } + [0]
@@ -33,8 +36,8 @@ public struct FITSCard: Sendable {
         }
     }
 
-    private init(raw: String, key: String, value: String, comment: String) {
-        (self.raw, self.key, self.value, self.comment) = (raw, key, value, comment)
+    private init(raw: String, continuations: [String], key: String, value: String, comment: String) {
+        (self.raw, self.continuations, self.key, self.value, self.comment) = (raw, continuations, key, value, comment)
     }
 
     /// This record with the text of a following CONTINUE one added, if that is what it is.
@@ -55,7 +58,7 @@ public struct FITSCard: Sendable {
         }
         let quoted = end < text.endIndex ? text[...end] : text[...]
         let note = text[quoted.endIndex...].drop { $0 == " " || $0 == "/" }.trimmingCharacters(in: .whitespaces)
-        return FITSCard(raw: raw, key: key, value: value.dropLast() + Self.unquote(String(quoted)),
+        return FITSCard(raw: raw, continuations: continuations + [next.raw], key: key, value: value.dropLast() + Self.unquote(String(quoted)),
                         comment: [comment, note].filter { !$0.isEmpty }.joined(separator: " "))
     }
 

@@ -29,7 +29,7 @@ final class AppSettings {
 
     // MARK: Remembered
 
-    /// Whether the pane on the right was open.
+    /// Whether the inspector was open.
     var showsInspector: Bool {
         didSet { defaults.set(showsInspector, forKey: "showsInspector") }
     }

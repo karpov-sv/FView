@@ -165,7 +165,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             item("Previous in Group", #selector(DocumentWindowController.showPreviousImage(_:)), "["),
             .separator(),
             item("Toggle Sidebar", #selector(NSSplitViewController.toggleSidebar(_:)), "s", [.command, .control]),
-            item("Toggle Header", #selector(NSSplitViewController.toggleInspector(_:)), "i", [.command, .option]),
+            item("Toggle Inspector", #selector(NSSplitViewController.toggleInspector(_:)), "i", [.command, .option]),
+            item("Show Header in Window", #selector(DocumentWindowController.showHeader(_:)), "i", [.command, .shift]),
             item("Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control]),
         ])
         NSApp.windowsMenu = add("Window", [

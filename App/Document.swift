@@ -114,11 +114,12 @@ final class Document: NSDocument {
 
     override func close() {
         OpenFiles.shared.files.removeAll { $0 === file }
+        file.map(HeaderWindowController.close)
         super.close()
     }
 }
 
-/// A window with one or more files: the HDUs on the left, the data in the middle and the header, or the columns, on the right.
+/// A window with one or more files: the HDUs on the left, the data in the middle and the inspector on the right.
 @MainActor
 final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSToolbarDelegate, NSMenuItemValidation {
     /// Those there are, the last used one first.
@@ -332,6 +333,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSTo
     @objc func toggleCompass(_ sender: Any?) { model.showsCompass.toggle() }
 
     @objc func matchImages(_ sender: NSMenuItem) { if let matching = sender.representedObject as? Matching { model.matching = matching } }
+    @objc func showHeader(_ sender: Any?) { if let hdu = model.selected { HeaderWindowController.show(hdu, of: model.current) } }
     @objc func shareDisplay(_ sender: Any?) { model.shareDisplay() }
     @objc func toggleOverplotting(_ sender: Any?) { model.isOverplotting.toggle() }
     @objc func toggleTiling(_ sender: Any?) { model.isTiled.toggle() }
@@ -347,6 +349,10 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSTo
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         if item.action == #selector(closeFile(_:)) { return true }
+        if item.action == #selector(showHeader(_:)) {
+            item.title = model.current.isConverted ? "Show Columns in Window" : "Show Header in Window"
+            return model.selected != nil
+        }
         if item.action == #selector(moveFileToNewWindow(_:)) { return documents.count > 1 }
         if item.action == #selector(removeCatalogue(_:)), model.catalogue == nil { return false }
         if item.action == #selector(matchImages(_:)) {

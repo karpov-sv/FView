@@ -59,6 +59,7 @@
 		63379890E25A79B1FD6E7251 /* zuncompress.c in Sources */ = {isa = PBXBuildFile; fileRef = D54F4FF40B3BB6A34DFE6548 /* zuncompress.c */; };
 		674DA3DFB05FFD90AC31151B /* ImageCanvas.swift in Sources */ = {isa = PBXBuildFile; fileRef = D231F3904144E10661D22309 /* ImageCanvas.swift */; };
 		69F233B7DF1E6A8C20AC7510 /* DecimalStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = F796B0E1E012E2A2ECF3EAEE /* DecimalStyle.swift */; };
+		6B3A85DC27D54337E0683AD2 /* HeaderWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = EEB7E5441F7D707D2E8982A5 /* HeaderWindow.swift */; };
 		71E71D4027673F951E5EFF27 /* SkyGrid.swift in Sources */ = {isa = PBXBuildFile; fileRef = D33C8D5C01A83D976D0A9B88 /* SkyGrid.swift */; };
 		73543F377EFA60A899788617 /* buffers.c in Sources */ = {isa = PBXBuildFile; fileRef = BAA4FA0C15938774099E31A0 /* buffers.c */; };
 		73924AB0FC063C67ABCEBC19 /* LineOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 609929EADEE8DF7D20804CD0 /* LineOverlay.swift */; };
@@ -291,6 +292,7 @@
 		EE26E043DE62E5D5A9CC6977 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		EE432CBA5728D6B0FD4B778D /* edithdu.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = edithdu.c; sourceTree = "<group>"; };
 		EE65DE07CB3278DA4D07B758 /* Catalogue.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Catalogue.swift; sourceTree = "<group>"; };
+		EEB7E5441F7D707D2E8982A5 /* HeaderWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HeaderWindow.swift; sourceTree = "<group>"; };
 		F0A6A3280AEA62067B99F8AE /* Lists.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Lists.swift; sourceTree = "<group>"; };
 		F11DD1B5EE36B30C261476F6 /* Tests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = Tests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		F23D438A9710975A73348C17 /* cfileio.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = cfileio.c; sourceTree = "<group>"; };
@@ -411,6 +413,7 @@
 				65C69310730F5314AF9935FF /* Document.swift */,
 				B3A17F15C5F24391481322FA /* FileDrag.swift */,
 				91ED7970287C66EF7776B075 /* FView.icns */,
+				EEB7E5441F7D707D2E8982A5 /* HeaderWindow.swift */,
 				D231F3904144E10661D22309 /* ImageCanvas.swift */,
 				22C920ED6CE8BA1BB9EF9045 /* ImageModel.swift */,
 				ADBC2AED4925DF48F858A35B /* ImagePicture.swift */,
@@ -695,6 +698,7 @@
 				AC91FA9F413BF6A4650D2053 /* Cuts.swift in Sources */,
 				2C132DC6EB373EFD8DC29DB5 /* Document.swift in Sources */,
 				BC946B379F7712C3EEEEF47E /* FileDrag.swift in Sources */,
+				6B3A85DC27D54337E0683AD2 /* HeaderWindow.swift in Sources */,
 				674DA3DFB05FFD90AC31151B /* ImageCanvas.swift in Sources */,
 				295A0707F0CC9C89C5305100 /* ImageModel.swift in Sources */,
 				19A0470ED18804BCAE33BCB0 /* ImagePicture.swift in Sources */,

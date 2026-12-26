@@ -91,6 +91,8 @@ struct SidebarView: View {
                 if model.groups.isManual(reference) { Button("Group Automatically") { model.resetGroup(reference) } }
                 if isGroupable || model.groups.isManual(reference) { Divider() }
             }
+            Button(file.isConverted ? "Show Columns in Window" : "Show Header in Window") { HeaderWindowController.show(hdu, of: file) }
+            Divider()
             menu(file)
         }
         .tag(reference)
@@ -403,13 +405,13 @@ struct InspectorView: View {
             } else if let table = model.table {
                 ColumnStatisticsView(viewer: model, model: table).id(ObjectIdentifier(table))
             }
-            if model.current.isConverted { ColumnsView(model: model) } else { HeaderView(model: model) }
+            if model.current.isConverted { ColumnsView(hdu: model.selected) } else { HeaderView(hdu: model.selected) }
         }
     }
 }
 
 struct ColumnsView: View {
-    let model: ViewerModel
+    let hdu: FITSHDU?
     @State private var search = ""
 
     private struct Row: Identifiable {
@@ -418,7 +420,7 @@ struct ColumnsView: View {
     }
 
     private var rows: [Row] {
-        guard let hdu = model.selected, case .table(_, let columns) = hdu.content else { return [] }
+        guard let hdu, case .table(_, let columns) = hdu.content else { return [] }
         return columns.map {
             Row(id: $0.index, name: $0.name, type: $0.typeName, unit: $0.unit ?? "", comment: hdu.header.string("TCOMM\($0.index)") ?? "")
         }.filter { row in
@@ -441,8 +443,25 @@ struct ColumnsView: View {
 }
 
 struct HeaderView: View {
-    let model: ViewerModel
+    let hdu: FITSHDU?
     @State private var search = ""
+
+    var body: some View {
+        VStack(spacing: 0) {
+            TextField("Search the header", text: $search).textFieldStyle(.roundedBorder).padding(8)
+            HeaderTable(hdu: hdu, search: search)
+        }
+    }
+}
+
+extension FITSCard {
+    /// Whether it has what is looked for, or nothing is.
+    func contains(_ search: String) -> Bool { search.isEmpty || [key, value ?? "", comment].contains { $0.localizedCaseInsensitiveContains(search) } }
+}
+
+struct HeaderTable: View {
+    let hdu: FITSHDU?
+    let search: String
 
     private struct Row: Identifiable {
         let id: Int
@@ -450,26 +469,20 @@ struct HeaderView: View {
     }
 
     private var rows: [Row] {
-        let cards = model.selected?.header.cards ?? []
-        return cards.enumerated().map { Row(id: $0, card: $1) }.filter { row in
-            search.isEmpty || [row.card.key, row.card.value ?? "", row.card.comment].contains { $0.localizedCaseInsensitiveContains(search) }
-        }
+        (hdu?.header.cards ?? []).enumerated().map { Row(id: $0, card: $1) }.filter { $0.card.contains(search) }
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            TextField("Search the header", text: $search).textFieldStyle(.roundedBorder).padding(8)
-            Table(rows) {
-                TableColumn("Keyword") { Text($0.card.key).fontWeight(.medium).help($0.card.raw) }.width(min: 60, ideal: 80)
-                TableColumn("Value") { row in
-                    // Commentary has no value, and is better seen in the wider column
-                    Text(row.card.value ?? row.card.comment).textSelection(.enabled).help(row.card.value ?? row.card.comment)
-                }.width(min: 80, ideal: 150)
-                TableColumn("Comment") { row in
-                    Text(row.card.value == nil ? "" : row.card.comment).foregroundStyle(.secondary).help(row.card.comment)
-                }
+        Table(rows) {
+            TableColumn("Keyword") { Text($0.card.key).fontWeight(.medium).help($0.card.raw) }.width(min: 60, ideal: 80)
+            TableColumn("Value") { row in
+                // Commentary has no value, and is better seen in the wider column
+                Text(row.card.value ?? row.card.comment).textSelection(.enabled).help(row.card.value ?? row.card.comment)
+            }.width(min: 80, ideal: 150)
+            TableColumn("Comment") { row in
+                Text(row.card.value == nil ? "" : row.card.comment).foregroundStyle(.secondary).help(row.card.comment)
             }
-            .font(.callout.monospaced())
         }
+        .font(.callout.monospaced())
     }
 }

@@ -49,7 +49,7 @@ How an image gets to the screen:
 - Automatic cuts are only of the pixels in the DATASEC of the header (`DataSection`, `FITSPlane.section`), if it fits the image; the histogram and the statistics are of all.
 - Local cuts are of the part in sight (`ImageModel.visible`, told by the canvas), computed once it stops moving from what `FITSFile.readPart` reads: the overview is too coarse for that in large images, averaging the noise away.
 - Statistics (`FITSKit/ImageStatistics.swift`) are read from the file a piece at a time, each a separate job of the `FileReader`, and only while `ViewerModel.showsInspector`. The median is of a sample in larger images. Those of the columns of a table (`ColumnStatistics.swift`) are for the rows that satisfy the filter, and read only for the columns in sight.
-- `Overview` (`FITSKit/Overview.swift`) makes the rows of the overview in the same pane from the header; keywords missing in an extension are looked for in the primary HDU.
+- `Overview` (`FITSKit/Overview.swift`) makes the rows of the overview in the inspector from the header; keywords missing in an extension are looked for in the primary HDU. `HeaderWindowController` shows the header of one HDU in a window of its own, whatever is selected; it is closed with the file.
 - The readout is always from the file, as the pixels on the screen may be averaged.
 
 A plot of a table or of an image profile can move to a window of its own (`PlotWindowController`); `ViewerModel` then keeps the model it is of when another HDU is selected. The zoom is in `PlotZoom`, for it to stay as the view is made anew.
