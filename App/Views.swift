@@ -262,15 +262,25 @@ struct ImagePane: View {
                 .labelStyle(.iconOnly)
                 .labelsHidden()
                 .fixedSize()
-                Picker("Cuts", selection: $model.display.interval) {
-                    CutsChoices()
-                    if model.display.interval == nil { Text("Manual").tag(DisplayInterval?.none) }
+                DisplayMenu(title: "Cuts", symbol: "chart.bar.xaxis", value: (model.display.interval?.title ?? "Manual") + (model.display.isLocal ? ", local" : "")) {
+                    Picker("Cuts", selection: $model.display.interval) {
+                        CutsChoices()
+                        if model.display.interval == nil { Text("Manual").tag(DisplayInterval?.none) }
+                    }
+                    Divider()
+                    Toggle("Local", isOn: Binding(get: { model.display.isLocal }, set: { model.setLocal($0) }))
                 }
-                Toggle("Local", isOn: Binding(get: { model.display.isLocal }, set: { model.setLocal($0) }))
-                    .help("Cuts for the part of the image in sight, following it. Turning this off keeps them")
-                Picker("Stretch", selection: $model.display.stretch) { StretchChoices() }
-                Picker("Colours", selection: $model.display.colormap) { ColourChoices() }
-                Toggle("Invert", isOn: $model.display.isInverted)
+                .help("Cuts: the values shown as the darkest and the brightest. Local ones are for the part of the image in sight, following it. Turning them off keeps them")
+                DisplayMenu(title: "Stretch", symbol: "function", value: model.display.stretch.rawValue.capitalized) {
+                    Picker("Stretch", selection: $model.display.stretch) { StretchChoices() }
+                }
+                .help("Stretch: how the brightness grows between the cuts")
+                DisplayMenu(title: "Colours", symbol: "paintpalette", value: model.display.colormap.rawValue.capitalized + (model.display.isInverted ? ", inverted" : "")) {
+                    Picker("Colours", selection: $model.display.colormap) { ColourChoices() }
+                    Divider()
+                    Toggle("Invert", isOn: $model.display.isInverted)
+                }
+                .help("Colours")
                 if model.sky != nil {
                     Group {
                         Toggle(isOn: $viewer.showsGrid) { Image(systemName: "grid") }
@@ -530,5 +540,25 @@ struct HeaderTable: View {
             }
         }
         .font(.callout.monospaced())
+    }
+}
+
+/// Choices with switches among them, all told by what is written on it.
+private struct DisplayMenu<Content: View>: View {
+    let title, symbol, value: String
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        // By itself it takes all the room there is
+        ViewThatFits(in: .horizontal) {
+            menu.fixedSize()
+            menu
+        }
+    }
+
+    private var menu: some View {
+        Menu { content.pickerStyle(.inline).labelsHidden() } label: { Label(value, systemImage: symbol).labelStyle(.titleAndIcon) }
+            .lineLimit(1)
+            .accessibilityLabel(title).accessibilityValue(value)
     }
 }

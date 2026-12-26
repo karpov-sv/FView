@@ -170,9 +170,17 @@ private struct LineSettings: View {
 
 struct CutsChoices: View {
     var body: some View {
-        Text("Zscale").tag(DisplayInterval?.some(.zscale))
-        Text("99%").tag(DisplayInterval?.some(.percentile))
-        Text("Full").tag(DisplayInterval?.some(.minmax))
+        ForEach(DisplayInterval.allCases, id: \.self) { Text($0.title).tag(DisplayInterval?.some($0)) }
+    }
+}
+
+extension DisplayInterval {
+    var title: String {
+        switch self {
+        case .zscale: "Zscale"
+        case .percentile: "99%"
+        case .minmax: "Full"
+        }
     }
 }
 
