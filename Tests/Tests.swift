@@ -1,4 +1,5 @@
 import CFITSIO
+import SEP
 import XCTest
 @testable import FITSKit
 
@@ -614,6 +615,25 @@ final class Tests: XCTestCase {
         XCTAssertNil(rows(3)["Centre"])
         XCTAssertEqual(rows(4)["Wavelength"], "4000 – 4398 Å")
         XCTAssertEqual(Overview.rows(of: Plot.points(x: [3, .nan, 1], y: [1, 2, 3], xLabel: "Time, d", yLabel: "")).map(\.value), ["3", "1 – 3 d"])
+    }
+
+    func testSEP() {
+        XCTAssertEqual(String(cString: sep_version_string), "1.5.5-dev")
+        // A slope, with a bright strip that is masked
+        let width = 256, height = 128
+        var pixels = (0..<width * height).map { Float($0 % width) + 1000 }, mask = [UInt8](repeating: 0, count: width * height)
+        for y in 0..<height { for x in 0..<10 { pixels[y * width + x] = 50_000; mask[y * width + x] = 1 } }
+        pixels.withUnsafeMutableBytes { pixels in
+            mask.withUnsafeMutableBytes { mask in
+                var image = sep_image(), background: UnsafeMutablePointer<sep_bkg>?
+                (image.data, image.dtype, image.w, image.h) = (pixels.baseAddress.map { UnsafeRawPointer($0) }, SEP_TFLOAT, Int64(width), Int64(height))
+                (image.mask, image.mdtype) = (mask.baseAddress.map { UnsafeRawPointer($0) }, SEP_TBYTE)
+                XCTAssertEqual(sep_background(&image, 32, 32, 1, 1, 0, &background), 0)
+                XCTAssertEqual(sep_bkg_pix(background, 128, 64), 1128, accuracy: 2)
+                XCTAssertEqual(sep_bkg_pix(background, 21, 64), 1021, accuracy: 6)
+                sep_bkg_free(background)
+            }
+        }
     }
 
     func testPartOfImage() throws {

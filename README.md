@@ -2,7 +2,7 @@
 
 A fast native viewer of FITS files for macOS 14 and later: images, spectra, light curves and tables. Tables may also be in VOTable, Parquet, Avro and text files, including alerts of ZTF and Rubin with their light curves and cutouts.
 
-It is written in Swift, with Metal for the images, and needs nothing but the system: [CFITSIO](https://heasarc.gsfc.nasa.gov/docs/software/fitsio/) is built in.
+It is written in Swift, with Metal for the images, and needs nothing but the system: [CFITSIO](https://heasarc.gsfc.nasa.gov/docs/software/fitsio/) is built in, and so is [SEP-X](https://github.com/karpov-sv/sep).
 
 <img src="Screenshots/image.png" alt="Image of M51 with a radial profile of a star">
 
@@ -108,8 +108,8 @@ The Xcode project is made by [XcodeGen](https://github.com/yonaskolb/XcodeGen): 
 xcodebuild -project FView.xcodeproj -scheme FView -derivedDataPath build/DerivedData test
 ```
 
-`FITSKit` has the reading and the mathematics, `App` the interface, and `Vendor/cfitsio` the sources of CFITSIO, with one bug fixed in `getkey.c`, under [their own licence](Vendor/cfitsio/License.txt). `CLAUDE.md` describes the architecture.
+`FITSKit` has the reading and the mathematics, `App` the interface, and `Vendor/cfitsio` the sources of CFITSIO, with one bug fixed in `getkey.c`, under [their own licence](Vendor/cfitsio/License.txt), and `Vendor/sep` those of SEP-X, under [the LGPL](Vendor/sep/README). `CLAUDE.md` describes the architecture.
 
 ## Licence
 
-FView is under the [MIT licence](LICENSE).
+FView is under the [MIT licence](LICENSE). The libraries in `Vendor` have their own.

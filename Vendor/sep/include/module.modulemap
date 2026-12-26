@@ -1,0 +1,5 @@
+module SEP {
+    header "sep.h"
+    link "sep"
+    export *
+}

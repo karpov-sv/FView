@@ -1,0 +1,6 @@
+The C sources of SEP-X 1.5.5-dev (https://github.com/karpov-sv/sep, commit 83f6298), unchanged,
+without its Python part. SEP-X is a fork of SEP, made of the code of Source Extractor.
+
+As a whole it is under the LGPL, version 3 or later (LGPL_LICENSE.txt, which adds to the GPL in
+GPL_LICENSE.txt); overlap.h is under BSD_LICENSE.txt and most of util.c under MIT_LICENSE.txt.
+To use another version of it, replace the files in src and include, and build FView again.

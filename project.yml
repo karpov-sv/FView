@@ -14,7 +14,7 @@ settings:
     CODE_SIGN_STYLE: Manual
     CODE_SIGN_IDENTITY: "-"
     DEVELOPMENT_TEAM: ""
-    SWIFT_INCLUDE_PATHS: $(SRCROOT)/Vendor/cfitsio/include
+    SWIFT_INCLUDE_PATHS: $(SRCROOT)/Vendor/cfitsio/include $(SRCROOT)/Vendor/sep/include
     DEAD_CODE_STRIPPING: YES
     # By path, as with -lz a LIBRARY_PATH set for MacPorts or Homebrew would bring in theirs
     OTHER_LDFLAGS: $(SDKROOT)/usr/lib/libz.tbd
@@ -34,12 +34,24 @@ targets:
       CLANG_ENABLE_OBJC_WEAK: NO
       # _REENTRANT: every document reads its file in a thread of its own.
       GCC_PREPROCESSOR_DEFINITIONS: _REENTRANT HAVE_UNISTD_H HAVE_FTRUNCATE
+  sep:
+    type: library.static
+    platform: macOS
+    sources:
+      - path: Vendor/sep/src
+        excludes: ["*.h"]
+    settings:
+      HEADER_SEARCH_PATHS: $(SRCROOT)/Vendor/sep/include
+      GCC_WARN_INHIBIT_ALL_WARNINGS: YES
+      GCC_OPTIMIZATION_LEVEL: 2
+      CLANG_ENABLE_OBJC_WEAK: NO
   FITSKit:
     type: library.static
     platform: macOS
     sources: [FITSKit]
     dependencies:
       - target: cfitsio
+      - target: sep
   FView:
     type: application
     platform: macOS
