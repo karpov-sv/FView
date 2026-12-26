@@ -29,23 +29,30 @@ extension FITSFile {
     /// - Parameter note: How they were selected, for the history in the header.
     public func save(_ hdu: FITSHDU, rows: [Int]?, to url: URL, as format: TableFormat, note: String? = nil) throws {
         guard case .table(let count, let columns) = hdu.content else { throw FITSError("Not a table") }
-        guard url.resolvingSymlinksInPath().standardizedFileURL != self.url.resolvingSymlinksInPath().standardizedFileURL else {
-            throw FITSError("This is the file that the table is from. Choose another name")
-        }
         try select(hdu)
         // In a damaged file there may be any number of them
         guard let table = fptr?.pointee.Fptr.pointee, count == 0 || table.rowlength > 0 && count <= Int(size / table.rowlength) else {
             throw FITSError("The table is not complete")
         }
-        let rows = rows ?? Array(0..<count), files = FileManager.default
+        let rows = rows ?? Array(0..<count)
+        try replace(url) { new in
+            switch format {
+            case .fits: try saveFITS(hdu, columns, rows, to: new, note: note)
+            case .csv: try saveCSV(hdu, columns, rows, to: new)
+            }
+        }
+    }
+
+    func replace(_ url: URL, _ write: (URL) throws -> Void) throws {
+        guard url.resolvingSymlinksInPath().standardizedFileURL != self.url.resolvingSymlinksInPath().standardizedFileURL else {
+            throw FITSError("This is the file that it is from. Choose another name")
+        }
+        let files = FileManager.default
         // The file there was, if any, stays until the new one is complete
         let folder = try files.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: url, create: true)
         defer { try? files.removeItem(at: folder) }
-        let new = folder.appendingPathComponent("table")
-        switch format {
-        case .fits: try saveFITS(hdu, columns, rows, to: new, note: note)
-        case .csv: try saveCSV(hdu, columns, rows, to: new)
-        }
+        let new = folder.appendingPathComponent("new")
+        try write(new)
         if files.fileExists(atPath: url.path) { _ = try files.replaceItemAt(url, withItemAt: new) } else { try files.moveItem(at: new, to: url) }
     }
 

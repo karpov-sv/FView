@@ -71,6 +71,8 @@ public struct ImageCorrection: Sendable {
     var background: BackgroundMap?
     /// Done last, and only by what reads the pixels, as it needs those around too.
     var smoothing = Smoothing.none
+    /// What was done, for the history in the header of the file saved.
+    private(set) var notes: [String] = []
     /// What seems to be wrong with the dark and with the flat.
     public internal(set) var darkProblem, flatProblem: String?
 
@@ -81,6 +83,20 @@ public struct ImageCorrection: Sendable {
     }
 
     init(x: Range<Int>, y: Range<Int>) { (self.x, self.y) = (x, y) }
+
+    /// To be called once everything is found.
+    fileprivate mutating func describe(_ corrections: Corrections, axes: [Int]) {
+        notes = []
+        if (x, y) != (0..<axes[0], 0..<axes[1]) { notes.append("cropped to [\(x.lowerBound + 1):\(x.upperBound),\(y.lowerBound + 1):\(y.upperBound)]") }
+        if dark != nil, let url = corrections.dark { notes.append("subtracted \(url.lastPathComponent)") }
+        if flat != nil, let url = corrections.flat { notes.append("divided by \(url.lastPathComponent), over its median of \(flatLevel)") }
+        if background != nil { notes.append("subtracted the background found by SEP-X in cells of \(corrections.cell) pixels") }
+        switch smoothing {
+        case .none: break
+        case .gaussian(let sigma): notes.append("smoothed by a Gaussian with the sigma of \(sigma) pixels")
+        case .blocks(let side): notes.append("averaged in squares of \(side) x \(side) pixels, each of them having the mean")
+        }
+    }
 
     /// What the pixel becomes before it is smoothed, and nil for one that is left out.
     func value(_ raw: Double, x column: Int, y row: Int) -> Double? {
@@ -205,9 +221,13 @@ extension FITSFile {
                 correction.flatProblem = "Its filter is \(its), and that of the image \(filter)"
             }
         }
-        guard wanted.subtractsBackground else { return correction }
+        guard wanted.subtractsBackground else {
+            correction.describe(wanted, axes: axes)
+            return correction
+        }
         let cell = max(wanted.cell, Corrections.cells(width: axes[0], height: axes[1])[0])
         correction.background = try background(of: hdu, plane: plane, x: sky.x, y: sky.y, cell: cell, corrected: correction)
+        correction.describe(wanted, axes: axes)
         return correction
     }
 

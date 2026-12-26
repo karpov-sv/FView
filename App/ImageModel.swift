@@ -369,6 +369,14 @@ final class ImageModel {
         try await Task.detached { try ImagePicture.write(image, to: url) }.value
     }
 
+    /// Saves its pixels as they are after the corrections.
+    func saveCorrected(to url: URL) async throws {
+        guard let correction else { return }
+        isSaving = true
+        defer { isSaving = false }
+        try await reader.read { [hdu, plane] in try $0.save(hdu, plane: plane, corrected: correction, to: url) }
+    }
+
     // MARK: Wavelengths
 
     /// Whether spectral lines can be marked on it.

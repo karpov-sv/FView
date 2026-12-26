@@ -755,6 +755,60 @@ final class Tests: XCTestCase {
         XCTAssertThrowsError(try file.correction(chosen, of: hdu, plane: 0))
     }
 
+    func testSavingCorrected() throws {
+        let width = 40, height = 30
+        let values = (0..<width * height * 3).map { Double($0) }, sky = ["CTYPE1  = 'RA---TAN'", "CTYPE2  = 'DEC--TAN'", "CRVAL1  = 150.0", "CRVAL2  = 20.0", "CRPIX1  = 20.5",
+            "CRPIX2  = 15.0", "CD1_1   = -0.001", "CD1_2   = 0.0001", "CD2_1   = 0.0001", "CD2_2   = 0.001", "CTYPE3  = 'WAVE'", "CRVAL3  = 500.0", "CRPIX3  = 1.0", "CDELT3  = 10.0",
+            "DATASEC = '[6:40,3:28]'", "BIASSEC = '[1:5,1:30]'", "LTV1    = 0.0", "DATAMAX = 9.0", "CHECKSUM= 'wrong'", "OBJECT  = 'Something'", "HISTORY before"]
+        let url = try write {
+            self.image($0, [], [], ["OBSERVER= 'Someone'"], &$1)
+            var axes = [width, height, 3], pixels = values.map { UInt16($0) }
+            // Compressed, and unsigned integers, which have BZERO
+            fits_set_compression_type($0, RICE_1, &$1)
+            ffcrim($0, USHORT_IMG, 3, &axes, &$1)
+            for card in sky { ffprec($0, card, &$1) }
+            ffpprui($0, 1, 1, Int64(pixels.count), &pixels, &$1)
+        }
+        let file = try FITSFile(url: url), hdu = file.hdus[1]
+        var chosen = Corrections()
+        chosen.crop = .dataSection
+        let correction = try XCTUnwrap(file.correction(chosen, of: hdu, plane: 1)), saved = directory.appendingPathComponent("saved.fits")
+        try file.save(hdu, plane: 1, corrected: correction, to: saved)
+        let new = try FITSFile(url: saved), image = try XCTUnwrap(new.hdus.last)
+        XCTAssertEqual(new.hdus.count, 2)
+        XCTAssertNil(new.problem)
+        guard case .image(let axes, let bitpix) = image.content else { return XCTFail("Not an image") }
+        XCTAssertEqual(axes, [35, 26, 1])
+        XCTAssertEqual(bitpix, -32)
+        XCTAssertEqual(new.hdus[0].header.string("OBSERVER"), "Someone")
+        XCTAssertEqual(image.header.string("OBJECT"), "Something")
+        for key in ["ZIMAGE", "ZCMPTYPE", "TFORM1", "BZERO", "BSCALE", "CHECKSUM", "DATAMAX", "BIASSEC"] { XCTAssertNil(image.header.string(key), key) }
+        XCTAssertEqual(image.header.string("DATASEC"), "[1:35,1:26]")
+        XCTAssertEqual([image.header.double("CRPIX1"), image.header.double("CRPIX2"), image.header.double("CRPIX3"), image.header.double("LTV1")], [15.5, 13, 0, -5])
+        XCTAssertTrue(image.header.cards.contains { $0.raw.contains("cropped to [6:40,3:28]") })
+        XCTAssertTrue(image.header.cards.contains { $0.raw.hasPrefix("HISTORY before") })
+        let pixels = try new.readPlane(image, maxSize: 100).pixels
+        XCTAssertEqual(pixels, (2..<28).flatMap { y in (5..<40).map { Float(width * height + y * width + $0) } })
+        // The same place on the sky
+        let old = try XCTUnwrap(SkyCoordinates(hdu.header)), its = try XCTUnwrap(SkyCoordinates(image.header))
+        let a = try XCTUnwrap(old.position(x: 30, y: 20)), b = try XCTUnwrap(its.position(x: 25, y: 18))
+        XCTAssertEqual(a.longitude, b.longitude, accuracy: 1e-10)
+        XCTAssertEqual(a.latitude, b.latitude, accuracy: 1e-10)
+
+        // Other corrections, with a long header of the first HDU, and nothing cropped
+        let single = try write("single.fits") { self.image($0, [width, height], Array(values.prefix(width * height)), ["CRPIX1  = 20.5"], &$1) }
+        let plain = try FITSFile(url: single)
+        chosen = Corrections()
+        chosen.smoothing = .blocks(2)
+        let averaged = try XCTUnwrap(plain.correction(chosen, of: plain.hdus[0], plane: 0))
+        try plain.save(plain.hdus[0], plane: 0, corrected: averaged, to: saved)
+        let second = try FITSFile(url: saved)
+        XCTAssertEqual(second.hdus.count, 1)
+        XCTAssertEqual(second.hdus[0].header.double("CRPIX1"), 20.5)
+        XCTAssertEqual(try second.readPixel(second.hdus[0], plane: 0, x: 1, y: 1), 20.5)
+        XCTAssertThrowsError(try plain.save(plain.hdus[0], plane: 0, corrected: averaged, to: single))
+    }
+
     func testSmoothing() throws {
         let width = 90, height = 70
         var values = (0..<width * height).map { 100 + Double($0 * 7919 % 101) }

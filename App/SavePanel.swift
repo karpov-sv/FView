@@ -44,9 +44,10 @@ enum SavePanel {
         let isTiled = !viewer.tiles.isEmpty
         let choices = isTiled ? ["All side by side, with the marks", "The selected one as in the window, with the marks", "The selected one whole" + whole.dropFirst("Whole image".count)]
             : ["As in the window, with the marks", whole]
-        ask("\(plain(name)) image", formats: ["png"], key: "imageFormat", choice: ("Save:", choices), over: window) { url, options in
+        ask("\(plain(name)) image", formats: image.correction == nil ? ["png"] : ["png", "fits"], key: "imageFormat", choice: ("Save:", choices), over: window) { url, options in
             Task {
                 do {
+                    if options.format == "fits" { return try await image.saveCorrected(to: url) }
                     let choice = options.choice - (isTiled ? 1 : 0)
                     try await image.save(to: url) { choice < 0 ? await viewer.tilesPicture() : choice == 0 ? await canvas.picture() : try await ImagePicture.whole(image) }
                 } catch {
@@ -99,6 +100,11 @@ private struct SaveOptions: View {
                 Picker(choice.label, selection: $options.choice) {
                     ForEach(Array(choice.titles.enumerated()), id: \.offset) { Text($0.element).tag($0.offset) }
                 }
+                // There is no choice for the pixels themselves
+                .disabled(formats.contains("png") && options.format == "fits")
+            }
+            if formats.contains("png"), formats.contains("fits") {
+                Text("FITS has the values of the pixels after the corrections, without what is cropped").font(.caption).foregroundStyle(.secondary)
             }
         }
         .pickerStyle(.radioGroup)
