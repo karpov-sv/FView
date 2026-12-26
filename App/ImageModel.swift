@@ -73,6 +73,7 @@ final class ImageModel {
             if plane != oldValue {
                 load()
                 readProfile()
+                readSharedProfile()
             }
         }
     }
@@ -92,6 +93,11 @@ final class ImageModel {
     private(set) var profile: CutProfile?
     /// The point of the profile under the pointer.
     var marked: Int?
+    /// The cut of another image side by side with this one, at the same place here, and the profile along it.
+    var sharedCut: Cut? {
+        didSet { if sharedCut != oldValue { readSharedProfile() } }
+    }
+    private(set) var sharedProfile: CutProfile?
     var unit: String? { hdu.header.string("BUNIT") }
 
     private(set) var readout = ""
@@ -115,6 +121,7 @@ final class ImageModel {
     @ObservationIgnored private var pointer: (x: Double, y: Double)?
     @ObservationIgnored private var isReadingPixel = false
     @ObservationIgnored private var isReadingProfile = false
+    @ObservationIgnored private var isReadingSharedProfile = false
 
     /// - Parameter primary: The first HDU of the file.
     init(hdu: FITSHDU, primary: FITSHDU?, reader: FileReader, display: DisplaySettings) {
@@ -247,21 +254,43 @@ final class ImageModel {
         Task {
             while let wanted = cut {
                 let plane = plane
-                let result = try? await reader.read { [hdu] file -> CutProfile in
-                    switch wanted {
-                    case .line(let line):
-                        let (distances, values) = try file.readProfile(hdu, plane: plane, from: line.from, to: line.to, width: line.width)
-                        return .line(line, distances: distances, values: values)
-                    case .radial(let aperture):
-                        return .radial(aperture, try file.readRadialProfile(hdu, plane: plane, around: aperture.center, radius: aperture.radius,
-                                                                            reach: aperture.isCentering ? aperture.reach : nil))
-                    }
-                }
+                let result = await read(wanted, plane: plane)
                 guard cut != nil else { break }
                 profile = result
                 if cut == wanted, self.plane == plane { break }
             }
             isReadingProfile = false
+        }
+    }
+
+    private func readSharedProfile() {
+        guard sharedCut != nil else {
+            sharedProfile = nil
+            return
+        }
+        guard !isReadingSharedProfile else { return }
+        isReadingSharedProfile = true
+        Task {
+            while let wanted = sharedCut {
+                let plane = plane, result = await read(wanted, plane: plane)
+                guard sharedCut != nil else { break }
+                sharedProfile = result
+                if sharedCut == wanted, self.plane == plane { break }
+            }
+            isReadingSharedProfile = false
+        }
+    }
+
+    private func read(_ cut: Cut, plane: Int) async -> CutProfile? {
+        try? await reader.read { [hdu] file -> CutProfile in
+            switch cut {
+            case .line(let line):
+                let (distances, values) = try file.readProfile(hdu, plane: plane, from: line.from, to: line.to, width: line.width)
+                return .line(line, distances: distances, values: values)
+            case .radial(let aperture):
+                return .radial(aperture, try file.readRadialProfile(hdu, plane: plane, around: aperture.center, radius: aperture.radius,
+                                                                    reach: aperture.isCentering ? aperture.reach : nil))
+            }
         }
     }
 

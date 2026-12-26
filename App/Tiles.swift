@@ -13,14 +13,52 @@ extension ViewerModel {
         return group.count > 1 ? group : []
     }
 
+    /// The usual shape of the images, whichever is selected, for them not to be moved by a click.
+    func aspect(of tiles: [HDUReference]) -> CGFloat {
+        let logs = tiles.compactMap { hdu -> Double? in
+            guard let file = files.first(where: { $0.id == hdu.file }), case .image(let axes, _) = file.hdus[hdu.index].content, axes.count > 1 else { return nil }
+            return log(Double(axes[0]) / Double(axes[1]))
+        }
+        return exp(logs.reduce(0, +) / Double(max(logs.count, 1)))
+    }
+
     /// Whether what is done to one of the images is done to all of them.
     var isTiledTogether: Bool { matching != .off && !tiles.isEmpty }
 
-    /// What is to be drawn over an image: its own cut, or that of the selected one at the same place.
+    /// Whether an image has the cut of the selected one, and not its own.
+    private func isSharing(_ model: ImageModel) -> Bool {
+        guard let image, image !== model, isTiledTogether else { return false }
+        return !image.isPlotDetached && !model.isPlotDetached
+    }
+
+    /// The cut of the selected image at the same place of another one. Nil if that has its own.
+    private func sharedCut(on model: ImageModel) -> Cut? {
+        guard isSharing(model), let image else { return nil }
+        return (image.centeredAperture.map(Cut.radial) ?? image.cut).map { carry($0, from: image, to: model) }
+    }
+
+    /// What is to be drawn over an image.
     func shownCut(on model: ImageModel) -> (line: LineCut?, aperture: Aperture?) {
-        guard let image, image !== model, isTiledTogether, !image.isPlotDetached, !model.isPlotDetached else { return (model.cut?.line, model.centeredAperture) }
-        let cut = (image.centeredAperture.map(Cut.radial) ?? image.cut).map { carry($0, from: image, to: model) }
+        guard isSharing(model) else { return (model.cut?.line, model.centeredAperture) }
+        let cut = sharedCut(on: model)
+        // Around the same source as found in this one
+        if case .radial(var aperture, let profile)? = model.sharedProfile, aperture == cut?.aperture {
+            aperture.center = profile.center
+            return (nil, aperture)
+        }
         return (cut?.line, cut?.aperture)
+    }
+
+    /// What the images side by side are to have profiles of.
+    func profileCut(on model: ImageModel) -> Cut? { isOverplottingProfiles ? sharedCut(on: model) : nil }
+
+    /// Images plotted together with the selected one, itself included, by their places among the tiles.
+    var overplotted: [(name: String, colour: NSColor, model: ImageModel)] {
+        let tiles = tiles
+        guard isOverplottingProfiles, let image, image.cut != nil, isTiledTogether, !image.isPlotDetached else { return [] }
+        return tiles.enumerated().compactMap { i, hdu in
+            known(hdu).flatMap { $0 === image || isSharing($0) ? (name(inGroup: tiles, hdu), Overplot.colour(i), $0) : nil }
+        }
     }
 }
 
@@ -30,9 +68,8 @@ struct TileGrid: View {
     let tiles: [HDUReference]
 
     var body: some View {
-        let extent = viewer.image.map { viewer.layout(of: $0).extent } ?? CGRect(x: 0, y: 0, width: 1, height: 1)
-        let images = tiles.compactMap(viewer.known)
-        TileLayout(aspect: extent.width / extent.height) {
+        let images = tiles.compactMap(viewer.known), cuts = images.map(viewer.profileCut), overplotted = viewer.overplotted
+        TileLayout(aspect: viewer.aspect(of: tiles)) {
             ForEach(tiles, id: \.self) { hdu in
                 let model = viewer.known(hdu), isSelected = model != nil && model === viewer.image
                 ZStack {
@@ -41,7 +78,7 @@ struct TileGrid: View {
                     if model?.isReady != true { ProgressView().controlSize(.small) }
                     if let problem = model?.problem, model?.overview == nil { Text(problem).font(.callout).foregroundStyle(.secondary).padding() }
                 }
-                .overlay(alignment: .topLeading) { TileCaption(viewer: viewer, name: viewer.name(inGroup: tiles, hdu), model: model) }
+                .overlay(alignment: .topLeading) { TileCaption(viewer: viewer, name: viewer.name(inGroup: tiles, hdu), model: model, colour: overplotted.first { $0.model === model }?.colour) }
                 .overlay { if isSelected { Rectangle().strokeBorder(Color.accentColor, lineWidth: 2).allowsHitTesting(false) } }
                 .clipped()
                 .accessibilityElement(children: .contain)
@@ -51,24 +88,30 @@ struct TileGrid: View {
         .background(Color(nsColor: .separatorColor))
         .task(id: tiles) { await viewer.readTiles(tiles) }
         .onChange(of: images.map(\.id) + [viewer.catalogue.map { $0.id }].compactMap { $0 }, initial: true) { viewer.catalogue?.alongside = images }
+        .onChange(of: cuts, initial: true) { for (image, cut) in zip(images, cuts) { image.sharedCut = cut } }
         .onDisappear {
+            for image in images { image.sharedCut = nil }
             viewer.catalogue?.alongside = []
             viewer.pointed = nil
         }
     }
 }
 
-/// The name of an image, and its value at the pointer.
+/// The name of an image, its value at the pointer, and the width of the source in the circle.
 private struct TileCaption: View {
     let viewer: ViewerModel
     let name: String
     let model: ImageModel?
+    /// Of its profile, if it is plotted with the others.
+    let colour: NSColor?
 
     var body: some View {
         HStack(spacing: 6) {
+            if let colour { Circle().fill(Color(nsColor: colour)).frame(width: 7, height: 7) }
             Text(name).lineLimit(1).truncationMode(.middle)
             if let model {
                 if !viewer.isMatched(model) { Text("by pixels").foregroundStyle(.secondary) }
+                if colour != nil, let width = Self.width(of: model) { Text(width).monospacedDigit().lineLimit(1).layoutPriority(1) }
                 if !model.value.isEmpty { Text(model.value).monospacedDigit().lineLimit(1).layoutPriority(1) }
             }
         }
@@ -78,6 +121,12 @@ private struct TileCaption: View {
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 4))
         .padding(6)
         .allowsHitTesting(false)
+    }
+
+    private static func width(of model: ImageModel) -> String? {
+        guard case .radial(_, let profile)? = model.sharedProfile ?? model.profile, let fit = profile.fit else { return nil }
+        // On the sky, if known, for those with other pixels to be compared
+        return "FWHM " + (model.pixelScale(at: profile.center).map { ProfilePane.text(angle: $0 * fit.fwhm) } ?? String(format: "%.2f px", fit.fwhm))
     }
 }
 

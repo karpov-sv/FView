@@ -85,6 +85,13 @@ final class ViewerModel: Identifiable {
     var showsGrid = AppSettings.shared.showsGrid
     /// Where north and east are.
     var showsCompass = AppSettings.shared.showsCompass
+    /// Whether the profiles of all the images side by side are plotted together, and brought to the same level. Remembered for the windows opened later.
+    var isOverplottingProfiles = UserDefaults.standard.object(forKey: "overplotsProfiles") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(isOverplottingProfiles, forKey: "overplotsProfiles") }
+    }
+    var isNormalizingProfiles = UserDefaults.standard.bool(forKey: "normalizesProfiles") {
+        didSet { UserDefaults.standard.set(isNormalizingProfiles, forKey: "normalizesProfiles") }
+    }
     /// Remembered for the windows opened later.
     var showsPanner = UserDefaults.standard.object(forKey: "showsPanner") as? Bool ?? true {
         didSet { UserDefaults.standard.set(showsPanner, forKey: "showsPanner") }
