@@ -91,7 +91,7 @@ struct SidebarView: View {
                 if model.groups.isManual(reference) { Button("Group Automatically") { model.resetGroup(reference) } }
                 if isGroupable || model.groups.isManual(reference) { Divider() }
             }
-            Button(file.isConverted ? "Show Columns in Window" : "Show Header in Window") { HeaderWindowController.show(hdu, of: file) }
+            Button(file.isConverted ? "Show Columns" : "Show Header") { HeaderWindowController.show(hdu, of: file) }
             Divider()
             menu(file)
         }
@@ -432,10 +432,10 @@ struct ColumnsView: View {
         VStack(spacing: 0) {
             TextField("Search the columns", text: $search).textFieldStyle(.roundedBorder).padding(8)
             Table(rows) {
-                TableColumn("Column") { Text($0.name).fontWeight(.medium).textSelection(.enabled).help($0.name) }.width(min: 60, ideal: 100)
+                TableColumn("Column") { Text($0.name).fontWeight(.medium).foregroundStyle(Color(.headerKeyword)).textSelection(.enabled).help($0.name) }.width(min: 60, ideal: 100)
                 TableColumn("Type") { Text($0.type).foregroundStyle(.secondary) }.width(min: 40, ideal: 76)
                 TableColumn("Unit") { Text($0.unit).help($0.unit) }.width(min: 30, ideal: 50)
-                TableColumn("Description") { Text($0.comment).foregroundStyle(.secondary).help($0.comment) }
+                TableColumn("Description") { Text($0.comment).foregroundStyle(Color(.headerComment)).help($0.comment) }
             }
             .font(.callout.monospaced())
         }
@@ -474,13 +474,13 @@ struct HeaderTable: View {
 
     var body: some View {
         Table(rows) {
-            TableColumn("Keyword") { Text($0.card.key).fontWeight(.medium).help($0.card.raw) }.width(min: 60, ideal: 80)
+            TableColumn("Keyword") { Text($0.card.key).fontWeight(.medium).foregroundStyle(Color($0.card.value == nil ? .secondaryLabelColor : .headerKeyword)).help($0.card.raw) }.width(min: 60, ideal: 80)
             TableColumn("Value") { row in
                 // Commentary has no value, and is better seen in the wider column
-                Text(row.card.value ?? row.card.comment).textSelection(.enabled).help(row.card.value ?? row.card.comment)
+                Text(row.card.value ?? row.card.comment).foregroundStyle(Color(row.card.value == nil ? .headerComment : .labelColor)).textSelection(.enabled).help(row.card.value ?? row.card.comment)
             }.width(min: 80, ideal: 150)
             TableColumn("Comment") { row in
-                Text(row.card.value == nil ? "" : row.card.comment).foregroundStyle(.secondary).help(row.card.comment)
+                Text(row.card.value == nil ? "" : row.card.comment).foregroundStyle(Color(.headerComment)).help(row.card.comment)
             }
         }
         .font(.callout.monospaced())

@@ -106,6 +106,7 @@
 		BE724773E651537225ED1614 /* OpenFile.swift in Sources */ = {isa = PBXBuildFile; fileRef = 15EE8897F15138A7993897EA /* OpenFile.swift */; };
 		C1C2E5D4D85894A9DD51DC63 /* drvrnet.c in Sources */ = {isa = PBXBuildFile; fileRef = D453A036C171623E16D539D8 /* drvrnet.c */; };
 		C4A32B9B9841F19BCCC97FC7 /* quantize.c in Sources */ = {isa = PBXBuildFile; fileRef = E908F231E90AEEC28A806F1D /* quantize.c */; };
+		C67127158706AED6C3CC4FEA /* HeaderSyntax.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F75A233614917A2F4F7975D /* HeaderSyntax.swift */; };
 		C6DA991D0EFA80E6EAC6715E /* SavePanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = F5D77E68514BCAF6514E607C /* SavePanel.swift */; };
 		CB6BA74679184A7F4E973352 /* ColumnStatistics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 03522F325ABD0ED9193D7E5B /* ColumnStatistics.swift */; };
 		CC2B5948F96164484C374FC9 /* region.c in Sources */ = {isa = PBXBuildFile; fileRef = 52C3DAE692E210CB00892893 /* region.c */; };
@@ -218,6 +219,7 @@
 		5770EB30256FA617F422137F /* ricecomp.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = ricecomp.c; sourceTree = "<group>"; };
 		583173D1336DB05F6CE88D3A /* zcompress.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = zcompress.c; sourceTree = "<group>"; };
 		5DB4D3E106AC818432FE573E /* AppSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppSettings.swift; sourceTree = "<group>"; };
+		5F75A233614917A2F4F7975D /* HeaderSyntax.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HeaderSyntax.swift; sourceTree = "<group>"; };
 		609929EADEE8DF7D20804CD0 /* LineOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LineOverlay.swift; sourceTree = "<group>"; };
 		61C2781DCD85951A7A7AF477 /* simplerng.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = simplerng.c; sourceTree = "<group>"; };
 		65C69310730F5314AF9935FF /* Document.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Document.swift; sourceTree = "<group>"; };
@@ -360,6 +362,7 @@
 				BA87779F4B898C80268D650C /* FITSHeader.swift */,
 				F91687BA9817DF2CDCD1A867 /* Folder.swift */,
 				78F621A5987153A5FE783379 /* HDUGroups.swift */,
+				5F75A233614917A2F4F7975D /* HeaderSyntax.swift */,
 				0438FC73B2DC277C638CEDBE /* ImageLayout.swift */,
 				FE5A044F27C1A4DC7C623A25 /* ImageScaling.swift */,
 				3313C64357EE55882118830D /* ImageStatistics.swift */,
@@ -808,6 +811,7 @@
 				BA1C36A4BA85FE5DDDECCE3D /* FITSHeader.swift in Sources */,
 				ED9C15401C46D76CA1B700B7 /* Folder.swift in Sources */,
 				B4BF7860A6AEC88B84A07DA0 /* HDUGroups.swift in Sources */,
+				C67127158706AED6C3CC4FEA /* HeaderSyntax.swift in Sources */,
 				29F3F03DF7E2F8C7EA8F30FE /* ImageLayout.swift in Sources */,
 				9E83448A11A7B87131BE3787 /* ImageScaling.swift in Sources */,
 				9C846DB83A458AC65940F63E /* ImageStatistics.swift in Sources */,

@@ -55,33 +55,18 @@ final class HeaderWindowController: NSWindowController, NSWindowDelegate {
     }
 }
 
-/// Either as a table or as the records are in the file. Files of other formats have only their columns.
+/// The records as they are in the file. Files of other formats have only their columns.
 private struct HeaderPane: View {
     let hdu: FITSHDU
     let isConverted: Bool
-    @AppStorage("showsHeaderAsText") private var isText = true
     @State private var search = ""
 
     var body: some View {
         if isConverted { ColumnsView(hdu: hdu) } else {
             VStack(spacing: 0) {
-                HStack {
-                    Picker("Show as", selection: $isText) {
-                        Text("Text").tag(true)
-                        Text("Table").tag(false)
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .fixedSize()
-                    TextField("Search the header", text: $search).textFieldStyle(.roundedBorder)
-                }
-                .padding(8)
+                TextField("Search the header", text: $search).textFieldStyle(.roundedBorder).padding(8)
                 Divider()
-                if isText {
-                    HeaderText(text: hdu.header.cards.filter { $0.contains(search) }.flatMap { [$0.raw] + $0.continuations }.joined(separator: "\n"))
-                } else {
-                    HeaderTable(hdu: hdu, search: search)
-                }
+                HeaderText(text: hdu.header.cards.filter { $0.contains(search) }.flatMap { [$0.raw] + $0.continuations }.joined(separator: "\n"))
             }
         }
     }
@@ -108,7 +93,44 @@ private struct HeaderText: NSViewRepresentable {
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         guard let view = scroll.documentView as? NSTextView, view.string != text else { return }
-        view.string = text
+        view.textStorage?.setAttributedString(Self.coloured(text, font: view.font))
         view.scroll(.zero)
+    }
+
+    private static func coloured(_ text: String, font: NSFont?) -> NSAttributedString {
+        let all = NSMutableAttributedString(string: text, attributes: [.foregroundColor: NSColor.labelColor, .font: font ?? .monospacedSystemFont(ofSize: 12, weight: .regular)])
+        var start = 0
+        for line in text.components(separatedBy: "\n") {
+            for (part, range) in HeaderSyntax.parts(of: line) {
+                var place = NSRange(range, in: line)
+                place.location += start
+                all.addAttribute(.foregroundColor, value: part.color, range: place)
+            }
+            start += line.utf16.count + 1
+        }
+        return all
+    }
+}
+
+extension HeaderSyntax.Part {
+    var color: NSColor {
+        switch self {
+        case .keyword: .headerKeyword
+        case .commentaryKeyword, .sign: .secondaryLabelColor
+        case .value: .labelColor
+        case .comment: .headerComment
+        }
+    }
+}
+
+extension NSColor {
+    static let headerKeyword = shade(light: (0.04, 0.35, 0.80), dark: (0.45, 0.70, 1))
+    static let headerComment = shade(light: (0, 0.44, 0.50), dark: (0.40, 0.80, 0.86))
+
+    private static func shade(light: (CGFloat, CGFloat, CGFloat), dark: (CGFloat, CGFloat, CGFloat)) -> NSColor {
+        NSColor(name: nil) { appearance in
+            let (red, green, blue) = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light
+            return NSColor(srgbRed: red, green: green, blue: blue, alpha: 1)
+        }
     }
 }

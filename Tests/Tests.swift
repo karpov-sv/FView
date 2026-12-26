@@ -483,6 +483,21 @@ final class Tests: XCTestCase {
         XCTAssertEqual(Set(try file.readPlane(file.hdus[0], maxSize: 10, plane: 2).pixels), [2])
     }
 
+    func testHeaderSyntax() {
+        func parts(_ record: String) -> [String] {
+            HeaderSyntax.parts(of: record).map { "\($0.part):" + record[$0.range].trimmingCharacters(in: .whitespaces) }
+        }
+        XCTAssertEqual(parts("NAXIS   =                    2 / number of axes"), ["keyword:NAXIS", "sign:=", "value:2", "comment:/ number of axes"])
+        XCTAssertEqual(parts("BUNIT   = 'it''s m/s' / a 'unit'"), ["keyword:BUNIT", "sign:=", "value:'it''s m/s'", "comment:/ a 'unit'"])
+        XCTAssertEqual(parts("OPEN    = 'a/b"), ["keyword:OPEN", "sign:=", "value:'a/b"])
+        XCTAssertEqual(parts("HIERARCH ESO DET GAIN = 1.5 / gain"), ["keyword:HIERARCH ESO DET GAIN", "sign:=", "value:1.5", "comment:/ gain"])
+        XCTAssertEqual(parts("CONTINUE  'x/y&' / more"), ["keyword:CONTINUE", "value:'x/y&'", "comment:/ more"])
+        XCTAssertEqual(parts("COMMENT = '*** a / b ***'"), ["commentaryKeyword:COMMENT", "comment:= '*** a / b ***'"])
+        XCTAssertEqual(parts("HISTORY made"), ["commentaryKeyword:HISTORY", "comment:made"])
+        XCTAssertEqual(parts("END"), ["commentaryKeyword:END"])
+        XCTAssertEqual(parts(""), [])
+    }
+
     func testLongStrings() throws {
         let url = try write {
             self.image($0, [4, 4], (0..<16).map(Double.init), ["LONGKEY = 'It''s a &' / first", "CONTINUE  'don''t / stop &' / second", "CONTINUE  'end'", "AFTER   = 'R&'", "OTHER   = 1"], &$1)

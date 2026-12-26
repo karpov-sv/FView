@@ -350,7 +350,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSTo
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         if item.action == #selector(closeFile(_:)) { return true }
         if item.action == #selector(showHeader(_:)) {
-            item.title = model.current.isConverted ? "Show Columns in Window" : "Show Header in Window"
+            item.title = model.current.isConverted ? "Show Columns" : "Show Header"
             return model.selected != nil
         }
         if item.action == #selector(moveFileToNewWindow(_:)) { return documents.count > 1 }
