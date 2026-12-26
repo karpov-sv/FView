@@ -8,13 +8,15 @@ public struct HDUReference: Hashable, Sendable {
     public init(file: ObjectIdentifier, index: Int) { (self.file, self.index) = (file, index) }
 }
 
-/// Images of different files that go together, to be compared: found by themselves, or chosen by hand.
+/// Images or graphs of different files that go together, to be compared: found by themselves, or chosen by hand.
 public struct HDUGroups {
     private struct Candidate {
         /// Nothing if it has no name of its own.
         let name: String?
-        /// Among the images of the file.
-        let order: Int
+        /// Of a spectrum or a light curve. Nil for an image.
+        let graph: FITSFile.GraphKind?
+        /// Among the images of the file, or among its graphs.
+        let order: Order
         let width, height, planes: Int
         let sky: SkyCoordinates?
         /// What it covers on the sky: a circle, in degrees.
@@ -23,11 +25,16 @@ public struct HDUGroups {
 
         /// Whether it is of any use to compare them.
         func fits(_ other: Candidate) -> Bool {
+            if graph != nil || other.graph != nil { return graph == other.graph }
             guard planes == other.planes else { return false }
             if width == other.width, height == other.height { return true }
             guard let sky, let otherSky = other.sky, sky.isSameSystem(as: otherSky), let middle, let otherMiddle = other.middle else { return false }
             return SkyCoordinates.separation(middle, otherMiddle) < radius + other.radius
         }
+    }
+
+    private struct Order: Hashable {
+        let isGraph: Bool, number: Int
     }
 
     private struct File {
@@ -46,9 +53,9 @@ public struct HDUGroups {
     // MARK: Files
 
     /// Takes the files as they are now, in their order. A new one joins the groups changed by hand too.
-    public mutating func update(_ new: [(id: ObjectIdentifier, hdus: [FITSHDU])]) {
+    public mutating func update(_ new: [(id: ObjectIdentifier, hdus: [FITSHDU], graphs: [Int: FITSFile.GraphKind])]) {
         let known = Dictionary(uniqueKeysWithValues: files.map { ($0.id, $0) })
-        files = new.map { known[$0.id] ?? File(id: $0.id, images: Self.candidates($0.hdus)) }
+        files = new.map { known[$0.id] ?? File(id: $0.id, images: Self.candidates($0.hdus, $0.graphs)) }
         automatic = found()
         let ids = Set(files.map(\.id))
         manual = manual.map { $0.filter { ids.contains($0.file) } }.filter { !$0.isEmpty }
@@ -60,10 +67,12 @@ public struct HDUGroups {
         }
     }
 
-    private static func candidates(_ hdus: [FITSHDU]) -> [Int: Candidate] {
+    private static func candidates(_ hdus: [FITSHDU], _ graphs: [Int: FITSFile.GraphKind]) -> [Int: Candidate] {
         var result: [Int: Candidate] = [:], times: [String: Int] = [:]
         for hdu in hdus {
-            guard case .image(let axes, _) = hdu.content, axes.count >= 2, hdu.hasData else { continue }
+            let graph = graphs[hdu.index]
+            var axes = [0, 0]
+            if case .image(let its, _) = hdu.content, its.count >= 2, hdu.hasData { axes = its } else if graph == nil { continue }
             var name = hdu.header.string("EXTNAME")?.trimmingCharacters(in: .whitespaces).uppercased()
             if name == "" { name = nil }
             if let given = name {
@@ -71,9 +80,9 @@ public struct HDUGroups {
                 times[versioned, default: 0] += 1
                 name = versioned + " \(times[versioned]!)"
             }
-            let sky = SkyCoordinates(hdu.header), x = Double(axes[0]) / 2 + 0.5, y = Double(axes[1]) / 2 + 0.5
+            let sky = graph == nil ? SkyCoordinates(hdu.header) : nil, x = Double(axes[0]) / 2 + 0.5, y = Double(axes[1]) / 2 + 0.5
             let middle = sky?.position(x: x, y: y), corner = sky?.position(x: 0.5, y: 0.5)
-            result[hdu.index] = Candidate(name: name, order: result.count, width: axes[0], height: axes[1], planes: axes.dropFirst(2).reduce(1, *),
+            result[hdu.index] = Candidate(name: name, graph: graph, order: Order(isGraph: graph != nil, number: result.values.count { ($0.graph != nil) == (graph != nil) }), width: axes[0], height: axes[1], planes: axes.dropFirst(2).reduce(1, *),
                                           sky: sky, middle: middle, radius: middle.flatMap { a in corner.map { SkyCoordinates.separation(a, $0) } } ?? 0)
         }
         return result
@@ -125,12 +134,25 @@ public struct HDUGroups {
 
     // MARK: Groups
 
+    private func candidate(_ hdu: HDUReference) -> Candidate? { files.first { $0.id == hdu.file }?.images[hdu.index] }
+
     /// Whether it may be in a group at all.
-    public func isImage(_ hdu: HDUReference) -> Bool { files.first { $0.id == hdu.file }?.images[hdu.index] != nil }
+    public func contains(_ hdu: HDUReference) -> Bool { candidate(hdu) != nil }
+
+    /// How many may be.
+    public var count: Int { files.reduce(0) { $0 + $1.images.count } }
+
+    /// Whether they may be in the same one: images go with images, and graphs with graphs.
+    public func areAlike(_ a: HDUReference, _ b: HDUReference) -> Bool {
+        guard let a = candidate(a), let b = candidate(b) else { return false }
+        return (a.graph != nil) == (b.graph != nil)
+    }
+
+    public func isGraph(_ hdu: HDUReference) -> Bool { candidate(hdu)?.graph != nil }
 
     /// With itself, in the order of the files.
     public func group(of hdu: HDUReference) -> [HDUReference] {
-        guard isImage(hdu) else { return [] }
+        guard contains(hdu) else { return [] }
         let group: [HDUReference]
         if let chosen = manual.first(where: { $0.contains(hdu) }) { group = chosen } else {
             let taken = Set(manual.joined())
@@ -142,7 +164,7 @@ public struct HDUGroups {
 
     /// Adds an image to the group of another one, or takes it from there.
     public mutating func toggle(_ hdu: HDUReference, inGroupOf other: HDUReference) {
-        guard isImage(hdu), isImage(other) else { return }
+        guard areAlike(hdu, other) else { return }
         var group = group(of: other)
         if group.contains(hdu) { group.removeAll { $0 == hdu } } else { group.append(hdu) }
         manual = manual.filter { !$0.contains(other) }.map { $0.filter { $0 != hdu } } + [group]

@@ -268,7 +268,7 @@ final class Tests: XCTestCase {
         final class Key {}
         var keys: [Key] = []
         /// Images by their names, sizes and right ascensions; the first one is in the primary HDU if it has no name.
-        func file(_ images: [(name: String?, size: Int, ra: Double?)]) throws -> (id: ObjectIdentifier, hdus: [FITSHDU]) {
+        func file(_ images: [(name: String?, size: Int, ra: Double?)]) throws -> (id: ObjectIdentifier, hdus: [FITSHDU], graphs: [Int: FITSFile.GraphKind]) {
             let url = try write(UUID().uuidString) { file, status in
                 if images.first?.name != nil { ffcrim(file, 8, 0, nil, &status) }
                 for image in images {
@@ -280,9 +280,10 @@ final class Tests: XCTestCase {
                 }
             }
             keys.append(Key())
-            return (ObjectIdentifier(keys.last!), try FITSFile(url: url).hdus)
+            let file = try FITSFile(url: url)
+            return (ObjectIdentifier(keys.last!), file.hdus, [:])
         }
-        func ref(_ file: (id: ObjectIdentifier, hdus: [FITSHDU]), _ index: Int) -> HDUReference { HDUReference(file: file.id, index: index) }
+        func ref(_ file: (id: ObjectIdentifier, hdus: [FITSHDU], graphs: [Int: FITSFile.GraphKind]), _ index: Int) -> HDUReference { HDUReference(file: file.id, index: index) }
 
         let a = try file([("SCI", 4, nil), ("ERR", 4, nil), ("DQ", 4, nil)]), b = try file([("SCI", 4, nil), ("dq", 4, nil), ("WHT", 4, nil)]), c = try file([(nil, 4, nil)])
         var groups = HDUGroups()
@@ -320,6 +321,144 @@ final class Tests: XCTestCase {
         groups.update([e, f, g, h])
         XCTAssertEqual(groups.group(of: ref(e, 1)), [ref(e, 1), ref(f, 1)])
         XCTAssertEqual(groups.group(of: ref(h, 1)), [ref(h, 1)])
+    }
+
+    func testGroupsOfSpectra() throws {
+        final class Key {}
+        var keys: [Key] = []
+        func open(_ body: (UnsafeMutablePointer<fitsfile>, inout Int32) -> Void) throws -> (id: ObjectIdentifier, hdus: [FITSHDU], graphs: [Int: FITSFile.GraphKind]) {
+            let file = try FITSFile(url: write(UUID().uuidString, body))
+            keys.append(Key())
+            let graphs = file.hdus.compactMap { hdu in file.graphKind(of: hdu).map { (hdu.index, $0) } }
+            // The guess is right
+            for hdu in file.hdus { XCTAssertEqual(file.graphKind(of: hdu) != nil, file.plot(for: hdu) != nil, "\(hdu.index)") }
+            return (ObjectIdentifier(keys.last!), file.hdus, Dictionary(uniqueKeysWithValues: graphs))
+        }
+        let axis = ["CRVAL1  = 5000.0", "CDELT1  = 2.0", "CUNIT1  = 'Angstrom'"], square = (0..<900).map(Double.init)
+        // An image and a spectrum, a spectrum of other length, rows of a spectrum with its error, and an image alone
+        let a = try open { self.image($0, [30, 30], square, [], &$1); self.image($0, [100], self.flux, axis, &$1) }
+        let b = try open { self.image($0, [50], Array(self.flux[..<50]), axis, &$1) }
+        let c = try open { self.image($0, [100, 3], (0..<100).map { 4000 + Double($0) } + self.flux + self.flux, [], &$1) }
+        let d = try open { self.image($0, [30, 30], square, [], &$1) }
+        func ref(_ file: (id: ObjectIdentifier, hdus: [FITSHDU], graphs: [Int: FITSFile.GraphKind]), _ index: Int) -> HDUReference { HDUReference(file: file.id, index: index) }
+        var groups = HDUGroups()
+        groups.update([a, b, c, d])
+        XCTAssertEqual(groups.count, 5)
+        XCTAssertEqual(groups.group(of: ref(a, 1)), [ref(a, 1), ref(b, 0), ref(c, 0)])
+        XCTAssertEqual(groups.group(of: ref(a, 0)), [ref(a, 0), ref(d, 0)])
+        // Not even by hand
+        groups.toggle(ref(d, 0), inGroupOf: ref(b, 0))
+        XCTAssertEqual(groups.group(of: ref(b, 0)).count, 3)
+        XCTAssertTrue(groups.isGraph(ref(c, 0)))
+        XCTAssertFalse(groups.isGraph(ref(d, 0)))
+    }
+
+    func testPlottingTogether() throws {
+        func plot(_ cards: [String], _ values: [Double]? = nil) throws -> Plot {
+            try XCTUnwrap(self.plot(write(UUID().uuidString) { self.image($0, [100], values ?? self.flux, cards, &$1) }))
+        }
+        let air = try plot(["CRVAL1  = 6500.0", "CDELT1  = 1.0", "CUNIT1  = 'Angstrom'"])
+        let nm = try plot(["CRVAL1  = 655.0", "CDELT1  = 0.1", "CUNIT1  = 'nm'"], flux.map { $0 * 1e-15 })
+        let vacuum = try plot(["CRVAL1  = 6500.0", "CDELT1  = 1.0", "CUNIT1  = 'Angstrom'", "VACUUM  = 1"])
+        let pixels = try plot([])
+        let same = try XCTUnwrap(nm.converted(to: air))
+        XCTAssertEqual(same.series[0].x[10], 6560, accuracy: 1e-9)
+        XCTAssertEqual(same.wavelengthUnit, "Å")
+        XCTAssertEqual(same.xLabel, air.xLabel)
+        XCTAssertEqual(try XCTUnwrap(air.converted(to: nm)).series[0].x[0], 650, accuracy: 1e-9)
+        // Hα is at 6562.79 in the air and at 6564.6 in vacuum
+        let moved = try XCTUnwrap(vacuum.converted(to: air)), back = try XCTUnwrap(moved.converted(to: vacuum))
+        XCTAssertEqual(moved.series[0].x[64], 6564 - 1.813, accuracy: 0.002)
+        XCTAssertFalse(moved.isVacuum)
+        XCTAssertEqual(back.series[0].x[64], 6564, accuracy: 1e-6)
+        XCTAssertNil(pixels.converted(to: air))
+        XCTAssertNotNil(pixels.converted(to: pixels))
+        XCTAssertNil(Plot.points(x: [1], y: [1], xLabel: air.xLabel, yLabel: "").converted(to: air))
+
+        let common = try XCTUnwrap(Plot.commonRange([air, same]))
+        XCTAssertEqual(common.lowerBound, 6550, accuracy: 1e-9)
+        XCTAssertEqual(common.upperBound, 6599, accuracy: 1e-9)
+        XCTAssertNil(Plot.commonRange([air, pixels]))
+        XCTAssertEqual(air.normalization(over: nil).scale, 0.25, accuracy: 1e-9)
+        XCTAssertEqual(same.normalization(over: common).scale * 1e-15, 0.25, accuracy: 1e-9)
+        // Too few of them
+        XCTAssertEqual(air.normalization(over: 6500...6501).scale, 0.25, accuracy: 1e-9)
+        // The same slope, with the points denser at one end
+        let ramp = try plot(["CRVAL1  = 4000.0", "CDELT1  = 40.0", "CUNIT1  = 'Angstrom'"], (0..<100).map { 4 + 0.04 * Double($0) })
+        var dense = ramp
+        dense.series[0].x = (0..<400).map { 4000 + 3960 * pow(Double($0) / 399, 2) }
+        dense.series[0].y = dense.series[0].x.map { $0 / 1000 }
+        XCTAssertEqual(dense.normalization(over: nil).scale, ramp.normalization(over: nil).scale, accuracy: 0.002)
+        let zoom = try XCTUnwrap(vacuum.converted(6500...6600, to: nm)), back2 = try XCTUnwrap(nm.converted(zoom, to: vacuum))
+        XCTAssertEqual(zoom.lowerBound, 649.82, accuracy: 0.001)
+        XCTAssertEqual(back2.upperBound, 6600, accuracy: 1e-6)
+        XCTAssertNil(air.converted(1...2, to: pixels))
+        var magnitudes = air
+        magnitudes.invertedY = true
+        XCTAssertEqual(magnitudes.normalization(over: nil).shift, -4, accuracy: 1e-9)
+    }
+
+    func testSpreading() {
+        let x = (0..<1000).map(Double.init)
+        /// Up to one part of the range where an upper curve goes under a lower one.
+        func crossing(_ curves: [(x: [Double], y: [Double])], _ shifts: [Double]) -> Double {
+            zip(curves.indices, curves.indices.dropFirst()).map { i, j in
+                Double(x.indices.filter { curves[i].y[$0] + shifts[i] <= curves[j].y[$0] + shifts[j] }.count) / Double(x.count)
+            }.max()!
+        }
+        // A steep slope, a wave and strong lines, at different places
+        func curve(_ line: Double, _ level: Double = 0) -> (x: [Double], y: [Double]) { (x, x.map { level + $0 / 100 + 0.3 * sin($0 * 2.1) + 50 * exp(-pow(($0 - line) / 5, 2)) }) }
+        let alike = [curve(200), curve(400), curve(600), curve(800)], shifts = Spreading.shifts(alike)
+        XCTAssertEqual(shifts[3], 0)
+        XCTAssertLessThan(crossing(alike, shifts), 0.05)
+        // Equal, and by the wave and not by the slope or the lines
+        XCTAssertEqual(shifts[0] - shifts[1], shifts[2] - shifts[3], accuracy: 1e-9)
+        XCTAssertLessThan(shifts[2], 4)
+        XCTAssertGreaterThan(shifts[2], 0.5)
+        // Whatever the levels
+        let unlike = [curve(200, -30), curve(400, 100), curve(600)], moved = Spreading.shifts(unlike)
+        XCTAssertLessThan(crossing(unlike, moved), 0.05)
+        XCTAssertLessThan(moved[1], 0)
+        // Around a line it counts
+        XCTAssertGreaterThan(Spreading.shifts([curve(200), curve(500)], over: 490...510)[0], 25)
+        // The same in any units
+        let small = alike.map { (x: $0.x, y: $0.y.map { $0 * 1e-15 }) }
+        XCTAssertEqual(Spreading.shifts(small)[0] * 1e15, shifts[0], accuracy: 1e-6)
+        // Nothing in common, nothing to compare, and constant ones
+        let apart = Spreading.shifts([(x: [0, 1, 2], y: [1, 2, 3]), (x: [10, 11, 12], y: [5, 6, 7])])
+        XCTAssertGreaterThan(1 + apart[0], 6)
+        XCTAssertEqual(Spreading.shifts([(x: [], y: []), (x: [1], y: [.nan])]), [0, 0])
+        XCTAssertEqual(Spreading.shifts([curve(1)]), [0])
+        XCTAssertGreaterThan(Spreading.shifts([(x: x, y: x.map { _ in 0 }), (x: x, y: x.map { _ in 0 })])[0], 0)
+        // Of different brightness, one of them lost in the noise at an end: the same distance is seen between them on a logarithmic scale
+        func faint(_ level: Double, _ noise: Double) -> (x: [Double], y: [Double]) { 
+            (x, x.map { x -> Double in
+                let wave: Double = noise * sin(x * 2.1) * exp(-x / 100)
+                return level * (0.01 + x / 1000 + wave)
+            })
+        }
+        let faints = [faint(1, 0.1), faint(30, 1), faint(1e-3, 0.1)], factors = Spreading.shifts(faints, isLogarithmic: true).map { pow(10, $0) }
+        let seen = zip(faints, factors).map { $0.y[900] * $1 }
+        XCTAssertEqual(seen[0] / seen[1], seen[1] / seen[2], accuracy: 0.05 * seen[0] / seen[1])
+        XCTAssertGreaterThan(seen[1] / seen[2], 1.1)
+        XCTAssertLessThan(seen[1] / seen[2], 10)
+        // Magnitudes grow downwards
+        let magnitudes = Spreading.shifts([curve(200), curve(200, 5)], isInverted: true)
+        XCTAssertGreaterThan(magnitudes[0], -5)
+        XCTAssertLessThan(magnitudes[0], 0)
+
+        // The faintest is in sight too, and its noise is not
+        var noisy = x.map { 1 + $0 / 1000 }
+        for i in stride(from: 0, to: 1000, by: 10) { noisy[i] = -1 }
+        noisy[5] = 1e-7
+        let range = PlotAxis.logarithmicRange(covering: [[1e9, 2e9], noisy])!
+        XCTAssertGreaterThan(range.lowerBound, 0.05)
+        XCTAssertLessThan(range.lowerBound, 1)
+        XCTAssertGreaterThan(range.upperBound, 2e9)
+        XCTAssertLessThan(PlotAxis.logarithmicRange(covering: [[1, 1e9]], top: 100)!.upperBound, 200)
+        XCTAssertNil(PlotAxis.logarithmicRange(covering: [[-1, .nan], []]))
+        XCTAssertEqual(Spreading.rounded(0.0021), 0.0025, accuracy: 1e-12)
+        XCTAssertEqual(Spreading.rounded(9), 10, accuracy: 1e-12)
     }
 
     func testCubeShowsMiddlePlane() throws {

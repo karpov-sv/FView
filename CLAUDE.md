@@ -56,6 +56,8 @@ Crowded points of a table are coloured by their density (`FITSKit/PointDensity.s
 
 `PlotView` knows nothing about what it shows, being used for images and spectra alike. Its axes and the thinning of points are in `FITSKit/PlotAxis.swift`; what it shows for a line or a circle over the image (`ImageModel.cut`) comes from `readProfile` and `readRadialProfile` by way of `ImageModel.profile`. For spectra it also passes on the range selected to fit a line in (`FITSKit/LineFit.swift`). An `Aperture` keeps the point as clicked; the centre found is in the `RadialProfile`.
 
+Spectra and light curves are grouped as images are, by `FITSFile.graphKind`, which tells them by the header only: it has to agree with `plot`. `Overplot` has those of a group to be plotted together, `Plot.converted` puts them on the axis of the selected one, and `SpectrumModel` composes the `PlotData`: its own series come first, then the others, then the fit. `OpenFile` keeps the plots read. `FITSKit/Spreading.swift` finds how far to move them apart, for the range in sight, which `PlotView` tells; the logarithmic scale has a composition of its own, as they are multiplied there.
+
 `LineMarks` has the spectral lines marked and their shift. It belongs to `ViewerModel`, for one-dimensional spectra, images of two-dimensional ones (`ImageModel.spectral`) and cuts through these to have the same.
 
 `AppSettings` has what is chosen in the Settings window. AppKit always saves the windows when quitting (`NSQuitAlwaysKeepsWindows`), and `DocumentController` reopens their documents only if that is chosen there.

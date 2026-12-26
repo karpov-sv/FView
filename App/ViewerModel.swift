@@ -90,7 +90,7 @@ final class ViewerModel: Identifiable {
         didSet { UserDefaults.standard.set(showsPanner, forKey: "showsPanner") }
     }
 
-    // MARK: Groups of images
+    // MARK: Groups
 
     private(set) var groups = HDUGroups()
     /// Those of the group shown so far, for going from one to another to read nothing.
@@ -124,20 +124,92 @@ final class ViewerModel: Identifiable {
     /// Whether it is the blinking that changes the selection.
     @ObservationIgnored private var isStepping = false
 
-    /// Adds an image to the group of the selected one, or takes it from there.
+    /// The spectra of the group shown so far, with the lines fitted in them.
+    @ObservationIgnored private var spectra: [HDUReference: SpectrumModel] = [:]
+    /// Of the spectra plotted together, whichever is selected.
+    @ObservationIgnored private(set) var overplotZoom = PlotZoom()
+    /// Whether the other spectra of the group are plotted too. Remembered for the windows opened later.
+    var isOverplotting = UserDefaults.standard.bool(forKey: "overplotsGroup") {
+        didSet {
+            overplotZoom.y = nil
+            UserDefaults.standard.set(isOverplotting, forKey: "overplotsGroup")
+            overplot()
+        }
+    }
+    var isNormalizing = UserDefaults.standard.bool(forKey: "normalizesGroup") {
+        didSet {
+            overplotZoom.y = nil
+            UserDefaults.standard.set(isNormalizing, forKey: "normalizesGroup")
+            overplot()
+        }
+    }
+
+    var isSpreading = UserDefaults.standard.bool(forKey: "spreadsGroup") {
+        didSet {
+            overplotZoom.y = nil
+            UserDefaults.standard.set(isSpreading, forKey: "spreadsGroup")
+            overplot()
+        }
+    }
+    /// Where the spectra are not to cross. Nil for everywhere.
+    @ObservationIgnored private var spreadRange: ClosedRange<Double>?
+
+    /// Told by the plot, of what is in sight.
+    func spread(over range: ClosedRange<Double>?) {
+        guard range != spreadRange else { return }
+        spreadRange = range
+        if isSpreading { overplot() }
+    }
+
+    private func overplot() { if let spectrum { overplot(spectrum) } }
+
+    /// Those not read yet come later.
+    private func overplot(_ model: SpectrumModel) {
+        let group = isOverplotting ? group : []
+        guard let selection, group.count > 1 else {
+            if model.overplot != nil { model.show(nil) }
+            return
+        }
+        var members: [Overplot.Member] = [], missing: [(OpenFile, FITSHDU)] = []
+        for (i, hdu) in group.enumerated() {
+            guard let file = files.first(where: { $0.id == hdu.file }) else { continue }
+            let its = file.hdus[hdu.index]
+            guard hdu == selection || file.knownPlot(of: its) != nil else {
+                missing.append((file, its))
+                continue
+            }
+            let plot = hdu == selection ? model.plot : file.knownPlot(of: its)?.flatMap { $0.converted(to: model.plot) }
+            members.append(.init(id: hdu, name: name(inGroup: group, hdu), colour: Overplot.colour(i), plot: plot))
+        }
+        model.show(Overplot(members: members, selected: selection, isNormalized: isNormalizing, isSpread: isSpreading, range: spreadRange))
+        guard !missing.isEmpty else { return }
+        Task {
+            await withTaskGroup(of: Void.self) { tasks in for (file, hdu) in missing { tasks.addTask { _ = await file.plot(of: hdu) } } }
+            if spectrum === model { overplot(model) }
+        }
+    }
+
+    /// Adds an image or a spectrum to the group of the selected one, or takes it from there.
     func toggleInGroup(_ hdu: HDUReference) {
         guard let selection else { return }
         groups.toggle(hdu, inGroupOf: selection)
+        overplot()
     }
 
-    func resetGroup(_ hdu: HDUReference) { groups.reset(hdu) }
+    func resetGroup(_ hdu: HDUReference) {
+        groups.reset(hdu)
+        overplot()
+    }
 
-    private func updateGroups() { groups.update(files.map { ($0.id, $0.hdus) }) }
+    private func updateGroups() {
+        groups.update(files.map { ($0.id, $0.hdus, $0.graphs) })
+        overplot()
+    }
 
     /// Without holding the window, which may be closed meanwhile.
     private static func blink(_ viewer: @MainActor () -> ViewerModel?) async {
         // All at once, being of different files
-        if let model = viewer() { for hdu in model.group { Task { _ = await model.image(of: hdu) } } }
+        if let model = viewer() { for hdu in model.group { Task { _ = await model.prepare(hdu) } } }
         var next = ContinuousClock.now
         while let interval = viewer()?.blinkInterval {
             next = max(next + .seconds(interval), .now)
@@ -148,11 +220,10 @@ final class ViewerModel: Identifiable {
                 model.isBlinking = false
                 return
             }
-            // Those that are not images on their own are passed by
+            // Those that cannot be shown as the selected one is are passed by
             for n in 1..<group.count {
                 let hdu = group[(i + n) % group.count]
-                guard let image = await model.image(of: hdu) else { continue }
-                await image.wait()
+                guard await model.prepare(hdu) else { continue }
                 guard !Task.isCancelled, model.selection == selection else { return }
                 model.isStepping = true
                 model.selection = hdu
@@ -162,11 +233,22 @@ final class ViewerModel: Identifiable {
         }
     }
 
+    /// Reads another one of the group, to be shown at once then. Whether it can be.
+    private func prepare(_ hdu: HDUReference) async -> Bool {
+        if spectrum != nil, !showsData {
+            guard let file = files.first(where: { $0.id == hdu.file }) else { return false }
+            return await file.plot(of: file.hdus[hdu.index]) != nil
+        }
+        guard let image = await image(of: hdu) else { return false }
+        await image.wait()
+        return true
+    }
+
     /// Of the group shown, being read if it was not shown yet. Nil for what is seen as a spectrum.
     private func image(of hdu: HDUReference) async -> ImageModel? {
         if let known = images[hdu] { return known }
         guard let file = files.first(where: { $0.id == hdu.file }), file.hdus[hdu.index].isImage, let first = frame else { return nil }
-        let its = file.hdus[hdu.index], isPlot = (try? await file.reader.read { $0.plot(for: its) != nil }) ?? false
+        let its = file.hdus[hdu.index], isPlot = await file.plot(of: its) != nil
         // Asked for twice, or no longer of the same group
         if let known = images[hdu] { return known }
         guard !isPlot, frame === first else { return nil }
@@ -229,6 +311,9 @@ final class ViewerModel: Identifiable {
 
     private func leaveGroup() {
         images = [:]
+        spectra = [:]
+        overplotZoom = PlotZoom()
+        spreadRange = nil
         frame = nil
         groupView = nil
         forgetLayouts()
@@ -325,7 +410,7 @@ final class ViewerModel: Identifiable {
         var found = first
         for hdu in file.hdus[first...] where hdu.hasData {
             let isShown: Bool
-            if hdu.isImage { isShown = true } else { isShown = (try? await file.reader.read { $0.plot(for: hdu) != nil }) ?? false }
+            if hdu.isImage { isShown = true } else { isShown = await file.plot(of: hdu) != nil }
             if isShown {
                 found = hdu.index
                 break
@@ -357,7 +442,13 @@ final class ViewerModel: Identifiable {
             replaceImage(by: known)
             return
         }
-        let asked = expect()
+        let isSameGroup = old.map(groups.group(of: selection).contains) ?? false
+        if let plot = current.knownPlot(of: hdu) ?? nil {
+            isLoading = false
+            show(plot, isSameGroup: isSameGroup)
+            return
+        }
+        let asked = expect(), file = current
         Task {
             if isGrouped, let new = await image(of: selection) {
                 await new.wait()
@@ -366,8 +457,7 @@ final class ViewerModel: Identifiable {
                 replaceImage(by: new)
                 return
             }
-            // For images it takes the header only to tell that they are no spectra
-            let plot = try? await current.reader.read { $0.plot(for: hdu) }
+            let plot = await file.plot(of: hdu)
             guard asked == request else { return }
             if plot == nil, !showsData, hdu.isImage, image != nil || spectrum != nil || table != nil {
                 let new = imageModel(of: hdu, selection)
@@ -380,10 +470,31 @@ final class ViewerModel: Identifiable {
                 }
             }
             isLoading = false
-            // The data may have been asked for meanwhile
-            if !showsData { clear() }
-            if let plot { spectrum = SpectrumModel(plot, marks: lineMarks) } else { openData() }
+            if let plot {
+                show(plot, isSameGroup: isSameGroup)
+            } else {
+                // The data may have been asked for meanwhile
+                if !showsData { clear() }
+                openData()
+            }
         }
+    }
+
+    private func show(_ plot: Plot, isSameGroup: Bool) {
+        guard let selection else { return }
+        let known = isSameGroup ? spectra : [:], zoom = overplotZoom, range = spreadRange.flatMap { range in spectrum?.plot.converted(range, to: plot) }
+        // On the axis of the new one, which may be in other units
+        if let before = spectrum?.plot, zoom.x != nil {
+            zoom.x = zoom.x.flatMap { before.converted($0, to: plot) }
+            if let full = before.converted(zoom.full, to: plot) { zoom.full = full }
+        }
+        if !showsData { clear() }
+        spectra = known
+        if isSameGroup { (overplotZoom, spreadRange) = (zoom, range) }
+        let model = spectra[selection] ?? SpectrumModel(plot, marks: lineMarks)
+        spectra[selection] = model
+        overplot(model)
+        spectrum = model
     }
 
     /// What was shown stays until there is something else, unless that takes long: going from one to another is not to flicker.

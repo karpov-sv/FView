@@ -15,13 +15,13 @@ struct SidebarView: View {
             ForEach(Array(model.files.enumerated()), id: \.element.id) { number, file in
                 Group {
                     if !isAlone, file.listed.count == 1, let hdu = file.listed.first {
-                        row(hdu, of: file, title: model.title(of: file), group).padding(.leading, 16).overlay(alignment: .top) { dropLine(number) }
+                        row(hdu, of: file, title: model.title(of: file), isFile: true, group).padding(.leading, 16).overlay(alignment: .top) { dropLine(number) }
                     } else {
                         // Not a DisclosureGroup, which adds its rows too late for the selected one to be highlighted
                         if !isAlone { FileRow(file: file, model: model, title: model.title(of: file)).contextMenu { menu(file) }.overlay(alignment: .top) { dropLine(number) } }
                         if isAlone || file.isExpanded {
                             ForEach(file.listed, id: \.index) { hdu in
-                                row(hdu, of: file, title: file.title(of: hdu), group).padding(.leading, isAlone ? 0 : 18)
+                                row(hdu, of: file, title: file.title(of: hdu), group).padding(.leading, isAlone ? 0 : 24)
                                     .overlay(alignment: .top) { if isAlone, hdu.index == file.listed.first?.index { dropLine(number) } }
                             }
                         }
@@ -72,21 +72,21 @@ struct SidebarView: View {
         Button("Close File") { model.close?(file) }
     }
 
-    private func row(_ hdu: FITSHDU, of file: OpenFile, title: String, _ group: Set<HDUReference>) -> some View {
-        let reference = file.reference(hdu.index), isImage = hdu.isImage && model.image != nil
-        let isGroupable = isImage && (reference != model.selection || !group.isEmpty)
+    private func row(_ hdu: FITSHDU, of file: OpenFile, title: String, isFile: Bool = false, _ group: Set<HDUReference>) -> some View {
+        let reference = file.reference(hdu.index), isCandidate = model.groups.contains(reference), isGraph = model.groups.isGraph(reference)
+        let isAlike = isCandidate && model.selection.map { model.groups.areAlike($0, reference) } ?? false, isGroupable = isAlike && (reference != model.selection || !group.isEmpty)
         return HStack(spacing: 4) {
-            label(hdu, of: file, title: title)
+            label(hdu, of: file, title: title, isFile: isFile)
             // Always has its place, for the name not to be shortened in another way when selected
-            if hdu.isImage {
-                GroupMark(isIn: group.contains(reference)) { model.toggleInGroup(reference) }
+            if isCandidate {
+                GroupMark(isIn: group.contains(reference), kind: isGraph ? "Spectrum" : "Image") { model.toggleInGroup(reference) }
                     .opacity(isGroupable ? 1 : 0).disabled(!isGroupable)
             }
         }
         .contextMenu {
-            if isImage {
+            if isAlike {
                 if isGroupable {
-                    Button(group.contains(reference) ? "Remove from Group" : "Group with the Selected Image") { model.toggleInGroup(reference) }
+                    Button(group.contains(reference) ? "Remove from Group" : "Group with the Selected \(isGraph ? "Spectrum" : "Image")") { model.toggleInGroup(reference) }
                 }
                 if model.groups.isManual(reference) { Button("Group Automatically") { model.resetGroup(reference) } }
                 if isGroupable || model.groups.isManual(reference) { Divider() }
@@ -96,10 +96,11 @@ struct SidebarView: View {
         .tag(reference)
     }
 
-    private func label(_ hdu: FITSHDU, of file: OpenFile, title: String) -> some View {
+    private func label(_ hdu: FITSHDU, of file: OpenFile, title: String, isFile: Bool) -> some View {
         Label {
             VStack(alignment: .leading) {
-                Text(title).lineLimit(1).truncationMode(.middle)
+                // As the names of the files with more HDUs, for all of them to stand out
+                Text(title).fontWeight(isFile ? .semibold : .regular).lineLimit(1).truncationMode(.middle)
                 Text(hdu.summary).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
         } icon: {
@@ -111,9 +112,10 @@ struct SidebarView: View {
     }
 }
 
-/// Whether an image is in the group of the selected one. Those that are not have it under the pointer only.
+/// Whether an image or a spectrum is in the group of the selected one. Those that are not have it under the pointer only.
 private struct GroupMark: View {
     let isIn: Bool
+    let kind: String
     let action: () -> Void
     @State private var isOver = false
 
@@ -124,8 +126,8 @@ private struct GroupMark: View {
         }
         .buttonStyle(.plain)
         .onHover { isOver = $0 }
-        .help(isIn ? "In the group of the selected image. Click to remove it" : "Click to group it with the selected image")
-        .accessibilityLabel(isIn ? "Remove from Group" : "Group with the Selected Image")
+        .help(isIn ? "In the group of the selected \(kind.lowercased()). Click to remove it" : "Click to group it with the selected \(kind.lowercased())")
+        .accessibilityLabel(isIn ? "Remove from Group" : "Group with the Selected \(kind)")
     }
 }
 
@@ -146,7 +148,7 @@ private struct FileRow: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(file.isExpanded ? "Collapse" : "Expand")
-            Label(title, systemImage: "doc").lineLimit(1).truncationMode(.middle)
+            Label(title, systemImage: "doc").fontWeight(.semibold).lineLimit(1).truncationMode(.middle)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .overlay { FileHandle(file: file, model: model) }
         }
@@ -160,7 +162,7 @@ struct ContentView: View {
 
     var body: some View {
         if let spectrum = model.spectrum, !model.showsData {
-            SpectrumPane(viewer: model, model: spectrum).id(ObjectIdentifier(spectrum))
+            SpectrumPane(viewer: model, model: spectrum)
         } else if let image = model.image {
             // The same view for all the images, for them to be blinked
             ImagePane(viewer: model, model: image)

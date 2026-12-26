@@ -13,7 +13,7 @@ public struct SpectralLines: Sendable {
     public var isSky: Bool { name == "Sky" }
 
     /// Units of wavelength, for one Angstrom.
-    private static let units = ["Å": 1, "nm": 0.1, "µm": 1e-4, "m": 1e-10]
+    static let units = ["Å": 1, "nm": 0.1, "µm": 1e-4, "m": 1e-10]
 
     /// The lines in a given unit, at a redshift. Nil if the unit is not one of wavelength.
     public func positions(unit: String, isVacuum: Bool, redshift: Double) -> [(label: String, position: Double)]? {
@@ -28,6 +28,14 @@ public struct SpectralLines: Sendable {
         guard air >= 2000 else { return air }
         let s = 1e8 / (air * air)
         return air * (1 + 0.00008336624212083 + 0.02408926869968 / (130.1065924522 - s) + 0.0001599740894897 / (38.92568793293 - s))
+    }
+
+    static func air(_ vacuum: Double) -> Double {
+        guard vacuum >= Self.vacuum(2000) else { return vacuum }
+        // The ratio hardly changes on the way
+        var air = vacuum
+        for _ in 0..<3 { air = vacuum / (Self.vacuum(max(air, 2000)) / max(air, 2000)) }
+        return air
     }
 
     public static let all = [

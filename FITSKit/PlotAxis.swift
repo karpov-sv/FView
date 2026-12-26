@@ -40,6 +40,25 @@ public struct PlotAxis {
         self.init((low - margin)...(high + margin))
     }
 
+    /// A logarithmic range for each of the curves to be seen, however far they are from each other. Nil if nothing in them is positive.
+    ///
+    /// - Parameter top: Where the values are not worth showing any more.
+    public static func logarithmicRange(covering curves: [[Double]], top: Double? = nil) -> ClosedRange<Double>? {
+        var low = Double.infinity, high = 0.0
+        for curve in curves {
+            let values = curve.filter(\.isFinite), positive = values.filter { $0 > 0 }.sorted()
+            guard let least = positive.first, var most = positive.last else { continue }
+            if let top, top > least { most = min(most, top) }
+            // Noise around zero has values as small as one likes: by most of them then, and not by the least
+            let isNoisy = positive.count >= 20 && values.count - positive.count > values.count / 100
+            low = min(low, max(isNoisy ? max(least, positive[positive.count / 10] / 3) : least, most * 1e-6))
+            high = max(high, most)
+        }
+        guard high > 0 else { return nil }
+        let margin = pow(max(high / low, 1.1), 0.05)
+        return (low / margin)...(high * margin)
+    }
+
     /// Where a value is along the axis, from 0 to 1 inside of the range. NaN if it has no place on it.
     public func position(_ value: Double) -> Double {
         guard isLogarithmic else { return (value - range.lowerBound) / (range.upperBound - range.lowerBound) }

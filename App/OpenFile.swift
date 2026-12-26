@@ -12,6 +12,10 @@ final class OpenFile: Identifiable {
     let isConverted: Bool
     let problem: String?
     let reader: FileReader
+    /// Those that are likely to be plotted, by HDU.
+    let graphs: [Int: FITSFile.GraphKind]
+    /// Read so far, and nil for what cannot be plotted.
+    @ObservationIgnored private var plots: [Int: Plot?] = [:]
     /// By HDU. Stay when going from one to another.
     @ObservationIgnored private var rowSelections: [Int: RowSelection] = [:]
     /// The HDU shown last, to come back to.
@@ -25,6 +29,7 @@ final class OpenFile: Identifiable {
         hdus = file.hdus
         isConverted = file.isConverted
         problem = file.problem
+        graphs = Dictionary(uniqueKeysWithValues: file.hdus.compactMap { hdu in file.graphKind(of: hdu).map { (hdu.index, $0) } })
         reader = FileReader(file)
     }
 
@@ -44,6 +49,17 @@ final class OpenFile: Identifiable {
     /// The only table of a file is known by the name of the file.
     func name(of hdu: FITSHDU) -> String {
         isConverted && listed.count == 1 ? name : hdu.name ?? "HDU \(hdu.index)"
+    }
+
+    /// Nil if it was not read yet.
+    func knownPlot(of hdu: FITSHDU) -> Plot?? { plots[hdu.index] }
+
+    func plot(of hdu: FITSHDU) async -> Plot? {
+        if let known = plots[hdu.index] { return known }
+        // For images it takes the header only to tell that they are no spectra
+        let plot = (try? await reader.read { $0.plot(for: hdu) }) ?? nil
+        plots[hdu.index] = .some(plot)
+        return plot
     }
 
     func rowSelection(of hdu: FITSHDU) -> RowSelection {

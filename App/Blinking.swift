@@ -43,13 +43,13 @@ struct GroupCut {
 extension ViewerModel {
     static let blinkIntervals = [0.1, 0.2, 0.3, 0.5, 1, 2, 5]
 
-    /// Images to blink, including the selected one. None if there is nothing to compare it to.
+    /// Images or spectra to compare, including the selected one. None if there is nothing to compare it to.
     var group: [HDUReference] {
         let group = selection.map(groups.group) ?? []
         return group.count > 1 ? group : []
     }
 
-    /// Goes to another image of the group, and stops the blinking.
+    /// Goes to another one of the group, and stops the blinking.
     func step(by count: Int) {
         let group = group
         guard let selection, let i = group.firstIndex(of: selection) else { return }
@@ -82,33 +82,33 @@ extension ViewerModel {
     }
 }
 
-/// Over the list of the files, for going through the images of a group.
+/// Over the list of the files, for going through a group.
 struct BlinkBar: View {
     @Bindable var viewer: ViewerModel
 
     /// There may be nothing to go to now, but the list is not to move for that.
-    static func isNeeded(_ viewer: ViewerModel) -> Bool { viewer.files.lazy.flatMap(\.listed).filter(\.isImage).prefix(2).count > 1 }
+    static func isNeeded(_ viewer: ViewerModel) -> Bool { viewer.groups.count > 1 }
 
     var body: some View {
         HStack(spacing: 4) {
             Button { viewer.step(by: -1) } label: { Image(systemName: "chevron.left") }
-                .help("Previous image of the group (⌘[)").accessibilityLabel("Previous Image")
+                .help("Previous in the group (⌘[)").accessibilityLabel("Previous in Group")
             Toggle(isOn: $viewer.isBlinking) { Image(systemName: viewer.isBlinking ? "pause.fill" : "play.fill").frame(width: 12) }
                 .toggleStyle(.button)
-                .help("Blink: show the images of the group one after another (⌘B). Those in it have filled circles in the list: click them to change that")
+                .help("Blink: show the group one after another (⌘B). Those in it have filled circles in the list: click them to change that")
                 .accessibilityLabel("Blink")
             Button { viewer.step(by: 1) } label: { Image(systemName: "chevron.right") }
-                .help("Next image of the group (⌘])").accessibilityLabel("Next Image")
+                .help("Next in the group (⌘])").accessibilityLabel("Next in Group")
             Spacer(minLength: 0)
             Picker("Every", selection: $viewer.blinkInterval) {
                 ForEach(ViewerModel.blinkIntervals, id: \.self) { Text("\($0.formatted()) s").tag($0) }
             }
             .labelsHidden()
             .fixedSize()
-            .help("How long to show each image when blinking")
+            .help("How long to show each one when blinking")
         }
         .controlSize(.small)
-        .disabled(viewer.image == nil || viewer.group.isEmpty)
+        .disabled(viewer.group.isEmpty)
         .padding(.horizontal, 10)
         .padding(.vertical, 4)
     }

@@ -23,6 +23,8 @@ struct PlotData {
         var isFlagged = false
         /// Where there are several, as the band.
         var name: String?
+        /// Drawn before the others.
+        var isBehind = false
         /// Whether the pointer finds the points of it.
         var isReadable = true
     }
@@ -101,11 +103,14 @@ struct PlotPane: NSViewRepresentable {
     var onClick: ((PlotPoint) -> Void)?
     /// Takes the point under the pointer.
     let onHover: (PlotPoint?) -> Void
+    /// Takes the horizontal range in sight, nil for all of it, unless only a part of the height is in sight too.
+    var onRange: ((ClosedRange<Double>?) -> Void)?
 
     func makeNSView(context: Context) -> PlotView { PlotView() }
 
     func updateNSView(_ view: PlotView, context: Context) {
         view.onHover = onHover
+        view.onRange = onRange
         view.onSelect = onSelect
         view.onClick = onClick
         view.tool = tool
@@ -118,6 +123,7 @@ struct PlotPane: NSViewRepresentable {
 /// Draws a plot. Drag to zoom, sideways for a range or diagonally for a box, unless there is another tool; double-click to return.
 final class PlotView: NSView {
     var onHover: ((PlotPoint?) -> Void)?
+    var onRange: ((ClosedRange<Double>?) -> Void)?
     var onSelect: ((ClosedRange<Double>) -> Void)?
     var onClick: ((PlotPoint) -> Void)?
     var tool = PlotTool.zoom
@@ -197,12 +203,22 @@ final class PlotView: NSView {
         } else if zoomX == nil, !isLogarithmic, let yRange = data.yRange {
             yAxis = PlotAxis(yRange)
         } else {
-            let visible = data.series.lazy.filter { !$0.isFlagged }.flatMap { zip($0.x, $0.y) }.filter { x.contains($0.0) }.map(\.1)
-            yAxis = PlotAxis(covering: visible, isLogarithmic: isLogarithmic)
+            let visible = data.series.filter { !$0.isFlagged }.map { zip($0.x, $0.y).filter { x.contains($0.0) }.map(\.1) }
+            if isLogarithmic, let range = PlotAxis.logarithmicRange(covering: visible, top: zoomX == nil ? data.yRange?.upperBound : nil) {
+                yAxis = PlotAxis(range, isLogarithmic: true)
+            } else {
+                yAxis = PlotAxis(covering: visible.joined())
+            }
         }
         shading = nil
         needsDisplay = true
         placeCursor()
+        // SwiftUI may be updating now, when its state is not to be changed
+        if onRange != nil {
+            DispatchQueue.main.async { [weak self] in
+                if let self, zoomY == nil { onRange?(zoomX) }
+            }
+        }
     }
 
     override func setFrameSize(_ size: NSSize) {
@@ -467,7 +483,8 @@ final class PlotView: NSView {
         context.clip(to: area)
         let colours: [NSColor] = [.controlAccentColor, .systemOrange, .systemGreen, .systemPurple]
         for series in data.series where series.isFlagged { draw(series, .tertiaryLabelColor, area, context) }
-        for (i, series) in data.series.filter({ !$0.isFlagged }).enumerated() {
+        let trusted = Array(data.series.filter { !$0.isFlagged }.enumerated())
+        for (i, series) in trusted.filter(\.element.isBehind) + trusted.filter({ !$0.element.isBehind }) {
             if i == 0, let shading, let image = shading.image {
                 context.interpolationQuality = .none
                 context.draw(image, in: CGRect(origin: area.origin, size: shading.size))

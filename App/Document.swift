@@ -142,7 +142,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSTo
             return controller
         }
         let sidebar = NSSplitViewItem(sidebarWithViewController: controller(SidebarView(model: model)))
-        sidebar.minimumThickness = 160
+        sidebar.minimumThickness = 190
         sidebar.maximumThickness = 320
         let content = NSSplitViewItem(viewController: controller(ContentView(model: model)))
         content.minimumThickness = 400
@@ -315,6 +315,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSTo
     @objc func toggleCompass(_ sender: Any?) { model.showsCompass.toggle() }
 
     @objc func matchImages(_ sender: NSMenuItem) { if let matching = sender.representedObject as? Matching { model.matching = matching } }
+    @objc func toggleOverplotting(_ sender: Any?) { model.isOverplotting.toggle() }
     @objc func toggleBlinking(_ sender: Any?) { model.isBlinking.toggle() }
     @objc func showNextImage(_ sender: Any?) { model.step(by: 1) }
     @objc func showPreviousImage(_ sender: Any?) { model.step(by: -1) }
@@ -335,7 +336,11 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSTo
         }
         if item.action == #selector(toggleBlinking(_:)) { item.state = model.isBlinking ? .on : .off }
         if [#selector(toggleBlinking(_:)), #selector(showNextImage(_:)), #selector(showPreviousImage(_:))].contains(item.action) {
-            return model.image != nil && !model.group.isEmpty
+            return !model.group.isEmpty
+        }
+        if item.action == #selector(toggleOverplotting(_:)) {
+            item.state = model.isOverplotting ? .on : .off
+            return model.spectrum != nil && !model.showsData && !model.group.isEmpty
         }
         if item.action == #selector(togglePanner(_:)) { item.state = model.showsPanner ? .on : .off }
         if item.action == #selector(toggleNorthUp(_:)) {
