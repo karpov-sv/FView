@@ -774,6 +774,7 @@ final class Tests: XCTestCase {
             "CRVAL2  = 20.0", "CRPIX1  = 150", "CRPIX2  = 130", "CDELT1  = -0.001", "CDELT2  = 0.001"], &$1) }), hdu = file.hdus[0]
         var detection = Detection(), corrections = Corrections()
         detection.threshold = 5
+        (detection.radius, detection.isRadiusInWidths) = (10, false)
         // Squares of equal pixels would all be taken for objects
         corrections.smoothing = .blocks(4)
         for correction in [nil, try file.correction(corrections, of: hdu, plane: 0)] {
@@ -784,6 +785,14 @@ final class Tests: XCTestCase {
                 XCTAssertEqual(object.y, star.1 + 1, accuracy: 0.4)
                 // Without the wings, and the undefined pixel
                 XCTAssertTrue((0.6...1.05).contains(object.flux / star.2), "\(object.flux / star.2)")
+                let isWhole = star.0 != 60
+                XCTAssertEqual(object.flags & 32 != 0, !isWhole)
+                // The noise is 5, and there is no light outside of the circle
+                XCTAssertEqual(object.circle.error, 5 * (.pi * 100).squareRoot(), accuracy: 0.1 * object.circle.error)
+                if isWhole {
+                    XCTAssertEqual(object.circle.flux, star.2, accuracy: 3.5 * object.circle.error)
+                    XCTAssertEqual(object.whole.flux, star.2, accuracy: 0.06 * star.2 + 3.5 * object.whole.error)
+                }
             }
             let table = try found.table(name: "objects"), rows = try XCTUnwrap(table.hdus.last)
             guard case .table(let count, let columns) = rows.content else { return XCTFail("Not a table") }
@@ -799,8 +808,42 @@ final class Tests: XCTestCase {
             for (a, b) in zip(marks[0].points, marks[1].points) { XCTAssertLessThan(abs(a.x - b.x) + abs(a.y - b.y), 0.01) }
             XCTAssertEqual(Double(marks[1].points[0].x), 250.5, accuracy: 0.1)
         }
+        // By the width, which is of the sigma of 2, and with the noise of the light
+        (detection.radius, detection.isRadiusInWidths, detection.gain) = (2, true, 0.5)
+        let found = try file.detectionArea(of: hdu, plane: 0, corrected: nil, cell: 64).detect(detection), bright = found.objects[0]
+        XCTAssertEqual(found.width, 4.71, accuracy: 0.6)
+        XCTAssertEqual(found.radius, 2 * found.width)
+        XCTAssertEqual(bright.circle.error, (25 * .pi * pow(found.radius, 2) + bright.circle.flux / 0.5).squareRoot(), accuracy: 0.03 * bright.circle.error)
+        XCTAssertEqual(bright.circle.magnitudeError, 1.0857 * bright.circle.error / bright.circle.flux, accuracy: 1e-5)
+        func gain(_ cards: [String]) -> Double { Detection.gain(FITSHeader(cards: cards.map { FITSCard($0) }), primary: nil) }
+        XCTAssertEqual(gain(["GAIN    = 1.6"]), 1.6)
+        XCTAssertEqual(gain(["GAIN    = 100", "EGAIN   = 0.25"]), 0.25)
+        XCTAssertEqual(gain(["GAIN    = 100"]), 0)
+        XCTAssertEqual(gain(["GAIN    = 1.6", "BUNIT   = 'electron'"]), 1)
         detection.threshold = 1e6
         XCTAssertEqual(try file.detectionArea(of: hdu, plane: 0, corrected: nil, cell: 64).detect(detection).count, 0)
+        // Sharp stars, of a couple of pixels, have their light in the ellipses too
+        var sharp = [Double](repeating: 0, count: width * height)
+        for i in 0..<sharp.count { sharp[i] = 500 + (0..<12).reduce(0) { sum, _ in sum + random() - 0.5 } * 5 }
+        for k in 0..<30 {
+            let cx = 30 + 45 * Double(k % 6) + random(), cy = 25 + 48 * Double(k / 6) + random()
+            for y in (Int(cy) - 6)...(Int(cy) + 6) { for x in (Int(cx) - 6)...(Int(cx) + 6) {
+                sharp[y * width + x] += 5000 / (2 * .pi * 0.64) * exp(-(pow(Double(x) - cx, 2) + pow(Double(y) - cy, 2)) / 1.28)
+            } }
+        }
+        let points = try FITSFile(url: write("sharp.fits") { self.image($0, [width, height], sharp, [], &$1) })
+        let ratios = try points.detectionArea(of: points.hdus[0], plane: 0, corrected: nil, cell: 64).detect(Detection()).objects.map { $0.whole.flux / 5000 }.sorted()
+        XCTAssertEqual(ratios.count, 30)
+        XCTAssertEqual(ratios[15], 1, accuracy: 0.05)
+        // A bad column, which is exactly upright, does not spoil the rest
+        for y in 100..<140 { values[y * width + 150] = 1e9 }
+        let bad = try FITSFile(url: write("bad.fits") { self.image($0, [width, height], values, [], &$1) })
+        detection.threshold = 5
+        let upright = try bad.detectionArea(of: bad.hdus[0], plane: 0, corrected: nil, cell: 64).detect(detection)
+        let column = try XCTUnwrap(upright.objects.first)
+        XCTAssertEqual(abs(column.theta), 90, accuracy: 0.01)
+        XCTAssertTrue(column.whole.flux.isFinite)
+        XCTAssertGreaterThan(upright.count, 1)
         let empty = try FITSFile(url: write("empty.fits") { self.image($0, [50, 50], [Double](repeating: 7, count: 2500), [], &$1) })
         XCTAssertThrowsError(try empty.detectionArea(of: empty.hdus[0], plane: 0, corrected: nil, cell: 64).detect(detection))
     }

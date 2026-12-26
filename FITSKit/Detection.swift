@@ -1,13 +1,32 @@
 import Foundation
 import SEP
 
-/// How objects are to be found in an image.
+/// How objects are to be found in an image, and measured.
 public struct Detection: Equatable, Sendable {
     /// In the deviations of the background noise.
     public var threshold = 3.0
     /// Pixels over it, together, to be an object.
     public var area = 5
+    /// Of the circles to sum the pixels in, in the widths of a typical object or in pixels.
+    public var radius = 1.5
+    public var isRadiusInWidths = true
+    /// Electrons in a unit of the values, for the errors to have the noise of the objects too. 0 if it is not known, and nil to take it from the header.
+    public var gain: Double?
     public init() {}
+
+    /// As the header tells it, and 0 if it does not.
+    public static func gain(_ header: FITSHeader, primary: FITSHeader?) -> Double {
+        let unit = (header.string("BUNIT") ?? "").lowercased()
+        // The number of them in a second would need the time as well
+        if unit.contains("/") || unit.contains("s-1") { return 0 }
+        if unit.hasPrefix("electron") || unit == "e-" || unit == "e" { return 1 }
+        for header in [header, primary].compactMap({ $0 }) {
+            if let gain = header.double("EGAIN"), gain > 0, gain.isFinite { return gain }
+            // For some cameras it is a number of their setting, usually a large one
+            if let gain = header.double("GAIN"), gain > 0, gain <= 20 { return gain }
+        }
+        return 0
+    }
 }
 
 /// Pixels of a plane to find objects in.
@@ -20,6 +39,8 @@ public struct DetectionArea: Sendable {
     let cell: Int
     /// Of the whole image.
     let sky: SkyCoordinates?
+    /// As the header tells it.
+    let gain: Double
 
     /// The settings of SEP are for all its calls, and it takes a lot of memory.
     private static let lock = NSLock()
@@ -55,33 +76,104 @@ public struct DetectionArea: Sendable {
             }
         }
 
+        let catalogue = try extract(detection, pixels, noise)
+        defer { sep_catalog_free(catalogue) }
+        let all: sep_catalog = catalogue.pointee
+        if all.nobj <= 0 { return DetectedObjects(objects: [], width: .nan, radius: .nan) }
+        let typical = Self.typicalWidth(all)
+        var radius = detection.radius
+        if detection.isRadiusInWidths { radius *= typical.isFinite ? typical : 3 }
+        var objects = measure(all, pixels, noise, radius: radius, gain: detection.gain ?? gain)
+        objects.sort { $0.circle.flux > $1.circle.flux }
+        return DetectedObjects(objects: objects, width: typical, radius: radius)
+    }
+
+    /// To be freed after.
+    private func extract(_ detection: Detection, _ pixels: [Float], _ noise: [Float]) throws -> UnsafeMutablePointer<sep_catalog> {
         // Those it has by default are too little for large and crowded images
         sep_set_extract_pixstack(max(300_000, pixels.count / 5))
         sep_set_sub_object_limit(8192)
         // Of Source Extractor
         let filter: [Float] = [1, 2, 1, 2, 4, 2, 1, 2, 1]
-        var found: UnsafeMutablePointer<sep_catalog>?
-        defer { if let found { sep_catalog_free(found) } }
+        var catalogue: UnsafeMutablePointer<sep_catalog>?
         let status = pixels.withUnsafeBytes { data in
             noise.withUnsafeBytes { noise in
                 var image = sep_image()
                 (image.data, image.dtype, image.w, image.h) = (data.baseAddress, SEP_TFLOAT, Int64(width), Int64(height))
                 (image.noise, image.ndtype, image.noise_type) = (noise.baseAddress, SEP_TFLOAT, Int16(SEP_NOISE_STDDEV))
                 return sep_extract_with_pixels(&image, Float(detection.threshold), SEP_THRESH_REL, Int32(clamping: max(detection.area, 1)), filter, 3, 3, SEP_FILTER_CONV,
-                                               32, 0.005, 0, SEP_DEBLEND_THRESH, 1, 1, 0, &found)
+                                               32, 0.005, 0, SEP_DEBLEND_THRESH, 1, 1, 1, &catalogue)
             }
         }
-        try check(status)
-        guard let all = found?.pointee else { return DetectedObjects(objects: []) }
-        let objects = (0..<Int(all.nobj)).map { i in
-            // FITS has the centre of the first pixel at 1
-            let at = (x: all.x[i] + Double(x) + 1, y: all.y[i] + Double(y) + 1), flux = Double(all.flux[i]), count = Int(all.npix[i])
-            let peak = min(max(Int(all.ypeak[i]), 0), height - 1) * width + min(max(Int(all.xpeak[i]), 0), width - 1)
-            return DetectedObjects.Object(x: at.x, y: at.y, sky: sky?.position(x: at.x, y: at.y), flux: flux, signal: flux / (Double(noise[peak]) * Double(count).squareRoot()),
-                                          peak: Double(all.peak[i]), fwhm: Double(all.fwhm[i]), a: Double(all.a[i]), b: Double(all.b[i]), theta: Double(all.theta[i]) * 180 / .pi,
-                                          count: count, flags: Int(all.flag[i]))
+        guard status == 0, let catalogue else {
+            sep_catalog_free(catalogue)
+            throw FITSError("Cannot find objects: " + cString(61) { sep_get_errmsg(status, $0) })
         }
-        return DetectedObjects(objects: objects.sorted { $0.flux > $1.flux })
+        return catalogue
+    }
+
+    /// The median one of the good objects, if there are enough of them.
+    private static func typicalWidth(_ all: sep_catalog) -> Double {
+        var widths: [Float] = [], good: [Float] = []
+        for i in 0..<Int(all.nobj) {
+            let width: Float = all.fwhm[i]
+            guard width.isFinite, width > 0 else { continue }
+            widths.append(width)
+            if all.flag[i] == 0, all.cpeak[i] > 3 * all.thresh[i] { good.append(width) }
+        }
+        if good.count >= 5 { widths = good }
+        widths.sort()
+        return widths.isEmpty ? .nan : Double(widths[widths.count / 2])
+    }
+
+    /// - Parameter pixels: Without the background.
+    private func measure(_ all: sep_catalog, _ pixels: [Float], _ noise: [Float], radius: Double, gain: Double) -> [DetectedObjects.Object] {
+        // Which object each pixel is of, from 1
+        var owners = [Int32](repeating: 0, count: pixels.count)
+        for i in 0..<Int(all.nobj) { for k in 0..<Int(all.npix[i]) { if let pixel = all.pix[i]?[k] { owners[Int(pixel)] = Int32(i + 1) } } }
+        let undefined = pixels.map { $0.isFinite ? UInt8(0) : 1 }
+        return pixels.withUnsafeBytes { data in
+            noise.withUnsafeBytes { noise in
+                undefined.withUnsafeBytes { undefined in
+                    owners.withUnsafeBytes { owners in
+                        var image = sep_image()
+                        (image.data, image.dtype, image.w, image.h, image.gain) = (data.baseAddress, SEP_TFLOAT, Int64(width), Int64(height), gain)
+                        (image.noise, image.ndtype, image.noise_type) = (noise.baseAddress, SEP_TFLOAT, Int16(SEP_NOISE_STDDEV))
+                        (image.mask, image.mdtype) = (undefined.baseAddress, SEP_TBYTE)
+                        // Pixels of the others are left out of the ellipses, which are large, but not of the circles
+                        var separated = image
+                        (separated.segmap, separated.sdtype) = (owners.baseAddress, SEP_TINT)
+                        return (0..<Int(all.nobj)).map { measure(all, $0, &image, &separated, radius: radius) }
+                    }
+                }
+            }
+        }
+    }
+
+    private func measure(_ all: sep_catalog, _ i: Int, _ image: inout sep_image, _ separated: inout sep_image, radius: Double) -> DetectedObjects.Object {
+        let x = all.x[i], y = all.y[i], a = Double(all.a[i]), b = Double(all.b[i]), theta = Double(all.theta[i]), id = Int32(i + 1)
+        var flags = Int(all.flag[i])
+        func sum(_ body: (UnsafeMutablePointer<Double>, UnsafeMutablePointer<Double>, UnsafeMutablePointer<Double>, UnsafeMutablePointer<Int16>) -> Int32) -> DetectedObjects.Flux {
+            var flux = 0.0, error = 0.0, area = 0.0, flag: Int16 = 0
+            let status = body(&flux, &error, &area, &flag)
+            flags |= Int(flag)
+            // One that cannot be measured is no reason to lose the others
+            return status == 0 && area > 0 ? DetectedObjects.Flux(flux: flux, error: error) : DetectedObjects.Flux(flux: .nan, error: .nan)
+        }
+        // Pixels left out are not made up for by the mean of the others, as they are mostly at the edge
+        let how = Int16(SEP_MASK_IGNORE)
+        let circle = sum { sep_sum_circle(&image, x, y, radius, 0, 0, how, $0, $1, $2, $3) }
+
+        // As MAG_AUTO of Source Extractor, with its usual parameters
+        var kron = 0.0, flag: Int16 = 0
+        let status = sep_kron_radius(&separated, x, y, Double(all.cxx[i]), Double(all.cyy[i]), Double(all.cxy[i]), 6, id, &kron, &flag)
+        if status != 0 || !kron.isFinite { kron = 0 }
+        // Not too small, for objects of a few pixels to have their light in it too
+        let whole = sum { sep_sum_ellipse(&separated, x, y, a, b, theta, max(2.5 * kron, 3.5), id, 0, how, $0, $1, $2, $3) }
+        // FITS has the centre of the first pixel at 1
+        let at = (x: x + Double(self.x) + 1, y: y + Double(self.y) + 1)
+        return DetectedObjects.Object(x: at.x, y: at.y, sky: sky?.position(x: at.x, y: at.y), circle: circle, whole: whole, flux: Double(all.flux[i]), peak: Double(all.peak[i]),
+                                      fwhm: Double(all.fwhm[i]), a: a, b: b, theta: theta * 180 / .pi, kron: kron, count: Int(all.npix[i]), flags: flags)
     }
 }
 
@@ -89,11 +181,22 @@ public struct DetectedObjects: Sendable {
     struct Object {
         let x, y: Double
         let sky: (longitude: Double, latitude: Double)?
-        let flux, signal, peak, fwhm, a, b, theta: Double
+        /// In a circle, the same for all, and in an ellipse as large as to have almost all the light.
+        let circle, whole: Flux
+        /// Of the pixels over the threshold.
+        let flux: Double
+        let peak, fwhm, a, b, theta, kron: Double
         let count, flags: Int
+    }
+    struct Flux {
+        let flux, error: Double
+        var magnitude: Double { flux > 0 ? -2.5 * log10(flux) : .nan }
+        var magnitudeError: Double { flux > 0 ? 2.5 / log(10) * error / flux : .nan }
     }
     /// The brightest ones first.
     let objects: [Object]
+    /// Typical FWHM, and the radius of the circles, in pixels.
+    public let width, radius: Double
     public var count: Int { objects.count }
 
     /// As a table, for them to be used as any other. A new one each time, a file being for one thread.
@@ -108,22 +211,31 @@ public struct DetectedObjects: Sendable {
             for object in objects { column.append(Int64(value(object))) }
             return column
         }
+        let circle = String(format: "%.3g", radius)
         var columns = [column("X", "pix", "Centre, the first pixel being 1", isShort: false, \.x), column("Y", "pix", "Centre, the first pixel being 1", isShort: false, \.y)]
         if objects.contains(where: { $0.sky != nil }) {
             columns.append(column("RA", "deg", "Of the system of the image", isShort: false) { $0.sky?.longitude ?? .nan })
             columns.append(column("DEC", "deg", "Of the system of the image", isShort: false) { $0.sky?.latitude ?? .nan })
         }
         columns += [
-            column("FLUX", nil, "Sum of the pixels over the threshold, without the background", \.flux),
-            column("MAG", "mag", "-2.5 log10 of FLUX") { $0.flux > 0 ? -2.5 * log10($0.flux) : .nan },
-            column("SNR", nil, "FLUX over the noise of the background in as many pixels", \.signal),
+            column("FLUX_APER", nil, "In a circle with the radius of \(circle) pixels", \.circle.flux),
+            column("FLUXERR_APER", nil, "Error of FLUX_APER", \.circle.error),
+            column("MAG_APER", "mag", "-2.5 log10 of FLUX_APER", \.circle.magnitude),
+            column("MAGERR_APER", "mag", "Error of MAG_APER", \.circle.magnitudeError),
+            column("SNR", nil, "FLUX_APER over its error") { $0.circle.flux / $0.circle.error },
+            column("FLUX_AUTO", nil, "In an ellipse of 2.5 Kron radii, or of 3.5 A and B at least", \.whole.flux),
+            column("FLUXERR_AUTO", nil, "Error of FLUX_AUTO", \.whole.error),
+            column("MAG_AUTO", "mag", "-2.5 log10 of FLUX_AUTO", \.whole.magnitude),
+            column("MAGERR_AUTO", "mag", "Error of MAG_AUTO", \.whole.magnitudeError),
+            column("FLUX_ISO", nil, "Sum of the pixels over the threshold", \.flux),
             column("PEAK", nil, "The brightest pixel, without the background", \.peak),
             column("FWHM", "pix", "Of a Gaussian core", \.fwhm),
             column("A", "pix", "Deviation along the major axis", \.a),
             column("B", "pix", "Deviation along the minor axis", \.b),
             column("THETA", "deg", "Of the major axis, from X to Y", \.theta),
+            column("KRON_RADIUS", nil, "In the units of A and B", \.kron),
             column("NPIX", "Pixels over the threshold", \.count),
-            column("FLAGS", "1: separated from another, 2: at the edge, 8: along a line", \.flags),
+            column("FLAGS", "1: blend, 2: at the edge, 8: a line, 16 and 32: apertures not whole", \.flags),
         ]
         return try FITSFile(tables: [NewTable(name: "OBJECTS", columns: columns)], name: name)
     }
@@ -145,6 +257,7 @@ extension FITSFile {
         try readRectangle(axes, plane: plane, x: x.lowerBound, y: y.lowerBound, width: x.count, height: y.count, into: &pixels, corrected: plain)
         // Those of catalogues are taken to be J2000
         let sky = SkyCoordinates(hdu.header).flatMap { $0.equatorial && !$0.isB1950 ? $0 : nil }
-        return DetectionArea(x: x.lowerBound, y: y.lowerBound, width: x.count, height: y.count, pixels: pixels, cell: cell, sky: sky)
+        return DetectionArea(x: x.lowerBound, y: y.lowerBound, width: x.count, height: y.count, pixels: pixels, cell: cell, sky: sky,
+                             gain: Detection.gain(hdu.header, primary: hdus.first?.header))
     }
 }

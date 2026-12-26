@@ -147,7 +147,9 @@ final class ImageModel {
         self.options = options
         display = options.display
         corrections = options.corrections
-        detection = options.detection
+        var known = options.detection
+        if known.gain == nil { known.gain = Detection.gain(hdu.header, primary: primary?.header) }
+        detection = known
         if let known = options.cuts { cuts = known }
         width = axes[0]
         height = axes[1]

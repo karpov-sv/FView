@@ -27,6 +27,25 @@ struct ObjectsView: View {
                 }
                 .help("How many adjacent pixels have to be over the threshold")
                 HStack {
+                    Text("Aperture")
+                    TextField("Aperture", value: Binding(get: { model.detection.radius }, set: { model.detection.radius = min(max($0, 0.5), 1000) }), format: .number.grouping(.never))
+                        .textFieldStyle(.roundedBorder).labelsHidden().frame(width: 44)
+                    Picker("Unit", selection: $model.detection.isRadiusInWidths) {
+                        Text("× FWHM").tag(true)
+                        Text("pixels").tag(false)
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                }
+                .help("Radius of the circles to sum the pixels in. The FWHM is the median one of the objects")
+                HStack {
+                    Text("Gain")
+                    TextField("Gain", value: Binding(get: { model.detection.gain ?? 0 }, set: { model.detection.gain = $0.isFinite ? max($0, 0) : 0 }), format: .number.grouping(.never))
+                        .textFieldStyle(.roundedBorder).labelsHidden().frame(width: 56)
+                    Text(model.detection.gain ?? 0 > 0 ? "e⁻ per unit" : "not known").foregroundStyle(.secondary)
+                }
+                .help("For the errors to have the noise of the light of the objects too, and not only of the background. From EGAIN or GAIN in the header, if they are there")
+                HStack {
                     Button("Detect") { viewer.detectObjects() }.disabled(model.isDetecting || model.overview == nil)
                     if model.isDetecting { ProgressView().controlSize(.small) } else if let problem = model.detectionProblem {
                         Label(problem, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
@@ -35,6 +54,9 @@ struct ObjectsView: View {
                         Spacer()
                         Button("Show Table") { viewer.showCatalogueTable() }
                     }
+                }
+                if !model.isDetecting, model.detectionProblem == nil, let found {
+                    Text(String(format: "Median FWHM %.3g px, aperture radius %.3g px", found.width, found.radius)).font(.caption).foregroundStyle(.secondary)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
