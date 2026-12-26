@@ -31,7 +31,7 @@ extension OnlineData {
             let region = try imageRegion()
             guard registry?.region != region else { return }
             status = "Looking for surveys…"
-            let found = try HiPS.surveys(try await get(HiPS.registry(of: region)))
+            let found = try HiPS.surveys(try await Self.get(HiPS.registry(of: region)))
             registry = (region, found)
             status = "\(found.count) surveys have this region"
         }
@@ -73,7 +73,7 @@ extension OnlineData {
         let name = HiPS.name(of: id)
         var known = registry.flatMap { $0.region == region ? $0.surveys.first { $0.id == id } : nil }
         // The images may be there even if the registry is not
-        if known == nil, let region, let found = try? HiPS.surveys(try await get(HiPS.registry(of: region, id: id))) {
+        if known == nil, let region, let found = try? HiPS.surveys(try await Self.get(HiPS.registry(of: region, id: id))) {
             known = found.first { $0.id == id }
             if known == nil { throw VizieR.Failure("There is no such survey, or it has nothing here") }
         }
@@ -88,7 +88,7 @@ extension OnlineData {
             throw VizieR.Failure("There is no region to ask for")
         }
         // Nothing comes until all of it is made, which is long for large ones
-        let data = try await get(url, timeout: 300)
+        let data = try await Self.get(url, timeout: 300)
         let file = try await Task.detached { try HiPS.read(data, name: name, grid: grid) }.value
         return Fetched(file: file, about: "\(name): \(width) × \(height) pixels of " + (scale < 60 ? String(format: "%.3g″", scale) : String(format: "%.3g′", scale / 60)))
     }

@@ -89,7 +89,7 @@ final class OnlineData {
     /// What was taken from an image, to be replaced by that of another one unless changed by hand.
     @ObservationIgnored private var taken: (position: String, radius: Double, unit: Unit)?
     /// The one that answered last, to start with. The others may be down.
-    @ObservationIgnored private var working: VizieR.Server?
+    private static var working: VizieR.Server?
 
     /// The images that those from the surveys were asked for.
     @ObservationIgnored let origins = NSMapTable<OpenFile, ImageModel>.weakToWeakObjects()
@@ -143,7 +143,7 @@ final class OnlineData {
         }
     }
 
-    func get(_ url: URL, timeout: Double = 60) async throws -> Data {
+    static func get(_ url: URL, timeout: Double = 60) async throws -> Data {
         var request = URLRequest(url: url)
         request.timeoutInterval = timeout
         request.cachePolicy = .reloadIgnoringLocalCacheData
@@ -213,7 +213,7 @@ final class OnlineData {
             if ids.count > 1 { status = "Asking for \(ids.count) catalogues…" }
             var abouts: [String] = [], partial: [String] = [], isFirst = true
             let failures = try await fetchAll(queries.map(\.name)) { n in
-                let (answer, server) = try await self.ask(queries[n], tells: ids.count == 1)
+                let (answer, server) = try await Self.ask(queries[n]) { if ids.count == 1 { self.status = $0 } }
                 return (answer, server, queries[n])
             } show: { answer, server, query in
                 let isNamed = ids.count > 1
@@ -236,14 +236,14 @@ final class OnlineData {
     }
 
     /// Of the servers that may answer the first one that does.
-    private func ask(_ query: VizieR.Query, tells: Bool) async throws -> (VizieR.Answer, VizieR.Server) {
+    static func ask(_ query: VizieR.Query, timeout: Double = 60, tell: (String) -> Void) async throws -> (VizieR.Answer, VizieR.Server) {
         let chosen = AppSettings.shared.vizierServer
         let servers = chosen.map { [$0] } ?? (working.map { [$0] } ?? []) + VizieR.Server.allCases.filter { $0 != working }
         var failures: [String] = []
         for server in servers {
-            if tells { status = "Asking \(server.name)…" }
+            tell("Asking \(server.name)…")
             do {
-                let data = try await get(query.url(on: server))
+                let data = try await get(query.url(on: server), timeout: timeout)
                 let name = query.name
                 let answer = try await Task.detached { try VizieR.read(data, name: name) }.value
                 working = server

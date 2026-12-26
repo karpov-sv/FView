@@ -2408,6 +2408,91 @@ final class Tests: XCTestCase {
         XCTAssertEqual(try file.rows(of: hdu, matching: "id > 1"), [false, true, true])
     }
 
+    func testPhotometricBands() throws {
+        for (name, band) in [("r", "r"), ("R", "R"), ("Rc", "R"), ("Ic", "I"), ("SDSS-g'", "g"), ("Sloan-i", "i"), ("sG", "g"), ("ZTF_r", "r"), (" K ", "Ks"), ("BP", "BP")] {
+            XCTAssertEqual(PhotometricBand(filter: name)?.rawValue, band, name)
+        }
+        XCTAssertNil(PhotometricBand(filter: "Clear"))
+        XCTAssertEqual(PhotometricBand.filter(in: FITSHeader(cards: []), primary: FITSHeader(cards: [FITSCard("CAMFILT = 'V       '")])), "V")
+        XCTAssertEqual(PhotometricCatalogue.choices(for: .r, dec: -40), [.skymapper])
+        XCTAssertEqual(PhotometricCatalogue.choices(for: .V, dec: 0), [.synthetic])
+        for band in PhotometricBand.allCases {
+            for catalogue in PhotometricCatalogue.choices(for: band, dec: 0) { XCTAssert(catalogue.bands.contains(band)) }
+        }
+
+        func same(_ values: Double...) -> ReferenceStars.Magnitudes { .init(values: values, errors: values.map { _ in 0.01 }) }
+        // As `_augment_ps1` of STDPipe has it
+        let converted = PhotometricCatalogue.panstarrs.converted(["g": same(16), "r": same(15.5), "i": same(15.3)])
+        XCTAssertEqual(try XCTUnwrap(converted[.V]?.values[0]), 15.73623, accuracy: 1e-5)
+        XCTAssertEqual(converted[.g]?.values, [16])
+        XCTAssertNil(converted[.z])
+    }
+
+    func testCalibration() throws {
+        // Every tenth star is another one, with no order in how
+        let count = 200, colours = (0..<count).map { 0.3 + Double($0 * 37 % 100) / 100 }, magnitudes = (0..<count).map { 14 + Double($0 * 53 % count) / 40 }
+        let ra = (0..<count).map { 180 + Double($0 % 20) * 0.01 }, dec = (0..<count).map { 10 + Double($0 / 20) * 0.01 }
+        func object(_ i: Int, x: Double, y: Double) -> DetectedObjects.Object {
+            let zero = 25 + 0.1 * (x - 1000) / 1000, noise = 0.004 * sin(Double(i) * 12.9898), wrong = i % 10 == 3 ? 0.7 : 0
+            let flux = pow(10, -0.4 * (magnitudes[i] - zero - 0.15 * colours[i] + noise + wrong)), measured = DetectedObjects.Flux(flux: flux, error: (100 + flux / 2).squareRoot())
+            return .init(x: x, y: y, sky: (ra[i], dec[i]), circle: measured, whole: measured, flux: flux, peak: flux, fwhm: 3, a: 1, b: 1, theta: 0, kron: 1, count: 9, flags: i == 7 ? 2 : 0)
+        }
+        let found = DetectedObjects(objects: (0..<count).map { object($0, x: Double($0 % 20) * 100 + 50, y: Double($0 / 20) * 200 + 100) }, width: 3, radius: 4.5)
+        let reference = CalibrationReference(ra: ra, dec: dec, magnitudes: magnitudes, first: colours, second: colours.map { _ in 0 })
+        var options = CalibrationOptions()
+        options.order = 1
+        let result = try Calibration(found, by: reference, scale: 1 / 3600, options: options)
+        XCTAssertEqual(result.count(.clipped), 20)
+        XCTAssertEqual(result.count(.masked), 1)
+        XCTAssertEqual(result.zeroPoint(x: 1000, y: 1000).value, 25, accuracy: 0.003)
+        XCTAssertEqual(result.zeroPoint(x: 2000, y: 1000).value, 25.1, accuracy: 0.003)
+        XCTAssertEqual(try XCTUnwrap(result.colourTerm), 0.15, accuracy: 0.005)
+        XCTAssertLessThan(result.scatter, 0.005)
+        // The flux with the signal of five times the noise: F² = 25 (100 + F / 2)
+        let limit = (12.5 + (12.5 * 12.5 + 4 * 2500).squareRoot()) / 2
+        XCTAssertEqual(try XCTUnwrap(result.depth), result.zeroPoint - 2.5 * log10(limit), accuracy: 0.01)
+        XCTAssertEqual(result.notes, [])
+
+        options.fixedColour = 0.15
+        XCTAssertNil(try Calibration(found, by: reference, scale: 1 / 3600, options: options).colourError)
+        // The same colour for all says nothing of the colour term
+        options = CalibrationOptions()
+        let grey = try Calibration(found, by: .init(ra: ra, dec: dec, magnitudes: magnitudes, first: magnitudes, second: magnitudes.map { $0 - 1 }), scale: 1 / 3600, options: options)
+        XCTAssertNil(grey.colourTerm)
+        XCTAssertEqual(grey.notes.count, 1)
+        // Elsewhere, and with the magnitudes of other stars
+        XCTAssertThrowsError(try Calibration(found, by: .init(ra: ra, dec: dec.map { $0 + 1 }, magnitudes: magnitudes), scale: 1 / 3600))
+        let wrong = try Calibration(found, by: .init(ra: ra, dec: dec, magnitudes: (0..<count).map { magnitudes[($0 * 71 + 13) % count] }), scale: 1 / 3600)
+        XCTAssert(wrong.notes.contains { $0.contains("do not follow") })
+
+        let table = try result.table(name: "calibration"), hdu = try XCTUnwrap(table.hdus.last)
+        guard case .table(let rows, let columns) = hdu.content else { return XCTFail() }
+        XCTAssertEqual(rows, count)
+        let state = try XCTUnwrap(columns.first { $0.name == "STATE" })
+        XCTAssertEqual(try table.readValues(state, of: hdu).filter { $0 == 1 }.count, 20)
+        // The usual names are known, and not those of other bands
+        XCTAssertNil(PhotometricCatalogue.columns(for: .r, in: columns).magnitude)
+    }
+
+    func testCrowdedStars() throws {
+        // Two that are one in the image, a bright one next to a faint one, one with an unknown neighbour, and one alone
+        let second = 1 / 3600.0, dec = [0, 0.5, 60, 62.5, 120, 122, 180].map { $0 * second }, magnitudes = [15, 15, 14, 18, 15, .nan, 16.0]
+        let stars = CalibrationReference(ra: dec.map { _ in 180 }, dec: dec, magnitudes: magnitudes, errors: dec.map { _ in 0.02 }, first: magnitudes, second: magnitudes)
+        let merged = stars.merged(within: 1 * second, widest: 4 * second)
+        XCTAssertEqual(merged.count, 6)
+        XCTAssertEqual(merged.magnitudes[0], 15 - 2.5 * log10(2), accuracy: 1e-9)
+        XCTAssertEqual(merged.errors[0], 0.02 / 2.0.squareRoot(), accuracy: 1e-9)
+        XCTAssertEqual(merged.dec[0], 0.25 * second, accuracy: 1e-9)
+        let alone = merged.isolated(within: 4 * second, contamination: 0.1)
+        XCTAssertEqual(alone.magnitudes.map { ($0 * 100).rounded() / 100 }, [14.25, 14, 16])
+        // A chain wider than an aperture stays as it is, besides its closest parts
+        let chain = SkyPoints(ra: [0, 0, 0, 0], dec: [0, 1, 2.05, 3.05].map { $0 * second }).groups(within: 1.1 * second, widest: 1.5 * second)
+        XCTAssertEqual(chain.map(\.count).sorted(), [2, 2])
+        // One to one, over the meridian too
+        let pairs = SkyPoints(ra: [359.9999, 10], dec: [0, 0]).matches(SkyPoints(ra: [0.0001, 359.9998, 10.1], dec: [0, 0, 0]), within: 1 * second)
+        XCTAssertEqual(pairs.map { [$0.0, $0.1] }, [[0, 1]])
+    }
+
     func testDetectionOfAlert() throws {
         func field(_ name: String, _ type: String, _ isList: Bool) -> String { "<FIELD name='\(name)' datatype='\(type)'\(isList ? " arraysize='*'" : "")/>" }
         let names = [("jd", "double"), ("magpsf", "float"), ("sigmapsf", "float"), ("fid", "int")]

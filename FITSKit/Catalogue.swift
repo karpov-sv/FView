@@ -74,11 +74,7 @@ public struct CatalogueMarks: Sendable {
     ///   - sky: Coordinates of the image, needed for the positions on the sky only.
     public init(x: [Double], y: [Double], units: (x: String?, y: String?) = (nil, nil), kind: PositionKind, passing: [Bool]? = nil,
                 sky: SkyCoordinates?, width: Int, height: Int) {
-        func factor(_ unit: String?) -> Double {
-            let unit = unit?.lowercased() ?? ""
-            return unit.hasPrefix("rad") ? 180 / .pi : unit.hasPrefix("h") ? 15 : unit.hasPrefix("arcsec") ? 1 / 3600 : unit.hasPrefix("arcmin") ? 1 / 60 : 1
-        }
-        let scale = (x: factor(units.x), y: factor(units.y)), first = kind == .pixelsFromZero ? 0.0 : 1.0
+        let scale = (x: Self.degrees(units.x), y: Self.degrees(units.y)), first = kind == .pixelsFromZero ? 0.0 : 1.0
         for i in 0..<min(x.count, y.count) where passing?[i] ?? true {
             guard x[i].isFinite, y[i].isFinite else { continue }
             var at = (x: x[i] - first + 0.5, y: y[i] - first + 0.5)
@@ -90,6 +86,12 @@ public struct CatalogueMarks: Sendable {
             points.append([Float(at.x), Float(at.y)])
             rows.append(i)
         }
+    }
+
+    /// In a unit of angles.
+    public static func degrees(_ unit: String?) -> Double {
+        let unit = unit?.lowercased() ?? ""
+        return unit.hasPrefix("rad") ? 180 / .pi : unit.hasPrefix("h") ? 15 : unit.hasPrefix("arcsec") ? 1 / 3600 : unit.hasPrefix("arcmin") ? 1 / 60 : 1
     }
 
     /// Those of the given rows.

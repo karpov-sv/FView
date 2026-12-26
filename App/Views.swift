@@ -195,6 +195,10 @@ struct ImagePane: View {
                 Divider().overlay { plotResizer }
                 ProfilePane(viewer: viewer, model: model).id(model.id).frame(height: plotHeight)
             }
+            if model.options.calibration.showsPlot, let calibration = model.options.calibration.result {
+                Divider().overlay { plotResizer }
+                CalibrationPane(viewer: viewer, model: model.options.calibration, calibration: calibration).id(model.id).frame(height: plotHeight)
+            }
             Divider()
             HStack {
                 Text((viewer.pointed ?? model).readout).textSelection(.enabled).layoutPriority(1)
@@ -420,6 +424,8 @@ struct InspectorView: View {
                         CorrectionsView(model: image).id(ObjectIdentifier(image))
                         Divider()
                         ObjectsView(viewer: model, model: image).id(ObjectIdentifier(image))
+                        Divider()
+                        CalibrationView(viewer: model, image: image, model: image.options.calibration).id(ObjectIdentifier(image))
                         Divider()
                         StatisticsView(viewer: model, model: image).id(ObjectIdentifier(image))
                         Divider()

@@ -93,12 +93,18 @@ public enum VizieR {
         let constraints: [(column: String, condition: String)]
         let limit: Int
         let hasAllColumns: Bool
+        /// Those to ask for, if they are not to be the usual ones.
+        let columns: [String]
+        private let order, title: String?
 
-        /// - Parameter constraints: As in "Gmag<18, Plx>1".
-        public init(catalogue: String, region: SkyRegion, constraints: String = "", limit: Int, hasAllColumns: Bool = false) throws {
+        /// - Parameters:
+        ///   - constraints: As in "Gmag<18, Plx>1".
+        ///   - order: The column with the brightness, if it is not of the common ones.
+        public init(catalogue: String, region: SkyRegion, constraints: String = "", limit: Int, hasAllColumns: Bool = false, columns: [String] = [], order: String? = nil, title: String? = nil) throws {
             self.catalogue = catalogue.trimmingCharacters(in: .whitespaces)
             guard !self.catalogue.isEmpty else { throw Failure("Choose a catalogue", isMistake: true) }
             (self.region, self.limit, self.hasAllColumns) = (region, limit, hasAllColumns)
+            (self.columns, self.order, self.title) = (columns, order, title)
             var found: [(column: String, condition: String)] = []
             for part in constraints.split(whereSeparator: { $0 == "," || $0 == ";" }).map({ $0.trimmingCharacters(in: .whitespaces) }) where !part.isEmpty {
                 guard let match = part.wholeMatch(of: /([^<>=!]+?)\s*(<=|>=|!=|==|=|<|>)\s*([^<>=!]+)/) else {
@@ -111,15 +117,16 @@ public enum VizieR {
         }
 
         private var known: Catalogue? { VizieR.common.first { $0.id == catalogue } }
-        public var name: String { known?.name ?? catalogue }
+        public var name: String { title ?? known?.name ?? catalogue }
         /// Whether those left out would be the faintest ones.
-        public var isOrdered: Bool { known?.order != nil }
+        public var isOrdered: Bool { (order ?? known?.order) != nil }
 
         public func url(on server: Server) -> URL {
             var items = [("-source", catalogue), ("-c", String(format: "%.6f%+.6f", region.ra, region.dec)), ("-c.rm", String(format: "%.4f", region.radius * 60)),
                          ("-out.max", String(limit)), ("-out.add", "_RAJ2000,_DEJ2000"), ("-oc.form", "dec")]
             if hasAllColumns { items.append(("-out.all", "1")) }
-            if let order = known?.order { items.append(("-sort", order)) }
+            if !columns.isEmpty { items.append(("-out", columns.joined(separator: ","))) }
+            if let order = order ?? known?.order { items.append(("-sort", order)) }
             items += constraints.map { ($0.column, $0.condition) }
             // A plus is a space there unless it is encoded
             let plain = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._/")

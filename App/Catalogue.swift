@@ -22,8 +22,8 @@ final class CatalogueModel {
     var selection: RowSelection
     let columns: [FITSColumn]
     let rowCount: Int
-    /// If they were found in an image, and not taken from a file, and what is chosen for that one: its model may be made anew.
-    var objects: DetectedObjects?
+    /// If they were made from an image, and not taken from a file, and what is chosen for that one: its model may be made anew.
+    var made: (any MadeTable)?
     @ObservationIgnored weak var detectedIn: HDUOptions?
     var kind: PositionKind {
         didSet {
@@ -312,7 +312,7 @@ extension ViewerModel {
             document.viewer?.show(table: catalogue.hdu.index, of: file)
             return
         }
-        if let objects = catalogue.objects { return showTable(of: objects, catalogue) }
+        if let made = catalogue.made { return showTable(of: made, catalogue) }
         guard FileManager.default.fileExists(atPath: catalogue.url.path) else {
             NSApp.presentError(ClosedTable())
             return

@@ -14,8 +14,8 @@ struct PlotData {
         var style = Style.line
         /// Shown as a band around the line, or as a bar of each point.
         var error: [Double]?
-        /// Of points: filled, open, or arrows down from a limit, whatever way the axis goes.
-        enum Symbol { case disc, circle, limit }
+        /// Of points: filled, open, arrows down from a limit, whatever way the axis goes, or a large ring around one that is selected.
+        enum Symbol { case disc, circle, limit, ring }
         var symbol = Symbol.disc
         /// Nil for one of those that series take in turn.
         var colour: NSColor?
@@ -569,6 +569,10 @@ final class PlotView: NSView {
                 switch series.symbol {
                 case .disc: context.fillEllipse(in: CGRect(x: point.x - size / 2, y: point.y - size / 2, width: size, height: size))
                 case .circle: context.strokeEllipse(in: CGRect(x: point.x - size / 2 - 1, y: point.y - size / 2 - 1, width: size + 2, height: size + 2))
+                case .ring:
+                    context.setStrokeColor(colour.cgColor)
+                    context.setLineWidth(2)
+                    context.strokeEllipse(in: CGRect(x: point.x - 6, y: point.y - 6, width: 12, height: 12))
                 case .limit:
                     let x = point.x, y = point.y
                     context.addLines(between: [CGPoint(x: x - 3, y: y), CGPoint(x: x + 3, y: y)])

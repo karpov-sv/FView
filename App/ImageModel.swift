@@ -150,6 +150,7 @@ final class ImageModel {
         var known = options.detection
         if known.gain == nil { known.gain = Detection.gain(hdu.header, primary: primary?.header) }
         detection = known
+        options.calibration.guess(hdu.header, primary: primary?.header)
         if let known = options.cuts { cuts = known }
         width = axes[0]
         height = axes[1]
@@ -373,16 +374,29 @@ final class ImageModel {
         // The corrections may have just been changed
         await wait()
         // In the same cells, if the background is subtracted
+        let source = FoundObjects.Source(plane: plane, corrections: corrections.effective, detection: detection)
         let cell = corrections.effective.subtractsBackground ? corrections.cell : Corrections().cell
         do {
             let area = try await reader.read { [hdu, plane, correction] in try $0.detectionArea(of: hdu, plane: plane, corrected: correction, cell: cell) }
             let found = try await Task.detached { [detection] in try area.detect(detection) }.value
-            if found.count > 0 { return found }
+            if found.count > 0 {
+                options.found = FoundObjects(objects: found, source: source)
+                return found
+            }
             detectionProblem = "No objects found"
         } catch {
             detectionProblem = error.localizedDescription
         }
         return nil
+    }
+
+    /// What is known of the image now that the objects would be found in.
+    var source: FoundObjects.Source { .init(plane: plane, corrections: corrections.effective, detection: detection) }
+
+    /// Those found already, unless something has changed since then.
+    func objects() async -> DetectedObjects? {
+        if let found = options.found, found.source == source { return found.objects }
+        return await detect()
     }
 
     // MARK: Saving

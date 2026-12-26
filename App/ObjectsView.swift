@@ -2,6 +2,34 @@ import AppKit
 import FITSKit
 import SwiftUI
 
+/// What was found in an image, and can be a table of its own.
+protocol MadeTable: Sendable {
+    /// A new one each time, a file being for one thread.
+    func table(name: String) throws -> FITSFile
+}
+
+extension DetectedObjects: MadeTable {}
+extension Calibration: MadeTable {}
+
+struct FoundObjects {
+    /// What they depend on.
+    struct Source: Equatable {
+        let plane: Int
+        let corrections: Corrections
+        let detection: Detection
+
+        init(plane: Int, corrections: Corrections, detection: Detection) {
+            (self.plane, self.detection) = (plane, detection)
+            var plain = corrections
+            // They are looked for before it
+            plain.smoothing = .none
+            self.corrections = plain
+        }
+    }
+    let objects: DetectedObjects
+    let source: Source
+}
+
 /// Finds objects in an image, to be marked over it.
 struct ObjectsView: View {
     let viewer: ViewerModel
@@ -9,7 +37,7 @@ struct ObjectsView: View {
     @AppStorage("showsObjects") private var isExpanded = false
 
     /// Those marked now, if they are of this image.
-    private var found: DetectedObjects? { viewer.catalogue.flatMap { $0.detectedIn === model.options ? $0.objects : nil } }
+    private var found: DetectedObjects? { viewer.catalogue.flatMap { $0.detectedIn === model.options ? $0.made as? DetectedObjects : nil } }
 
     var body: some View {
         DisclosureGroup(isExpanded: $isExpanded) {
@@ -73,31 +101,32 @@ extension ViewerModel {
     func detectObjects() {
         guard let image, !image.isDetecting else { return }
         let name = "\((current.name as NSString).deletingPathExtension) objects"
-        Task {
-            guard let objects = await image.detect() else { return }
-            do {
-                let file = try objects.table(name: name)
-                // Another one may be shown by now
-                guard self.image === image, let hdu = file.hdus.last,
-                      let marks = CatalogueModel(name: "Objects", hdu: hdu, url: file.url, reader: FileReader(file), selection: RowSelection(), image: image) else { return }
-                (marks.objects, marks.detectedIn) = (objects, image.options)
-                catalogue = marks
-            } catch {
-                NSApp.presentError(error)
-            }
+        Task { if let objects = await image.detect() { mark(objects, "Objects", as: name, on: image) } }
+    }
+
+    /// Marks what was made from an image, if it is still shown.
+    func mark(_ made: any MadeTable, _ title: String, as name: String, on image: ImageModel) {
+        do {
+            let file = try made.table(name: name)
+            guard self.image === image, let hdu = file.hdus.last,
+                  let marks = CatalogueModel(name: title, hdu: hdu, url: file.url, reader: FileReader(file), selection: RowSelection(), image: image) else { return }
+            (marks.made, marks.detectedIn) = (made, image.options)
+            catalogue = marks
+        } catch {
+            NSApp.presentError(error)
         }
     }
 
-    /// Adds the table of the objects found to the files of the window, and takes the marks from it.
-    func showTable(of objects: DetectedObjects, _ marked: CatalogueModel) {
+    /// Adds the table of what is marked to the files of the window, and takes the marks from it.
+    func showTable(of made: any MadeTable, _ marked: CatalogueModel) {
         do {
-            let file = try objects.table(name: marked.url.lastPathComponent)
+            let file = try made.table(name: marked.url.lastPathComponent)
             Document.show(file, name: marked.url.lastPathComponent, in: DocumentWindowController.all.first { $0.viewer === self }) { [weak self] file in
                 guard let self, let image, let hdu = file.hdus.last else { return }
                 let selection = file.rowSelection(of: hdu)
                 selection.rows = marked.selection.rows
                 guard let marks = CatalogueModel(name: marked.name, hdu: hdu, url: file.url, reader: file.reader, selection: selection, image: image) else { return }
-                (marks.objects, marks.detectedIn) = (objects, marked.detectedIn)
+                (marks.made, marks.detectedIn) = (made, marked.detectedIn)
                 if !marked.filter.isEmpty { marks.filter(marked.filter) }
                 catalogue = marks
             }
