@@ -47,6 +47,7 @@ Files opened later join the window that is there, with their HDUs in the list on
 - **Groups** of similar images in different files are found by the names, order, sizes and coordinates of the HDUs. Spectra and light curves have theirs too. Those grouped with the selected one have filled circles in the list on the left: click a circle to remove an image, or to add another one.
 - **Overplot** (⌥⌘B) plots the spectra, or the light curves, of a group together, with the axis of the selected one: wavelengths are converted between units, and between vacuum and air. **Normalise** divides each by its median. **Spread** puts them one above another, in the order of the list, by as much as those in sight need not to cross: shifted, or multiplied on a logarithmic scale.
 - **Blinking** (⌘B) shows the images of a group one after another; ⌘] and ⌘[ go through them by hand. The controls are over the list of the files.
+- **Tiles** (⌘T) show the images of a group side by side. Click one for the controls to be for it. With Match on they move together, and the pointer, the line or the circle of one is seen in all of them, with the values there.
 - **Match** (**View → Match Images**) keeps the images of a group at the same place and zoom: by the sky, turned and scaled as the one shown, or by pixels. It is off at first, each image being seen on its own.
 - Scroll to move, pinch or ⌘-scroll to zoom, double-click to fit. A panner in the corner shows the whole image.
 - **Line cut**: values along a line, which may be averaged over a width.

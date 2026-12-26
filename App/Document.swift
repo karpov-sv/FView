@@ -316,6 +316,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSTo
 
     @objc func matchImages(_ sender: NSMenuItem) { if let matching = sender.representedObject as? Matching { model.matching = matching } }
     @objc func toggleOverplotting(_ sender: Any?) { model.isOverplotting.toggle() }
+    @objc func toggleTiling(_ sender: Any?) { model.isTiled.toggle() }
     @objc func toggleBlinking(_ sender: Any?) { model.isBlinking.toggle() }
     @objc func showNextImage(_ sender: Any?) { model.step(by: 1) }
     @objc func showPreviousImage(_ sender: Any?) { model.step(by: -1) }
@@ -337,6 +338,10 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSTo
         if item.action == #selector(toggleBlinking(_:)) { item.state = model.isBlinking ? .on : .off }
         if [#selector(toggleBlinking(_:)), #selector(showNextImage(_:)), #selector(showPreviousImage(_:))].contains(item.action) {
             return !model.group.isEmpty
+        }
+        if item.action == #selector(toggleTiling(_:)) {
+            item.state = model.isTiled ? .on : .off
+            return model.image != nil && !model.group.isEmpty
         }
         if item.action == #selector(toggleOverplotting(_:)) {
             item.state = model.isOverplotting ? .on : .off

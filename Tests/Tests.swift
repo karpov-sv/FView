@@ -461,6 +461,19 @@ final class Tests: XCTestCase {
         XCTAssertEqual(Spreading.rounded(9), 10, accuracy: 1e-12)
     }
 
+    func testTiling() {
+        let wide = CGSize(width: 1200, height: 600)
+        XCTAssertEqual(Tiling.columns(1, in: wide, aspect: 1), 1)
+        XCTAssertEqual(Tiling.columns(2, in: wide, aspect: 1), 2)
+        XCTAssertEqual(Tiling.columns(2, in: CGSize(width: 600, height: 1200), aspect: 1), 1)
+        XCTAssertEqual(Tiling.columns(4, in: CGSize(width: 800, height: 800), aspect: 1), 2)
+        XCTAssertEqual(Tiling.columns(3, in: wide, aspect: 10), 1)
+        XCTAssertEqual(Tiling.columns(8, in: wide, aspect: 1), 4)
+        XCTAssertEqual(Tiling.columns(3, in: .zero, aspect: 1), 1)
+        let frames = Tiling.frames(3, in: CGSize(width: 801, height: 801), aspect: 1, gap: 1)
+        XCTAssertEqual(frames, [CGRect(x: 0, y: 0, width: 400, height: 400), CGRect(x: 401, y: 0, width: 400, height: 400), CGRect(x: 0, y: 401, width: 400, height: 400)])
+    }
+
     func testCubeShowsMiddlePlane() throws {
         let url = try write { self.image($0, [4, 4, 3], (0..<48).map { Double($0 / 16) }, [], &$1) }
         let file = try FITSFile(url: url)

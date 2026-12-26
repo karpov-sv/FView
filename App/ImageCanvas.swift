@@ -8,19 +8,21 @@ struct ImageCanvasView: NSViewRepresentable {
 
     func makeNSView(context: Context) -> ImageCanvas {
         let canvas = ImageCanvas(viewer: viewer, model: model)
-        viewer.canvas = canvas
+        viewer.canvases.add(canvas)
         return canvas
     }
 
     func updateNSView(_ canvas: ImageCanvas, context: Context) {
+        let isTiled = !viewer.tiles.isEmpty, isSelected = model === viewer.image, cut = viewer.shownCut(on: model)
+        if isSelected { viewer.canvas = canvas }
         // Reading them here is what makes SwiftUI call this when they change
         canvas.show(model, layout: viewer.layout(of: model))
         // The panner would come and go with the images blinked
-        canvas.update(overview: model.overview, cuts: model.cuts, display: model.display, showsPanner: viewer.showsPanner && !viewer.isBlinking)
+        canvas.update(overview: model.overview, cuts: model.cuts, display: model.display, showsPanner: viewer.showsPanner && !viewer.isBlinking && (isSelected || !isTiled))
         canvas.update(lines: model.markers(viewer.lineMarks))
         canvas.update(showsGrid: viewer.showsGrid, showsCompass: viewer.showsCompass)
-        canvas.update(marks: viewer.catalogue?.marks, selected: viewer.catalogue?.selection.rows ?? [])
-        canvas.update(tool: viewer.tool, line: model.cut?.line, aperture: model.centeredAperture,
+        canvas.update(marks: viewer.catalogue?.marks(on: model), selected: viewer.catalogue?.selection.rows ?? [])
+        canvas.update(tool: viewer.tool, line: cut.line, aperture: cut.aperture,
                       marked: model.marked.flatMap { model.profile?.point($0)?.position })
     }
 }
@@ -47,8 +49,6 @@ final class ImageCanvas: MTKView {
         /// Nil for tiles that could not be read.
         var tiles: [Tile: MTLTexture?] = [:]
         var lastUse: [Tile: Int] = [:]
-        /// How it was seen, and in what layout, to come back to when it is not matched to the others.
-        var view: (GroupView, ImageLayout)?
         var wanted: [Tile] = []
         var isReading = false
         var layout: ImageLayout {
@@ -90,6 +90,8 @@ final class ImageCanvas: MTKView {
     private var selected: (points: [SIMD2<Float>], buffer: MTLBuffer)?
     /// Where the button was pressed, while it may still be a click.
     private var pressed: CGPoint?
+    /// Where the pointer is in another of the images side by side, in the layout.
+    private var pointer: CGPoint?
     /// The mark under the pointer.
     private var hoveredMark: CGPoint?
     private var lineDrag: LineDrag?
@@ -147,7 +149,9 @@ final class ImageCanvas: MTKView {
         contents = [model.id: content]
         center = CGPoint(x: layout.extent.midX, y: layout.extent.midY)
         // As the others of its group, if they were seen
-        if viewer.matching != .off, let view = viewer.groupView { (center, scale, isFitted) = (view.center, view.scale, view.fitted == model.id) }
+        if viewer.matching != .off {
+            if let view = viewer.groupView { (center, scale, isFitted) = (view.center, view.scale, view.fitted == model.id) }
+        } else if let (view, its) = viewer.ownViews[model.id], its === layout { (center, scale, isFitted) = (view.center, view.scale, view.fitted != nil) }
         super.init(frame: .zero, device: renderer?.device)
         colorPixelFormat = .bgra8Unorm
         colorspace = CGColorSpace(name: CGColorSpace.sRGB)
@@ -206,7 +210,7 @@ final class ImageCanvas: MTKView {
         guard new !== model else { return update(layout: layout) }
         let old = self.layout, wasFitted = isFitted
         content.wanted = []
-        content.view = (GroupView(center: center, scale: scale, fitted: isFitted ? model.id : nil), old)
+        viewer.ownViews[model.id] = (view, old)
         contents = contents.filter { viewer.imagesKept.contains($0.key) }
         content = contents[new.id] ?? Content(new, layout: layout)
         content.layout = layout
@@ -215,7 +219,7 @@ final class ImageCanvas: MTKView {
         (marks, selected, selectedRows, spectralLines) = (nil, nil, [], [])
         if viewer.matching == .off {
             isFitted = true
-            if let (view, its) = content.view, its === layout { (center, scale, isFitted) = (view.center, view.scale, view.fitted != nil) }
+            if let (view, its) = viewer.ownViews[new.id], its === layout { (center, scale, isFitted) = (view.center, view.scale, view.fitted != nil) }
         } else if let view = viewer.groupView { isFitted = view.fitted == new.id || wasFitted && layout.extent == old.extent } else { isFitted = true }
         settle()
     }
@@ -227,6 +231,8 @@ final class ImageCanvas: MTKView {
         content.layout = new
         center = new.place(middle)
         scale *= size / new.pixelSize
+        // The one that they follow tells its own then
+        if isFollowing, let view = viewer.groupView { (center, scale) = (view.center, view.scale) }
         marks = marks.flatMap { old in markBuffer(old.points).map { (old.id, old.points, $0, old.spacing) } }
         selected = selected.flatMap { old in markBuffer(old.points).map { (old.points, $0) } }
         settle()
@@ -292,7 +298,7 @@ final class ImageCanvas: MTKView {
         let points = new.map { new in new.indices(of: rows).map { new.points[$0] } } ?? []
         selected = markBuffer(points).map { (points, $0) }
         // Selected in the table, and out of sight here
-        if !isSelected, !isFitted, let first = points.first {
+        if !isSelected, !isFitted, !isFollowing, let first = points.first {
             let isSeen = points.contains { bounds.contains(viewPoint(CGPoint(x: Double($0.x), y: Double($0.y)))) }
             // SwiftUI is updating now, when its state is not to be changed
             if !isSeen { DispatchQueue.main.async { [weak self] in self?.move(to: CGPoint(x: Double(first.x), y: Double(first.y))) } }
@@ -385,6 +391,13 @@ final class ImageCanvas: MTKView {
         if let marked {
             let at = viewPoint(marked)
             mark.addEllipse(in: CGRect(x: at.x - 5, y: at.y - 5, width: 10, height: 10))
+        }
+        if let pointer {
+            let at = viewPoint(layout: pointer)
+            for (dx, dy) in [(1.0, 0.0), (-1, 0), (0, 1), (0, -1)] {
+                mark.move(to: CGPoint(x: at.x + 4 * dx, y: at.y + 4 * dy))
+                mark.addLine(to: CGPoint(x: at.x + 11 * dx, y: at.y + 11 * dy))
+            }
         }
         if let hoveredMark {
             let at = viewPoint(hoveredMark), radius = markRadius + 3
@@ -604,7 +617,47 @@ final class ImageCanvas: MTKView {
 
     private func moved() {
         place()
-        tell()
+        tell(isMoved: true)
+    }
+
+    // MARK: Side by side
+
+    private var view: GroupView { GroupView(center: center, scale: scale, fitted: isFitted ? model.id : nil) }
+
+    func shows(_ image: ImageModel?) -> Bool { model === image }
+
+    /// Whether another one tells how this one is seen.
+    private var isFollowing: Bool { viewer.isTiledTogether && !isFitted && !(model === viewer.image && viewer.groupView?.fitted == nil) }
+
+    /// Has the others of the group seen the same.
+    func lead() {
+        viewer.groupView = view
+        guard viewer.isTiledTogether else { return }
+        for other in viewer.canvases.allObjects where other !== self { other.follow(view) }
+    }
+
+    private func follow(_ view: GroupView) {
+        guard isFitted || center != view.center || scale != view.scale else { return }
+        (center, scale, isFitted) = (view.center, view.scale, false)
+        place()
+        report()
+    }
+
+    /// The same place in the others, to see what is there.
+    private func share(pointer at: CGPoint?) {
+        guard viewer.isTiledTogether else { return }
+        for other in viewer.canvases.allObjects where other !== self {
+            other.pointer = at
+            let point = at.map(other.layout.imagePoint)
+            other.model.point(at: point.map { (Double($0.x), Double($0.y)) })
+            other.placeCuts()
+        }
+    }
+
+    /// For the controls to be for this one.
+    private func select() {
+        guard model !== viewer.image, !viewer.tiles.isEmpty, let hdu = viewer.reference(of: model) else { return }
+        viewer.selection = hdu
     }
 
     private func place() {
@@ -617,10 +670,20 @@ final class ImageCanvas: MTKView {
     }
 
     /// The model, and with it the panes around.
-    private func tell() {
+    private func tell(isMoved: Bool = false) {
         // It may be about to go away
-        guard !bounds.isEmpty, viewer.image === model else { return }
-        viewer.groupView = GroupView(center: center, scale: scale, fitted: isFitted ? model.id : viewer.groupView?.fitted)
+        guard !bounds.isEmpty, viewer.image === model || !viewer.tiles.isEmpty else { return }
+        if viewer.matching == .off { viewer.ownViews[model.id] = (view, layout) }
+        if viewer.isTiledTogether {
+            if isMoved || !isFollowing { lead() } else if let view = viewer.groupView { follow(view) }
+        } else if viewer.image === model {
+            viewer.groupView = GroupView(center: center, scale: scale, fitted: isFitted ? model.id : viewer.groupView?.fitted)
+        }
+        report()
+    }
+
+    private func report() {
+        guard !bounds.isEmpty else { return }
         let zoom = Double(pixelScale * backing)
         if model.zoom != zoom { model.zoom = zoom }
         let sight = sight
@@ -675,7 +738,10 @@ final class ImageCanvas: MTKView {
 
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
-        DispatchQueue.main.async { [weak self] in self?.moved() }
+        DispatchQueue.main.async { [weak self] in
+            self?.place()
+            self?.tell()
+        }
     }
 
     // MARK: Events
@@ -705,6 +771,7 @@ final class ImageCanvas: MTKView {
 
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
+        select()
         if event.clickCount == 2 { zoomToFit() }
         // With the tool for circles a click makes one
         pressed = event.clickCount == 1 && tool != .radial ? location(event) : nil
@@ -738,6 +805,11 @@ final class ImageCanvas: MTKView {
         point(event)
     }
 
+    override func rightMouseDown(with event: NSEvent) {
+        select()
+        super.rightMouseDown(with: event)
+    }
+
     /// Sideways for the brightness, up and down for the contrast, as in ds9.
     override func rightMouseDragged(with event: NSEvent) {
         let width = cuts.high - cuts.low
@@ -751,10 +823,14 @@ final class ImageCanvas: MTKView {
     override func mouseMoved(with event: NSEvent) { point(event) }
     override func mouseExited(with event: NSEvent) {
         model.point(at: nil)
+        if viewer.pointed === model { viewer.pointed = nil }
+        share(pointer: nil)
         hoverMark(at: nil)
     }
 
     private func hoverMark(at point: CGPoint?) {
+        // The catalogue knows those of the selected one
+        guard model === viewer.image else { return }
         let new = viewer.catalogue?.hover(at: point, within: (markRadius + 3) / pixelScale)
         guard new != hoveredMark else { return }
         hoveredMark = new
@@ -764,6 +840,12 @@ final class ImageCanvas: MTKView {
     private func point(_ event: NSEvent) {
         let at = isOverPanner(event) ? layout.imagePoint(panner.layoutPoint(panner.convert(event.locationInWindow, from: nil))) : imagePoint(location(event))
         model.point(at: (Double(at.x), Double(at.y)))
+        if !viewer.tiles.isEmpty, viewer.pointed !== model { viewer.pointed = model }
+        if pointer != nil {
+            pointer = nil
+            placeCuts()
+        }
+        share(pointer: layout.place(at))
         hoverMark(at: isOverPanner(event) ? nil : at)
     }
 
@@ -826,6 +908,8 @@ final class ImageCanvas: MTKView {
                                 pixel: [Float(2 / (bounds.width * backing)), Float(2 / (bounds.height * backing))],
                                 radius: Float(radius * backing), width: Float(width * backing), colour: colour)
         }
+        // Not before the image itself
+        guard content.overview != nil else { return (quads, []) }
         var drawn = marks.map { [rings($0.buffer, $0.points.count, radius: markRadius, width: min(1.25, markRadius * 0.6), [0.2, 0.85, 1, 1])] } ?? []
         if let selected { drawn.append(rings(selected.buffer, selected.points.count, radius: markRadius + 2, width: 2.5, [1, 0.75, 0, 1])) }
         return (quads, drawn)

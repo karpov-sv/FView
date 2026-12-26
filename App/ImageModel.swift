@@ -95,6 +95,8 @@ final class ImageModel {
     var unit: String? { hdu.header.string("BUNIT") }
 
     private(set) var readout = ""
+    /// The value alone.
+    private(set) var value = ""
     /// What the view covers, in pixels of the image, and past its sides if there is place for that.
     var sight = CGRect.zero
     /// What is in sight, in pixels of the image.
@@ -348,7 +350,7 @@ final class ImageModel {
     private func readPixel() {
         guard !isReadingPixel else { return }
         guard let start = pointer else {
-            readout = ""
+            (readout, value) = ("", "")
             return
         }
         isReadingPixel = true
@@ -358,10 +360,11 @@ final class ImageModel {
                 let (x, y, plane) = (Int(at.x), Int(at.y), plane)
                 let value = try? await reader.read { [hdu] in try $0.readPixel(hdu, plane: plane, x: x, y: y) }
                 guard let now = pointer else {
-                    readout = ""
+                    (readout, self.value) = ("", "")
                     break
                 }
                 readout = describe(at, value)
+                self.value = value.map(text) ?? ""
                 if now == at { break }
                 at = now
             }

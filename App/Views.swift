@@ -187,28 +187,15 @@ struct ImagePane: View {
         VStack(spacing: 0) {
             controls.padding(8)
             Divider()
-            HStack(spacing: 0) {
-                if let spectral = model.spectral, !spectral.isHorizontal { WavelengthAxis(model: model, axis: spectral.axis, isVertical: true) }
-                ImageCanvasView(viewer: viewer, model: model)
-                    .overlay {
-                        if model.overview == nil {
-                            if let problem = model.problem {
-                                ContentUnavailableView("Cannot Read the Image", systemImage: "exclamationmark.triangle", description: Text(problem))
-                            } else {
-                                ProgressView()
-                            }
-                        }
-                    }
-                    .frame(minHeight: 100)
-            }
-            if let spectral = model.spectral, spectral.isHorizontal { WavelengthAxis(model: model, axis: spectral.axis, isVertical: false) }
+            let tiles = viewer.tiles
+            if !tiles.isEmpty { TileGrid(viewer: viewer, tiles: tiles).frame(minHeight: 100) } else { canvas }
             if model.cut != nil, !model.isPlotDetached {
                 Divider().overlay { plotResizer }
                 ProfilePane(viewer: viewer, model: model).id(model.id).frame(height: plotHeight)
             }
             Divider()
             HStack {
-                Text(model.readout).textSelection(.enabled).layoutPriority(1)
+                Text((viewer.pointed ?? model).readout).textSelection(.enabled).layoutPriority(1)
                 if let catalogue = viewer.catalogue { CatalogueReadout(model: catalogue).padding(.leading, 8) }
                 Spacer()
                 if model.isSaving {
@@ -229,6 +216,27 @@ struct ImagePane: View {
             .padding(.horizontal, 8)
             .frame(height: 24)
         }
+        .onChange(of: model.display) { viewer.updateTiles() }
+        .onChange(of: model.plane) { viewer.updateTiles() }
+    }
+
+    /// The only image, with its axis.
+    @ViewBuilder private var canvas: some View {
+        HStack(spacing: 0) {
+            if let spectral = model.spectral, !spectral.isHorizontal { WavelengthAxis(model: model, axis: spectral.axis, isVertical: true) }
+            ImageCanvasView(viewer: viewer, model: model)
+                .overlay {
+                    if model.overview == nil {
+                        if let problem = model.problem {
+                            ContentUnavailableView("Cannot Read the Image", systemImage: "exclamationmark.triangle", description: Text(problem))
+                        } else {
+                            ProgressView()
+                        }
+                    }
+                }
+                .frame(minHeight: 100)
+        }
+        if let spectral = model.spectral, spectral.isHorizontal { WavelengthAxis(model: model, axis: spectral.axis, isVertical: false) }
     }
 
     /// A strip over the divider, to drag it by.

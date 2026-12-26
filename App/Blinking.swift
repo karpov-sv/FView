@@ -99,6 +99,9 @@ struct BlinkBar: View {
                 .accessibilityLabel("Blink")
             Button { viewer.step(by: 1) } label: { Image(systemName: "chevron.right") }
                 .help("Next in the group (⌘])").accessibilityLabel("Next in Group")
+            Toggle(isOn: $viewer.isTiled) { Image(systemName: "square.grid.2x2") }
+                .toggleStyle(.button).disabled(viewer.image == nil)
+                .help("Tile: show the images of the group side by side (⌘T). With Match on they move together").accessibilityLabel("Tile")
             Spacer(minLength: 0)
             Picker("Every", selection: $viewer.blinkInterval) {
                 ForEach(ViewerModel.blinkIntervals, id: \.self) { Text("\($0.formatted()) s").tag($0) }

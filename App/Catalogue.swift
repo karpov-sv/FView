@@ -13,6 +13,7 @@ final class RowSelection {
 /// Positions from a table, marked over an image.
 @MainActor @Observable
 final class CatalogueModel {
+    let id = UUID()
     let name: String
     let hdu: FITSHDU
     /// Of the file with the table.
@@ -58,7 +59,11 @@ final class CatalogueModel {
     @ObservationIgnored private var passing: [Bool]?
     @ObservationIgnored private var generation = 0
     /// Those for the images seen before, to go from one to another and back.
-    @ObservationIgnored private var known: [UUID: CatalogueMarks] = [:]
+    private var known: [UUID: CatalogueMarks] = [:]
+    /// Images seen together with the one they are over, to be marked too.
+    @ObservationIgnored var alongside: [ImageModel] = [] {
+        didSet { markOthers() }
+    }
     @ObservationIgnored private var image: UUID
     @ObservationIgnored private var hoveredRow: Int?
 
@@ -92,7 +97,7 @@ final class CatalogueModel {
         self.image = image.id
         size = (image.width, image.height)
         // Reading anything anew forgets them
-        var kept = known.count < 32 ? known : [:]
+        var kept = known.count < 32 || !alongside.isEmpty ? known : [:]
         kept[old] = before
         if let marks = kept[image.id] {
             generation += 1
@@ -104,7 +109,31 @@ final class CatalogueModel {
             load()
         }
         known = kept
+        markOthers()
     }
+
+    func marks(on image: ImageModel) -> CatalogueMarks? { image.id == self.image ? marks : known[image.id] }
+
+    /// By the same positions, once these are read.
+    private func markOthers() {
+        guard !isLoading, marks != nil, let x, let y, let xs = values[source(x: x)], let ys = values[Source(column: y, isRightAscension: false)] else { return }
+        let asked = generation, kind = kind, passing = passing, units = units(x, y), isEquatorial = isEquatorial
+        for other in alongside where other.id != image && known[other.id] == nil {
+            guard kind != .sky || other.sky?.equatorial == isEquatorial else { continue }
+            let id = other.id, sky = other.sky, width = other.width, height = other.height
+            Task {
+                let found = await Task.detached {
+                    CatalogueMarks(x: xs, y: ys, units: units, kind: kind, passing: passing, sky: sky, width: width, height: height)
+                }.value
+                // Read anew meanwhile, or not, for the selected one to be another one is no matter
+                if asked == generation || (known[id] == nil && kind == self.kind && passing == self.passing && x == self.x && y == self.y) { known[id] = found }
+            }
+        }
+    }
+
+    private func source(x: Int) -> Source { Source(column: x, isRightAscension: columns[x].isText && isEquatorial) }
+
+    private func units(_ x: Int, _ y: Int) -> (String?, String?) { (columns[x].isText ? nil : columns[x].unit, columns[y].isText ? nil : columns[y].unit) }
 
     /// Leaves the rows satisfying an expression, or all of them if it is empty.
     func filter(_ expression: String) {
@@ -125,8 +154,8 @@ final class CatalogueModel {
             problem = "The image has no coordinates on the sky"
             return
         }
-        let asked = generation, hdu = hdu, kind = kind, sky = sky, size = size, units = (columns[x].isText ? nil : columns[x].unit, columns[y].isText ? nil : columns[y].unit)
-        let sources = (x: Source(column: x, isRightAscension: columns[x].isText && isEquatorial), y: Source(column: y, isRightAscension: false))
+        let asked = generation, hdu = hdu, kind = kind, sky = sky, size = size, units = units(x, y)
+        let sources = (x: source(x: x), y: Source(column: y, isRightAscension: false))
         isLoading = true
         Task {
             var failure: String?
@@ -167,6 +196,7 @@ final class CatalogueModel {
             isLoading = false
             marks = found
             problem = failure ?? (kind == .sky && sky?.isB1950 == true ? "The image is in B1950: positions in J2000 are shifted" : nil)
+            markOthers()
         }
     }
 

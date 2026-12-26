@@ -94,11 +94,25 @@ final class ViewerModel: Identifiable {
 
     private(set) var groups = HDUGroups()
     /// Those of the group shown so far, for going from one to another to read nothing.
-    @ObservationIgnored private var images: [HDUReference: ImageModel] = [:]
+    private var images: [HDUReference: ImageModel] = [:]
     /// The one that the others of the group are matched to: the first one shown, or that shown when this was turned on.
     private(set) var frame: ImageModel?
     /// Told by the canvas. Nil for a group not seen yet.
     @ObservationIgnored var groupView: GroupView?
+    /// How each was seen, and in what layout, when they are not matched to each other.
+    @ObservationIgnored var ownViews: [UUID: (GroupView, ImageLayout)] = [:]
+    /// All the views of images, for them to move together.
+    @ObservationIgnored let canvases = NSHashTable<ImageCanvas>.weakObjects()
+    /// Whether the images of a group are side by side.
+    var isTiled = false {
+        didSet {
+            guard isTiled != oldValue else { return }
+            if isTiled { isBlinking = false }
+            pointed = nil
+        }
+    }
+    /// The one under the pointer, of those side by side.
+    var pointed: ImageModel?
     @ObservationIgnored private var groupCut: GroupCut?
     @ObservationIgnored private var matched: [UUID: ImageLayout?] = [:]
     var matching = Matching.off {
@@ -107,11 +121,13 @@ final class ViewerModel: Identifiable {
             // From now on the others are to follow this one
             if oldValue == .off, image != nil { frame = image }
             forgetLayouts()
+            if oldValue == .off, isTiledTogether { canvases.allObjects.first { $0.shows(image) }?.lead() }
         }
     }
     var isBlinking = false {
         didSet {
             guard isBlinking != oldValue else { return }
+            if isBlinking { isTiled = false }
             blinking?.cancel()
             blinking = isBlinking ? Task { [weak self] in await Self.blink { self } } : nil
         }
@@ -260,18 +276,37 @@ final class ViewerModel: Identifiable {
     /// Shows another image of the group as the present one is shown.
     private func replaceImage(by new: ImageModel) {
         if let old = image, old !== new {
-            var display = old.display
-            // Cuts set by hand are for one image only
-            if display.interval == nil || new.display.interval == nil { (display.interval, display.isLocal) = (new.display.interval, new.display.isLocal) }
-            if new.display != display { new.display = display }
-            if matching != .off {
-                if new.planeCount == old.planeCount { new.plane = old.plane }
-                carryCut(from: old, to: new)
-            }
+            passDisplay(of: old, to: new)
+            if matching != .off { carryCut(from: old, to: new) }
         }
         spectrum = nil
         showsData = false
         image = new
+    }
+
+    private func passDisplay(of old: ImageModel, to new: ImageModel) {
+        var display = old.display
+        // Cuts set by hand are for one image only
+        if display.interval == nil || new.display.interval == nil { (display.interval, display.isLocal) = (new.display.interval, new.display.isLocal) }
+        if new.display != display { new.display = display }
+        if matching != .off, new.planeCount == old.planeCount, new.plane != old.plane { new.plane = old.plane }
+    }
+
+    /// Of a group shown, if it was read already.
+    func known(_ hdu: HDUReference) -> ImageModel? { images[hdu] }
+
+    func reference(of image: ImageModel) -> HDUReference? { images.first { $0.value === image }?.key }
+
+    func readTiles(_ tiles: [HDUReference]) async {
+        // All at once, being of different files
+        await withTaskGroup(of: Void.self) { tasks in for hdu in tiles { tasks.addTask { _ = await self.image(of: hdu) } } }
+        updateTiles()
+    }
+
+    /// Shows the others as the selected one is shown.
+    func updateTiles() {
+        guard let image else { return }
+        for hdu in tiles { if let other = images[hdu], other !== image { passDisplay(of: image, to: other) } }
     }
 
     private func carryCut(from old: ImageModel, to new: ImageModel) {
@@ -316,6 +351,7 @@ final class ViewerModel: Identifiable {
         spreadRange = nil
         frame = nil
         groupView = nil
+        ownViews = [:]
         forgetLayouts()
     }
 
@@ -357,6 +393,10 @@ final class ViewerModel: Identifiable {
     func remove(_ file: OpenFile) {
         guard files.count > 1, let i = files.firstIndex(where: { $0 === file }) else { return }
         closePlotWindows(of: file)
+        // Another one side by side with it, for the rest to stay as they are
+        let tiles = tiles
+        if file === current, let n = tiles.firstIndex(where: { $0.file == file.id }),
+           let next = (tiles[n...] + tiles[..<n].reversed()).first(where: { $0.file != file.id }) { selection = next }
         files.remove(at: i)
         updateGroups()
         images = images.filter { $0.key.file != file.id }
