@@ -9,8 +9,8 @@ enum SavePanel {
     @Observable
     final class Options {
         var format: String
-        /// Whether to take the second of the two choices.
-        var isSecond = false
+        /// Which of the choices is taken.
+        var choice = 0
         @ObservationIgnored var onFormat: ((String) -> Void)?
 
         init(format: String) { self.format = format }
@@ -18,9 +18,9 @@ enum SavePanel {
 
     static func save(_ table: TableModel, name: String, over window: NSWindow) {
         ask("\(plain(name)) table", formats: TableFormat.allCases.map(\.rawValue), key: "tableFormat",
-            choice: table.selection.rows.isEmpty ? nil : ("Rows:", "All shown (\(table.shownCount))", "Selected (\(table.selection.rows.count))"), over: window) { url, options in
+            choice: table.selection.rows.isEmpty ? nil : ("Rows:", ["All shown (\(table.shownCount))", "Selected (\(table.selection.rows.count))"]), over: window) { url, options in
             Task {
-                do { try await table.save(to: url, as: TableFormat(rawValue: options.format) ?? .fits, isSelectionOnly: options.isSecond) } catch {
+                do { try await table.save(to: url, as: TableFormat(rawValue: options.format) ?? .fits, isSelectionOnly: options.choice == 1) } catch {
                     window.presentError(error, modalFor: window, delegate: nil, didPresent: nil, contextInfo: nil)
                 }
             }
@@ -38,12 +38,18 @@ enum SavePanel {
         }
     }
 
-    static func save(_ image: ImageModel, from canvas: ImageCanvas, name: String, over window: NSWindow) {
+    static func save(_ image: ImageModel, of viewer: ViewerModel, from canvas: ImageCanvas, name: String, over window: NSWindow) {
         let size = ImagePicture.size(width: image.width, height: image.height)
         let whole = "Whole image, \(size.width) × \(size.height) pixels" + (size.binning > 1 ? ", reduced \(size.binning) times" : "")
-        ask("\(plain(name)) image", formats: ["png"], key: "imageFormat", choice: ("Save:", "As in the window, with the marks", whole), over: window) { url, options in
+        let isTiled = !viewer.tiles.isEmpty
+        let choices = isTiled ? ["All side by side, with the marks", "The selected one as in the window, with the marks", "The selected one whole" + whole.dropFirst("Whole image".count)]
+            : ["As in the window, with the marks", whole]
+        ask("\(plain(name)) image", formats: ["png"], key: "imageFormat", choice: ("Save:", choices), over: window) { url, options in
             Task {
-                do { try await image.save(to: url, from: options.isSecond ? nil : canvas) } catch {
+                do {
+                    let choice = options.choice - (isTiled ? 1 : 0)
+                    try await image.save(to: url) { choice < 0 ? await viewer.tilesPicture() : choice == 0 ? await canvas.picture() : try await ImagePicture.whole(image) }
+                } catch {
                     window.presentError(error, modalFor: window, delegate: nil, didPresent: nil, contextInfo: nil)
                 }
             }
@@ -52,7 +58,7 @@ enum SavePanel {
 
     private static func plain(_ name: String) -> String { (name as NSString).deletingPathExtension }
 
-    private static func ask(_ name: String, formats: [String], key: String, choice: (label: String, first: String, second: String)? = nil, over window: NSWindow,
+    private static func ask(_ name: String, formats: [String], key: String, choice: (label: String, titles: [String])? = nil, over window: NSWindow,
                             _ save: @escaping (URL, Options) -> Void) {
         let panel = NSSavePanel(), last = UserDefaults.standard.string(forKey: key) ?? ""
         let options = Options(format: formats.contains(last) ? last : formats[0])
@@ -78,7 +84,7 @@ enum SavePanel {
 private struct SaveOptions: View {
     @Bindable var options: SavePanel.Options
     let formats: [String]
-    let choice: (label: String, first: String, second: String)?
+    let choice: (label: String, titles: [String])?
 
     var body: some View {
         Form {
@@ -90,9 +96,8 @@ private struct SaveOptions: View {
                 .onChange(of: options.format) { options.onFormat?(options.format) }
             }
             if let choice {
-                Picker(choice.label, selection: $options.isSecond) {
-                    Text(choice.first).tag(false)
-                    Text(choice.second).tag(true)
+                Picker(choice.label, selection: $options.choice) {
+                    ForEach(Array(choice.titles.enumerated()), id: \.offset) { Text($0.element).tag($0.offset) }
                 }
             }
         }

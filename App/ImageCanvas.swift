@@ -20,7 +20,8 @@ struct ImageCanvasView: NSViewRepresentable {
         // The panner would come and go with the images blinked
         canvas.update(overview: model.overview, cuts: model.cuts, display: model.display, showsPanner: viewer.showsPanner && !viewer.isBlinking && (isSelected || !isTiled))
         canvas.update(lines: model.markers(viewer.lineMarks))
-        canvas.update(showsGrid: viewer.showsGrid, showsCompass: viewer.showsCompass)
+        // Under the name of the image
+        canvas.update(showsGrid: viewer.showsGrid, showsCompass: viewer.showsCompass, covered: isTiled ? 30 : 0)
         canvas.update(marks: viewer.catalogue?.marks(on: model), selected: viewer.catalogue?.selection.rows ?? [])
         canvas.update(tool: viewer.tool, line: cut.line, aperture: cut.aperture,
                       marked: model.marked.flatMap { model.profile?.point($0)?.position })
@@ -247,7 +248,8 @@ final class ImageCanvas: MTKView {
         DispatchQueue.main.async { [weak self] in self?.tell() }
     }
 
-    func update(showsGrid: Bool, showsCompass: Bool) {
+    func update(showsGrid: Bool, showsCompass: Bool, covered: CGFloat) {
+        skyOverlay.covered = covered
         guard showsGrid != self.showsGrid || showsCompass != self.showsCompass else { return }
         (self.showsGrid, self.showsCompass) = (showsGrid, showsCompass)
         placeSky()
@@ -624,6 +626,8 @@ final class ImageCanvas: MTKView {
 
     private var view: GroupView { GroupView(center: center, scale: scale, fitted: isFitted ? model.id : nil) }
 
+    var tile: HDUReference? { viewer.reference(of: model) }
+
     func shows(_ image: ImageModel?) -> Bool { model === image }
 
     /// Whether another one tells how this one is seen.
@@ -863,7 +867,9 @@ final class ImageCanvas: MTKView {
     }
 
     /// What there is to be seen of the image, in the pixels of the screen, with the marks and the cuts.
-    func picture() async -> CGImage? {
+    ///
+    /// - Parameter isCropped: Whether to leave out what is around the image.
+    func picture(isCropped: Bool = true) async -> CGImage? {
         // The tiles of it may still be on their way
         for _ in 0..<200 where !content.wanted.isEmpty { try? await Task.sleep(for: .milliseconds(50)) }
         let width = Int(bounds.width * backing), height = Int(bounds.height * backing), (quads, marks) = parts()
@@ -886,6 +892,7 @@ final class ImageCanvas: MTKView {
             context.addPath(path)
             context.strokePath()
         }
+        guard isCropped else { return context.makeImage() }
         // Rows of a picture go from the top
         let xs = outline.map(\.x), ys = outline.map(\.y), low = CGPoint(x: xs.min()!, y: ys.min()!), high = CGPoint(x: xs.max()!, y: ys.max()!)
         let part = CGRect(x: low.x * backing, y: CGFloat(height) - high.y * backing, width: (high.x - low.x) * backing, height: (high.y - low.y) * backing)

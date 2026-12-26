@@ -313,15 +313,11 @@ final class ImageModel {
     /// Whether a picture of it is being made, which may take a while.
     private(set) var isSaving = false
 
-    /// Saves the whole image, or what there is of it in the window.
-    func save(to url: URL, from canvas: ImageCanvas?) async throws {
+    /// Saves a picture of it, or with it.
+    func save(to url: URL, _ picture: () async throws -> CGImage?) async throws {
         isSaving = true
         defer { isSaving = false }
-        let image: CGImage
-        if let canvas {
-            guard let picture = await canvas.picture() else { throw CocoaError(.fileWriteUnknown) }
-            image = picture
-        } else { image = try await ImagePicture.whole(self) }
+        guard let image = try await picture() else { throw CocoaError(.fileWriteUnknown) }
         try await Task.detached { try ImagePicture.write(image, to: url) }.value
     }
 

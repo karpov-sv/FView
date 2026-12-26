@@ -5,6 +5,10 @@ import FITSKit
 final class SkyOverlay: NSView {
     private var sky: SkyCoordinates?
     private var showsGrid = false, showsCompass = false
+    /// Of the strip at the top of the view that something else is over.
+    var covered: CGFloat = 0 {
+        didSet { if covered != oldValue { needsDisplay = true } }
+    }
     /// Of the image in the view.
     private var outline: [CGPoint] = []
     private var position: (CGPoint) -> (longitude: Double, latitude: Double)? = { _ in nil }
@@ -117,7 +121,7 @@ final class SkyOverlay: NSView {
         let tips = [north, east]
         // With the letters
         let reach = length + 16, xs = [0] + tips.map { $0.dx * reach }, ys = [0] + tips.map { $0.dy * reach }
-        let origin = CGPoint(x: area.minX + 12 - xs.min()!, y: area.maxY - 12 - ys.max()!)
+        let origin = CGPoint(x: area.minX + 12 - xs.min()!, y: min(area.maxY - 12, bounds.maxY - covered) - ys.max()!)
         let path = CGMutablePath()
         for tip in tips {
             let end = CGPoint(x: origin.x + tip.dx * length, y: origin.y + tip.dy * length), angle = atan2(tip.dy, tip.dx)

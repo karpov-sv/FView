@@ -62,6 +62,55 @@ extension ViewerModel {
     }
 }
 
+extension ViewerModel {
+    /// All the images side by side as they are in the window, with their names.
+    func tilesPicture() async -> CGImage? {
+        let tiles = tiles, overplotted = overplotted
+        let canvases = canvases.allObjects.filter { canvas in canvas.window != nil && !canvas.bounds.isEmpty && canvas.tile.map(tiles.contains) == true }
+        guard let first = canvases.first, let scale = first.window?.backingScaleFactor else { return nil }
+        let frames = canvases.map { $0.convert($0.bounds, to: nil) }, whole = frames.dropFirst().reduce(frames[0]) { $0.union($1) }
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(data: nil, width: Int((whole.width * scale).rounded()), height: Int((whole.height * scale).rounded()), bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        context.scaleBy(x: scale, y: scale)
+        func draw(_ body: () -> Void) {
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
+            first.effectiveAppearance.performAsCurrentDrawingAppearance(body)
+            NSGraphicsContext.restoreGraphicsState()
+        }
+        draw {
+            NSColor.windowBackgroundColor.setFill()
+            CGRect(origin: .zero, size: whole.size).fill()
+        }
+        for (canvas, frame) in zip(canvases, frames) {
+            // At whole pixels, for the image to stay as it is
+            let corner = CGPoint(x: ((frame.minX - whole.minX) * scale).rounded() / scale, y: ((frame.minY - whole.minY) * scale).rounded() / scale)
+            if let picture = await canvas.picture(isCropped: false) {
+                context.draw(picture, in: CGRect(x: corner.x, y: corner.y, width: CGFloat(picture.width) / scale, height: CGFloat(picture.height) / scale))
+            }
+            guard let hdu = canvas.tile, let model = known(hdu) else { continue }
+            let colour = overplotted.first { $0.model === model }?.colour
+            let caption = name(inGroup: tiles, hdu) + (colour.flatMap { _ in TileCaption.width(of: model) }.map { "  " + $0 } ?? "")
+            draw {
+                let style = NSMutableParagraphStyle()
+                style.lineBreakMode = .byTruncatingMiddle
+                let text = NSAttributedString(string: caption, attributes: [.font: NSFont.preferredFont(forTextStyle: .caption1), .foregroundColor: NSColor.labelColor, .paragraphStyle: style])
+                let dot: CGFloat = colour == nil ? 0 : 13, size = text.size(), width = min(ceil(size.width), max(frame.width - 24 - dot, 0))
+                let box = CGRect(x: corner.x + 6, y: corner.y + frame.height - 6 - ceil(size.height) - 4, width: width + dot + 12, height: ceil(size.height) + 4)
+                NSColor.windowBackgroundColor.withAlphaComponent(0.8).setFill()
+                NSBezierPath(roundedRect: box, xRadius: 4, yRadius: 4).fill()
+                if let colour {
+                    colour.setFill()
+                    NSBezierPath(ovalIn: CGRect(x: box.minX + 6, y: box.midY - 3.5, width: 7, height: 7)).fill()
+                }
+                text.draw(with: CGRect(x: box.minX + 6 + dot, y: box.minY + 2, width: width, height: ceil(size.height)), options: .usesLineFragmentOrigin)
+            }
+        }
+        return context.makeImage()
+    }
+}
+
 /// The images of a group side by side. The one clicked is what the controls are for.
 struct TileGrid: View {
     let viewer: ViewerModel
@@ -123,7 +172,7 @@ private struct TileCaption: View {
         .allowsHitTesting(false)
     }
 
-    private static func width(of model: ImageModel) -> String? {
+    static func width(of model: ImageModel) -> String? {
         guard case .radial(_, let profile)? = model.sharedProfile ?? model.profile, let fit = profile.fit else { return nil }
         // On the sky, if known, for those with other pixels to be compared
         return "FWHM " + (model.pixelScale(at: profile.center).map { ProfilePane.text(angle: $0 * fit.fwhm) } ?? String(format: "%.2f px", fit.fwhm))

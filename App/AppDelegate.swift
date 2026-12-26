@@ -67,9 +67,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     }
 
     @objc func saveImage(_ sender: Any?) {
-        guard let window, let image = viewer?.image, let canvas else { return }
-        viewer?.isBlinking = false
-        SavePanel.save(image, from: canvas, name: fileName, over: window)
+        guard let window, let viewer, let image = viewer.image, let canvas else { return }
+        viewer.isBlinking = false
+        SavePanel.save(image, of: viewer, from: canvas, name: fileName, over: window)
     }
 
     /// The one with an image in it now, if there is one.
