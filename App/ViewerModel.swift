@@ -94,8 +94,6 @@ final class ViewerModel: Identifiable {
     private(set) var frame: ImageModel?
     /// Told by the canvas. Nil for a group not seen yet.
     @ObservationIgnored var groupView: GroupView?
-    /// How each was seen, and in what layout, when they are not matched to each other.
-    @ObservationIgnored var ownViews: [UUID: (GroupView, ImageLayout)] = [:]
     /// All the views of images, for them to move together.
     @ObservationIgnored let canvases = NSHashTable<ImageCanvas>.weakObjects()
     /// Whether the images of a group are side by side.
@@ -366,7 +364,6 @@ final class ViewerModel: Identifiable {
         spreadRange = nil
         frame = nil
         groupView = nil
-        ownViews = [:]
         forgetLayouts()
     }
 

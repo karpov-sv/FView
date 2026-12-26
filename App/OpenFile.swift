@@ -17,6 +17,12 @@ final class HDUOptions {
     /// The scale of a spectrum, and of the profiles of an image.
     var isLogarithmic = false
     var isProfileLogarithmic = false
+    /// How an image was last seen: the point of it in the middle, and the points of the screen for a pixel. Nil for the whole of it.
+    @ObservationIgnored var view: (middle: CGPoint, scale: CGFloat)?
+    /// Rows of the catalogue selected then.
+    @ObservationIgnored var seenRows = IndexSet()
+    /// Of a spectrum.
+    @ObservationIgnored let plotZoom = PlotZoom()
     /// Of the next line and of the next circle: the last ones used.
     @ObservationIgnored var lineWidth = 1
     @ObservationIgnored var apertureRadius = 20.0

@@ -6,7 +6,7 @@ import SwiftUI
 @MainActor @Observable
 final class SpectrumModel {
     let plot: Plot
-    @ObservationIgnored let plotZoom = PlotZoom()
+    var plotZoom: PlotZoom { options.plotZoom }
     private(set) var overplot: Overplot?
     /// What is to be drawn, but for the fit and the lines.
     private struct Composition {

@@ -54,11 +54,11 @@ Files opened later join the window that is there, with their HDUs in the list on
 - **Blinking** (⌘B) shows the images of a group one after another; ⌘] and ⌘[ go through them by hand. The controls are over the list of the files.
 - **Tiles** (⌘T) show the images of a group side by side. Click one for the controls to be for it. With Match on they move together, and the pointer, the line or the circle of one is seen in all of them, with the values there. Their profiles are plotted together, in the colours by the names of the images; **Normalise** brings them to the same level.
 - **Match** (**View → Match Images**) keeps the images of a group at the same place and zoom: by the sky, turned and scaled as the one shown, or by pixels. It is off at first, each image being seen on its own. Cuts, stretch and colours are those of each image in any case; **View → Use Cuts and Colours for Group** gives those of the selected one to the others.
-- Scroll to move, pinch or ⌘-scroll to zoom, double-click to fit. A panner in the corner shows the whole image.
+- Scroll to move, pinch or ⌘-scroll to zoom, double-click to fit. A panner in the corner shows the whole image. Each image is seen as it was left when coming back to it, while its file is open.
 - **Line cut**: values along a line, which may be averaged over a width.
 - **Radial profile**: centred on the source, with a Moffat fit. Option-click takes the point as it is.
 - **Online Data** in the File menu gets catalogues from VizieR for a region of the sky, which is that of the image in front unless given by hand. There is a list of the common ones, and any other can be given by its number, with conditions on its columns. What was found is marked over the image, and its table is added to the window, to be saved as any other. If one of the servers of VizieR does not work, another is asked.
-- **Catalogues**: positions from any open table, or from another file, marked over the image. Clicking a mark selects its row in the table, and the other way round.
+- **Catalogues**: positions from any open table, or from another file, marked over the image. Clicking a mark selects its row in the table, and the other way round. Double-clicking it goes to that row.
 
 ## Spectra and light curves
 

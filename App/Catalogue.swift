@@ -238,6 +238,8 @@ final class CatalogueModel {
 
     // MARK: Selection
 
+    func hasMark(at point: CGPoint, within reach: Double) -> Bool { marks?.nearest(to: point, within: reach) != nil }
+
     /// Selects the row of the mark at a point of the image, or none if there is no mark.
     ///
     /// - Parameter isExtending: Whether to add it to those selected, or to take it from them.
@@ -409,7 +411,7 @@ struct CatalogueBar: View {
             }
             Button { viewer.showCatalogueTable() } label: { Image(systemName: "tablecells") }
                 .buttonStyle(.borderless)
-                .help("Go to the table. Clicking a mark selects its row there, and the rows selected there are highlighted here")
+                .help("Go to the table. Clicking a mark selects its row there, double-clicking it goes to that row, and the rows selected there are highlighted here")
                 .accessibilityLabel("Show Table")
             Button { viewer.catalogue = nil } label: { Image(systemName: "xmark") }
                 .buttonStyle(.borderless)
