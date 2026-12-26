@@ -8,7 +8,9 @@ It is written in Swift, with Metal for the images, and needs nothing but the sys
 
 <img src="Screenshots/alerts.png" width="49%" alt="A folder of ZTF alerts as a table, with the cutouts and the light curve of one of them"> <img src="Screenshots/spectrum.png" width="49%" alt="Spectrum of a quasar with markers of spectral lines and a fit of H beta">
 
-<sub>Data: Digitized Sky Survey, STScI/NASA, by way of CDS hips2fits; public alerts of the Zwicky Transient Facility; composite spectrum of SDSS quasars, Vanden Berk et al. 2001.</sub>
+<img src="Screenshots/tiles.png" width="49%" alt="M51 in the ultraviolet, blue, red and infrared side by side, with the profiles along the same line through both galaxies"> <img src="Screenshots/spectra.png" width="49%" alt="Spectra of five stars from A0 to M7 plotted together, spread apart, with the lines of hydrogen">
+
+<sub>Data: Digitized Sky Survey, STScI/NASA, 2MASS and GALEX, by way of CDS hips2fits; public alerts of the Zwicky Transient Facility; composite spectrum of SDSS quasars, Vanden Berk et al. 2001; spectra of standard stars from CALSPEC, STScI.</sub>
 
 ## Installation
 

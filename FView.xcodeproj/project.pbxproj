@@ -130,6 +130,7 @@
 		F32BC1B024F48EB7990BA82E /* Avro.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3DA5B0A5C8A3BFE68A9CAAEA /* Avro.swift */; };
 		F414297394CCCF115B5AB9E8 /* putcole.c in Sources */ = {isa = PBXBuildFile; fileRef = 4166C85BEE6A4A527EBC0D32 /* putcole.c */; };
 		F61FDD2A2F33BF330CE730F1 /* PannerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 13A8651A2E0F4314D4D3631E /* PannerView.swift */; };
+		F6BDAC339EC7E884E12EF211 /* FView.icns in Resources */ = {isa = PBXBuildFile; fileRef = 91ED7970287C66EF7776B075 /* FView.icns */; };
 		F76816107CF6E2B96D47BD3A /* SkyCoordinates.swift in Sources */ = {isa = PBXBuildFile; fileRef = 186D27383E252EBE687762D6 /* SkyCoordinates.swift */; };
 		F978EC645F0D72BD567F3189 /* libFITSKit.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 455C728B8FF309AA68493BE9 /* libFITSKit.a */; };
 		FA43A0B3B4C65404031D7C9A /* editcol.c in Sources */ = {isa = PBXBuildFile; fileRef = B10CC9021AEA580633CD42A5 /* editcol.c */; };
@@ -236,6 +237,7 @@
 		8BEA8A5C5CDF29BEB9A82E51 /* wcssub.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = wcssub.c; sourceTree = "<group>"; };
 		8CE8F117EE9924C929655AB8 /* pliocomp.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = pliocomp.c; sourceTree = "<group>"; };
 		9006C6F72B9527C8985E5784 /* eval_y.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = eval_y.c; sourceTree = "<group>"; };
+		91ED7970287C66EF7776B075 /* FView.icns */ = {isa = PBXFileReference; lastKnownFileType = image.icns; path = FView.icns; sourceTree = "<group>"; };
 		975C8E7A364CC3E12083863F /* SpectrumPane.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpectrumPane.swift; sourceTree = "<group>"; };
 		9819E7E68DEDCCB6A0647E38 /* Orientation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Orientation.swift; sourceTree = "<group>"; };
 		9B0326AB9C9E89F1BA56736F /* ColumnPlot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ColumnPlot.swift; sourceTree = "<group>"; };
@@ -400,6 +402,7 @@
 				ADFF8794EA0AF4DEEEAF2BF1 /* Cuts.swift */,
 				65C69310730F5314AF9935FF /* Document.swift */,
 				B3A17F15C5F24391481322FA /* FileDrag.swift */,
+				91ED7970287C66EF7776B075 /* FView.icns */,
 				D231F3904144E10661D22309 /* ImageCanvas.swift */,
 				22C920ED6CE8BA1BB9EF9045 /* ImageModel.swift */,
 				ADBC2AED4925DF48F858A35B /* ImagePicture.swift */,
@@ -555,6 +558,7 @@
 			buildConfigurationList = C6865D55D2355C0B40BF89AC /* Build configuration list for PBXNativeTarget "FView" */;
 			buildPhases = (
 				115D919A6D6E3B6DE58CB860 /* Sources */,
+				34FB551840D6A1077E358789 /* Resources */,
 				1636D6B895091DACE220BC03 /* Frameworks */,
 			);
 			buildRules = (
@@ -636,6 +640,17 @@
 			);
 		};
 /* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		34FB551840D6A1077E358789 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				F6BDAC339EC7E884E12EF211 /* FView.icns in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
 
 /* Begin PBXShellScriptBuildPhase section */
 		1525FEBDD465EA883F50674D /* Copy Swift Objective-C Interface Header */ = {
