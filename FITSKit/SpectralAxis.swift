@@ -74,7 +74,7 @@ public struct SpectralAxis: Sendable {
     public static func ofImage(_ hdu: FITSHDU, primary: FITSHDU?) -> (axis: SpectralAxis, isHorizontal: Bool, slit: SpectralAxis?)? {
         guard case .image(let axes, _) = hdu.content, axes.count >= 2 else { return nil }
         var header = hdu.header
-        if (1...2).allSatisfy({ header.string("CTYPE\($0)") == nil && header.string("CRVAL\($0)") == nil }), let primary, case .image(let others, _) = primary.content,
+        if ["CTYPE1", "CRVAL1", "CTYPE2", "CRVAL2", "COEFF0"].allSatisfy({ header.string($0) == nil }), let primary, case .image(let others, _) = primary.content,
            !primary.hasData || others.prefix(2) == axes.prefix(2) { header = primary.header }
         // Only as the header says, for a bare number not to make a spectrum of any image
         for number in 1...2 where axes[number - 1] >= 100 {

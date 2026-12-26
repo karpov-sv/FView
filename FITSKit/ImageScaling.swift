@@ -9,8 +9,13 @@ public enum DisplayStretch: String, CaseIterable, Sendable {
 }
 
 extension FITSPlane {
-    /// The range of values to spread between black and white.
+    /// The range of values to spread between black and white, for the section with the data.
     public func limits(_ interval: DisplayInterval) -> (low: Float, high: Float) {
+        var pixels = pixels
+        if let section {
+            let inside = section.y.flatMap { self.pixels[($0 * width + section.x.lowerBound)..<($0 * width + section.x.upperBound)] }
+            if inside.contains(where: \.isFinite) { pixels = inside }
+        }
         // An odd step, not to follow the columns of the image
         let step = max(1, pixels.count / 50_000) | 1
         var sample = stride(from: 0, to: pixels.count, by: step).map { pixels[$0] }.filter(\.isFinite)

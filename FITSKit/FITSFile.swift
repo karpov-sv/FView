@@ -74,13 +74,53 @@ public struct FITSPlane: Sendable {
     public let planeCount: Int
     /// Whether a part of the image could not be read.
     public let isIncomplete: Bool
+    /// Those of its pixels that the automatic cuts are to be of. Nil for all.
+    var section: (x: Range<Int>, y: Range<Int>)?
 
     /// Pixels of a part of the image, given in its full resolution.
     func part(x: Range<Int>, y: Range<Int>) -> FITSPlane {
         let columns = (x.lowerBound / binning)..<min((x.upperBound + binning - 1) / binning, width)
         let rows = (y.lowerBound / binning)..<min((y.upperBound + binning - 1) / binning, height)
         return FITSPlane(width: columns.count, height: rows.count, pixels: rows.flatMap { pixels[($0 * width + columns.lowerBound)..<($0 * width + columns.upperBound)] },
-                         binning: binning, planeIndex: planeIndex, planeCount: planeCount, isIncomplete: isIncomplete)
+                         binning: binning, planeIndex: planeIndex, planeCount: planeCount, isIncomplete: isIncomplete,
+                         section: section.flatMap { section in
+                             let x = section.x.clamped(to: columns), y = section.y.clamped(to: rows)
+                             guard !x.isEmpty, !y.isEmpty else { return nil }
+                             return ((x.lowerBound - columns.lowerBound)..<(x.upperBound - columns.lowerBound), (y.lowerBound - rows.lowerBound)..<(y.upperBound - rows.lowerBound))
+                         })
+    }
+}
+
+/// The part of an image that is of the sky, and not of the overscan or the edges of the detector.
+struct DataSection {
+    let x, y: Range<Int>
+    private let width, height: Int
+
+    /// From DATASEC, as `[31:4126,12:4107]`. Nil if there is none, or if it makes no sense for the image, as when that was trimmed or binned later.
+    init?(_ header: FITSHeader, axes: [Int]) {
+        guard axes.count >= 2, let text = header.string("DATASEC")?.filter({ !$0.isWhitespace }), text.hasPrefix("["), text.hasSuffix("]") else { return nil }
+        let parts = text.dropFirst().dropLast().split(separator: ",", omittingEmptySubsequences: false)
+        guard parts.count == axes.count || parts.count == 2 else { return nil }
+        let ranges = zip(parts, axes).prefix(2).compactMap { part, length -> Range<Int>? in
+            let ends = part.split(separator: ":", omittingEmptySubsequences: false).map { Int($0) }
+            // They go backwards if the image is flipped
+            guard ends.count == 2, let a = ends[0], let b = ends[1], min(a, b) >= 1, max(a, b) <= length else { return nil }
+            return (min(a, b) - 1)..<max(a, b)
+        }
+        guard ranges.count == 2 else { return nil }
+        (x, y, width, height) = (ranges[0], ranges[1], axes[0], axes[1])
+    }
+
+    /// In the pixels of a part of the image that begins at a point and is averaged by `binning`: only those that are all inside. Nil if there are none.
+    func averaged(fromX left: Int = 0, y bottom: Int = 0, width columns: Int, height rows: Int, binning: Int) -> (x: Range<Int>, y: Range<Int>)? {
+        func averaged(_ range: Range<Int>, of length: Int, from start: Int, count: Int) -> Range<Int>? {
+            let low = (max(range.lowerBound - start, 0) + binning - 1) / binning
+            // The last ones of the image may be of fewer pixels
+            let high = range.upperBound == length ? count : min(max(range.upperBound - start, 0) / binning, count)
+            return low < high ? low..<high : nil
+        }
+        guard let x = averaged(x, of: width, from: left, count: columns), let y = averaged(y, of: height, from: bottom, count: rows) else { return nil }
+        return (x, y)
     }
 }
 
@@ -383,7 +423,8 @@ public final class FITSFile {
             }
         }
         return FITSPlane(width: width, height: height, pixels: pixels, binning: bin,
-                         planeIndex: plane, planeCount: planes, isIncomplete: isIncomplete)
+                         planeIndex: plane, planeCount: planes, isIncomplete: isIncomplete,
+                         section: DataSection(hdu.header, axes: axes)?.averaged(width: width, height: height, binning: bin))
     }
 
     /// A rectangle of a plane at a given binning, which `x` and `y` are multiples of. The size is in binned pixels.
@@ -432,8 +473,11 @@ public final class FITSFile {
         // Not read again if it would be no better, nor if it cannot be
         guard bin < overview.binning, let pixels = try? readTile(hdu, plane: overview.planeIndex, x: x.lowerBound, y: y.lowerBound,
                                                                  width: width, height: height, binning: bin) else { return overview.part(x: x, y: y) }
+        var section: DataSection?
+        if case .image(let axes, _) = hdu.content { section = DataSection(hdu.header, axes: axes) }
         return FITSPlane(width: width, height: height, pixels: pixels, binning: bin, planeIndex: overview.planeIndex,
-                         planeCount: overview.planeCount, isIncomplete: false)
+                         planeCount: overview.planeCount, isIncomplete: false,
+                         section: section?.averaged(fromX: x.lowerBound, y: y.lowerBound, width: width, height: height, binning: bin))
     }
 
     /// Full resolution pixels of the selected HDU, as `Float` or `Double`.

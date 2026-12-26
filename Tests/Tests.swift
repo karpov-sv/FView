@@ -559,6 +559,51 @@ final class Tests: XCTestCase {
         XCTAssertEqual(file.readPart(hdu, x: 0..<8, y: 0..<8, of: overview, maxSize: 4).pixels, overview.pixels)
     }
 
+    func testDataSection() throws {
+        func section(_ text: String, axes: [Int] = [100, 50], fromX x: Int = 0, y: Int = 0, width: Int? = nil, height: Int? = nil, binning: Int = 1) throws -> [Range<Int>]? {
+            let url = try write(UUID().uuidString) { self.image($0, [2, 2], [1, 2, 3, 4], ["DATASEC = '\(text)'"], &$1) }
+            let section = DataSection(try FITSFile(url: url).hdus[0].header, axes: axes)
+            return section?.averaged(fromX: x, y: y, width: width ?? (axes[0] + binning - 1) / binning, height: height ?? (axes[1] + binning - 1) / binning, binning: binning)
+                .map { [$0.x, $0.y] }
+        }
+        XCTAssertEqual(try section("[11:90,1:50]"), [10..<90, 0..<50])
+        XCTAssertEqual(try section(" [ 90:11, 5 : 40 ]"), [10..<90, 4..<40])
+        XCTAssertEqual(try section("[11:90,1:50,1:7]", axes: [100, 50, 7]), [10..<90, 0..<50])
+        // Only the averaged pixels that are all inside, and the last ones that are of fewer
+        XCTAssertEqual(try section("[11:90,1:50]", binning: 3), [4..<30, 0..<17])
+        XCTAssertNil(try section("[50:51,1:50]", binning: 10))
+        // Of parts of the image: over an edge, all inside, and all outside
+        XCTAssertEqual(try section("[11:90,1:50]", fromX: 5, y: 10, width: 10, height: 10, binning: 2), [3..<10, 0..<10])
+        XCTAssertEqual(try section("[11:90,1:50]", fromX: 81, y: 41, width: 7, height: 3, binning: 3), [0..<3, 0..<3])
+        XCTAssertEqual(try section("[11:90,1:50]", fromX: 20, y: 0, width: 30, height: 30), [0..<30, 0..<30])
+        XCTAssertNil(try section("[11:90,1:50]", fromX: 92, y: 0, width: 8, height: 8))
+        XCTAssertNil(try section("[11:90,1:50]", fromX: 0, y: 0, width: 8, height: 8))
+        for wrong in ["[11:101,1:50]", "[0:90,1:50]", "[11:90]", "[*,1:40]", "11:90,1:50", "[11:90,1:50", "[a:b,c:d]", "[]", ""] {
+            XCTAssertNil(try section(wrong), wrong)
+        }
+
+        // Edges much darker than the rest
+        let pixels = (0..<5000).map { $0 % 100 < 10 || $0 >= 4500 ? Double($0 % 3) : 1000 + Double($0 % 7) }
+        let url = try write { self.image($0, [100, 50], pixels, ["DATASEC = '[11:100,1:45]'"], &$1) }
+        let file = try FITSFile(url: url), hdu = file.hdus[0], plane = try file.readPlane(hdu, maxSize: 100), coarse = try file.readPlane(hdu, maxSize: 30)
+        XCTAssertEqual(plane.pixels.count, 5000)
+        // The whole, then a part read again, and one taken from the overview
+        for part in [plane, coarse, file.readPart(hdu, x: 3..<40, y: 20..<50, of: coarse, maxSize: 40), file.readPart(hdu, x: 3..<40, y: 20..<50, of: plane, maxSize: 100)] {
+            for interval in DisplayInterval.allCases {
+                let limits = part.limits(interval)
+                XCTAssertGreaterThanOrEqual(limits.low, 1000)
+                XCTAssertLessThanOrEqual(limits.high, 1006)
+            }
+        }
+        // Nothing of the section in sight, so of all that is
+        XCTAssertLessThan(file.readPart(hdu, x: 0..<8, y: 0..<8, of: plane, maxSize: 100).limits(.minmax).high, 3)
+        XCTAssertLessThan(file.readPart(hdu, x: 0..<8, y: 0..<8, of: coarse, maxSize: 100).limits(.minmax).high, 3)
+        // Undefined there, so of all the rest
+        let empty = try write("b.fits") { self.image($0, [100, 50], pixels.map { $0 > 900 ? .nan : $0 }, ["DATASEC = '[11:100,1:45]'"], &$1) }
+        let other = try FITSFile(url: empty), limits = try other.readPlane(other.hdus[0], maxSize: 100).limits(.minmax)
+        XCTAssertEqual([limits.low, limits.high], [0, 2])
+    }
+
     func testTilesOfCompressedImage() throws {
         let values = (0..<10_000).map { Double($0 % 977) }
         let url = try write {
@@ -720,6 +765,7 @@ final class Tests: XCTestCase {
             self.image($0, [100, 120], pixels, ["EXTNAME = 'OTHER'"], &$1)
             self.image($0, [100, 120], pixels, ["CTYPE2  = 'WAVE'", "CRVAL2  = 1.5", "CDELT2  = -0.001", "CUNIT2  = 'um'"], &$1)
             self.image($0, [120, 100], pixels, ["CRVAL1  = 4000.0", "CDELT1  = 1.0"], &$1)
+            self.image($0, [120, 100], pixels, ["COEFF0  = 3.5", "COEFF1  = 0.0001"], &$1)
         }
         let file = try FITSFile(url: url), found = file.hdus.map { SpectralAxis.ofImage($0, primary: file.hdus[0]) }
         let axis = try XCTUnwrap(found[0])
@@ -736,6 +782,8 @@ final class Tests: XCTestCase {
         XCTAssertEqual(vertical.axis.title, "Wavelength, µm")
         // It may be anything
         XCTAssertNil(found[4])
+        // Its own axis, and not that of the first one
+        XCTAssertEqual(found[5]?.axis.value(pixel: 11) ?? 0, pow(10, 3.501), accuracy: 1e-6)
         // It is still an image
         XCTAssertNil(file.plot(for: file.hdus[0]))
     }

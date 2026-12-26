@@ -46,6 +46,7 @@ How an image gets to the screen:
 - Lines over the image and the mark of the pointer are `CAShapeLayer`s of the canvas. The rings of a catalogue, which may be a million, are drawn by the shader.
 - `CatalogueModel` belongs to `ViewerModel`, not to the image, for the marks to stay when going from one image to another. Its table may be of another file. `CatalogueMarks` in `FITSKit` finds the positions in the image.
 - `RowSelection` has the rows selected in a table, by those of the file. `OpenFile` keeps one per HDU, and the `TableModel`, the `CatalogueModel` and the canvas all use the same one: that is how clicking a mark selects its row, and the other way round.
+- Automatic cuts are only of the pixels in the DATASEC of the header (`DataSection`, `FITSPlane.section`), if it fits the image; the histogram and the statistics are of all.
 - Local cuts are of the part in sight (`ImageModel.visible`, told by the canvas), computed once it stops moving from what `FITSFile.readPart` reads: the overview is too coarse for that in large images, averaging the noise away.
 - Statistics (`FITSKit/ImageStatistics.swift`) are read from the file a piece at a time, each a separate job of the `FileReader`, and only while `ViewerModel.showsInspector`. The median is of a sample in larger images.
 - The readout is always from the file, as the pixels on the screen may be averaged.
