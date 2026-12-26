@@ -147,6 +147,7 @@
 		F414297394CCCF115B5AB9E8 /* putcole.c in Sources */ = {isa = PBXBuildFile; fileRef = 4166C85BEE6A4A527EBC0D32 /* putcole.c */; };
 		F4920F57C06960D997CCD9D5 /* deblend.c in Sources */ = {isa = PBXBuildFile; fileRef = 44CD5540EA9EBE62471D5755 /* deblend.c */; };
 		F61FDD2A2F33BF330CE730F1 /* PannerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 13A8651A2E0F4314D4D3631E /* PannerView.swift */; };
+		F67085737DFD59389F28C7BF /* CalibrationFrame.swift in Sources */ = {isa = PBXBuildFile; fileRef = B017EA6B1B6CEFB754F78B75 /* CalibrationFrame.swift */; };
 		F6BDAC339EC7E884E12EF211 /* FView.icns in Resources */ = {isa = PBXBuildFile; fileRef = 91ED7970287C66EF7776B075 /* FView.icns */; };
 		F76816107CF6E2B96D47BD3A /* SkyCoordinates.swift in Sources */ = {isa = PBXBuildFile; fileRef = 186D27383E252EBE687762D6 /* SkyCoordinates.swift */; };
 		F978EC645F0D72BD567F3189 /* libFITSKit.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 455C728B8FF309AA68493BE9 /* libFITSKit.a */; };
@@ -283,6 +284,7 @@
 		ADBC2AED4925DF48F858A35B /* ImagePicture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImagePicture.swift; sourceTree = "<group>"; };
 		ADFF8794EA0AF4DEEEAF2BF1 /* Cuts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Cuts.swift; sourceTree = "<group>"; };
 		AEB20DD270DF59107B727360 /* putkey.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = putkey.c; sourceTree = "<group>"; };
+		B017EA6B1B6CEFB754F78B75 /* CalibrationFrame.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalibrationFrame.swift; sourceTree = "<group>"; };
 		B0D03BBD26AF7833E0AA62C4 /* Corrections.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Corrections.swift; sourceTree = "<group>"; };
 		B10CC9021AEA580633CD42A5 /* editcol.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = editcol.c; sourceTree = "<group>"; };
 		B339D2C1637021A814741A72 /* putcolb.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = putcolb.c; sourceTree = "<group>"; };
@@ -387,6 +389,7 @@
 			children = (
 				867031EC01FCB23FC6408862 /* Angles.swift */,
 				3DA5B0A5C8A3BFE68A9CAAEA /* Avro.swift */,
+				B017EA6B1B6CEFB754F78B75 /* CalibrationFrame.swift */,
 				EE65DE07CB3278DA4D07B758 /* Catalogue.swift */,
 				03522F325ABD0ED9193D7E5B /* ColumnStatistics.swift */,
 				B0D03BBD26AF7833E0AA62C4 /* Corrections.swift */,
@@ -912,6 +915,7 @@
 			files = (
 				26629D93C31EAFC63E0CE563 /* Angles.swift in Sources */,
 				F32BC1B024F48EB7990BA82E /* Avro.swift in Sources */,
+				F67085737DFD59389F28C7BF /* CalibrationFrame.swift in Sources */,
 				89AEBF6A0523FFE38E5B9AF9 /* Catalogue.swift in Sources */,
 				CB6BA74679184A7F4E973352 /* ColumnStatistics.swift in Sources */,
 				91B7E5915E151F3C34368CA0 /* Corrections.swift in Sources */,

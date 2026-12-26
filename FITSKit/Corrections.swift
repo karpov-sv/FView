@@ -15,13 +15,21 @@ public struct Corrections: Equatable, Sendable {
     public var isOn = true
     public var crop = Crop.none
     public var margins = Margins()
+    /// A dark, or a bias, and a flat, which take part once they are chosen.
+    public var subtractsDark = false, dividesByFlat = false
+    public var dark, flat: URL?
     public var subtractsBackground = false
     /// Side of the cells that the background is found in, in pixels.
     public var cell = 128
 
     public init() {}
 
-    public var isEmpty: Bool { crop == .none && !subtractsBackground }
+    public var isEmpty: Bool { crop == .none && !subtractsBackground && !hasDark && !hasFlat }
+    private var hasDark: Bool { subtractsDark && dark != nil }
+    private var hasFlat: Bool { dividesByFlat && flat != nil }
+
+    /// Differs when the values are at a quite different level.
+    public var level: Int { !isOn ? 0 : subtractsBackground ? 2 : hasDark ? 1 : 0 }
 
     /// Without what makes no difference, for them to be compared.
     public var effective: Corrections {
@@ -29,6 +37,8 @@ public struct Corrections: Equatable, Sendable {
         guard isOn else { return result }
         result.crop = crop
         if crop == .margins { result.margins = margins }
+        if hasDark { (result.subtractsDark, result.dark) = (true, dark) }
+        if hasFlat { (result.dividesByFlat, result.flat) = (true, flat) }
         result.subtractsBackground = subtractsBackground
         if subtractsBackground { result.cell = cell }
         return result
@@ -53,14 +63,27 @@ public struct Corrections: Equatable, Sendable {
 public struct ImageCorrection: Sendable {
     /// The pixels left, from 0. The others become undefined.
     public let x, y: Range<Int>
-    let background: BackgroundMap?
-    /// Whether the values are not those of the file.
-    public var isLevelChanged: Bool { background != nil }
+    var dark, flat: Placed?
+    /// What the flat is divided by.
+    var flatLevel: Float = 1
+    var background: BackgroundMap?
+    /// What seems to be wrong with the dark and with the flat.
+    public internal(set) var darkProblem, flatProblem: String?
+
+    /// A frame, and the pixel of the image that its first one is for.
+    struct Placed: Sendable {
+        let frame: CalibrationFrame
+        let x, y: Int
+    }
+
+    init(x: Range<Int>, y: Range<Int>) { (self.x, self.y) = (x, y) }
 
     /// What the pixel becomes, and nil for one that is left out.
     public func value(_ raw: Double, x column: Int, y row: Int) -> Double? {
         guard x.contains(column), y.contains(row) else { return nil }
-        return background.map { raw - Double($0.value(x: column, y: row)) } ?? raw
+        var value = raw
+        withUnsafeMutablePointer(to: &value) { apply(to: UnsafeMutableBufferPointer(start: $0, count: 1), x: column, y: row, width: 1, height: 1) }
+        return value
     }
 
     /// - Parameter pixels: Of a rectangle of the plane, by rows, in full resolution.
@@ -74,7 +97,21 @@ public struct ImageCorrection: Sendable {
             }
             for i in 0..<(kept.lowerBound - left) { line[i] = .nan }
             for i in (kept.upperBound - left)..<width { line[i] = .nan }
-            background?.subtract(from: UnsafeMutableBufferPointer(rebasing: line[(kept.lowerBound - left)..<(kept.upperBound - left)]), x: kept.lowerBound, y: bottom + row)
+            let part = UnsafeMutableBufferPointer(rebasing: line[(kept.lowerBound - left)..<(kept.upperBound - left)])
+            if let dark {
+                dark.frame.pixels.withUnsafeBufferPointer { pixels in
+                    let first = (bottom + row - dark.y) * dark.frame.width + kept.lowerBound - dark.x
+                    for i in 0..<part.count { part[i] -= T(pixels[first + i]) }
+                }
+            }
+            if let flat {
+                flat.frame.pixels.withUnsafeBufferPointer { pixels in
+                    let first = (bottom + row - flat.y) * flat.frame.width + kept.lowerBound - flat.x, level = T(flatLevel)
+                    // Nothing can be told where it has no light
+                    for i in 0..<part.count { part[i] = pixels[first + i] > 0 ? part[i] * level / T(pixels[first + i]) : .nan }
+                }
+            }
+            background?.subtract(from: part, x: kept.lowerBound, y: bottom + row)
         }
     }
 }
@@ -93,12 +130,6 @@ struct BackgroundMap: Sendable {
         let at = (Float(min(max(position, range.lowerBound), range.upperBound - 1) - range.lowerBound) + 0.5 - first) / step
         let index = min(max(Int(at), 0), count - 2)
         return (index, at - Float(index))
-    }
-
-    func value(x column: Int, y row: Int) -> Float {
-        var value: Float = 0
-        withUnsafeMutablePointer(to: &value) { subtract(from: UnsafeMutableBufferPointer(start: $0, count: 1), x: column, y: row) }
-        return -value
     }
 
     func subtract<T: BinaryFloatingPoint>(from line: UnsafeMutableBufferPointer<T>, x left: Int, y row: Int) {
@@ -134,19 +165,55 @@ extension FITSFile {
             }
             (x, y) = (margins.left..<(axes[0] - margins.right), margins.bottom..<(axes[1] - margins.top))
         }
-        guard wanted.subtractsBackground else { return ImageCorrection(x: x, y: y, background: nil) }
+        // Frames may be of the whole image, or trimmed already
+        var places = [(x: 0..<axes[0], y: 0..<axes[1]), (x: x, y: y)]
+        if let section { places.append((section.x, section.y)) }
+        func place(_ url: URL?, _ title: String) throws -> ImageCorrection.Placed? {
+            guard let url else { return nil }
+            do {
+                let frame = try CalibrationFrame.read(url, for: hdu, plane: plane, sizes: places.map { ($0.x.count, $0.y.count) })
+                let place = places.first { ($0.x.count, $0.y.count) == (frame.width, frame.height) }!
+                // Nothing is known of the other pixels
+                (x, y) = (x.clamped(to: place.x), y.clamped(to: place.y))
+                return ImageCorrection.Placed(frame: frame, x: place.x.lowerBound, y: place.y.lowerBound)
+            } catch {
+                throw FITSError("The \(title), \(url.lastPathComponent), cannot be used: \(error.localizedDescription)")
+            }
+        }
+        let dark = try place(wanted.dark, "dark"), flat = try place(wanted.flat, "flat")
+        guard !x.isEmpty, !y.isEmpty else { throw FITSError("The dark, the flat and the crop have no pixels in common") }
         // The overscan has a level of its own
         var sky = (x: x, y: y)
         if let section, section.x.overlaps(x), section.y.overlaps(y) { sky = (section.x.clamped(to: x), section.y.clamped(to: y)) }
+
+        var correction = ImageCorrection(x: x, y: y)
+        (correction.dark, correction.flat) = (dark, flat)
+        if let its = dark?.frame.exposure, its > 0, let exposure = exposure(of: hdu), abs(its - exposure) > 0.01 * max(its, exposure) {
+            correction.darkProblem = String(format: "Its exposure is %g s, and that of the image %g s", its, exposure)
+        }
+        if let flat {
+            func moved(_ range: Range<Int>, _ offset: Int) -> Range<Int> { (range.lowerBound - offset)..<(range.upperBound - offset) }
+            guard let level = flat.frame.median(x: moved(sky.x, flat.x), y: moved(sky.y, flat.y)), level > 0 else {
+                throw FITSError("The flat, \(wanted.flat?.lastPathComponent ?? ""), cannot be used: its median is not positive")
+            }
+            correction.flatLevel = level
+            if let its = flat.frame.filter, let filter = filter(of: hdu), its.caseInsensitiveCompare(filter) != .orderedSame {
+                correction.flatProblem = "Its filter is \(its), and that of the image \(filter)"
+            }
+        }
+        guard wanted.subtractsBackground else { return correction }
         let cell = max(wanted.cell, Corrections.cells(width: axes[0], height: axes[1])[0])
-        return ImageCorrection(x: x, y: y, background: try background(of: hdu, plane: plane, x: sky.x, y: sky.y, cell: cell))
+        correction.background = try background(of: hdu, plane: plane, x: sky.x, y: sky.y, cell: cell, corrected: correction)
+        return correction
     }
 
-    private func background(of hdu: FITSHDU, plane: Int, x: Range<Int>, y: Range<Int>, cell: Int) throws -> BackgroundMap? {
+    /// - Parameter correction: What is done to the pixels before.
+    private func background(of hdu: FITSHDU, plane: Int, x: Range<Int>, y: Range<Int>, cell: Int, corrected correction: ImageCorrection) throws -> BackgroundMap? {
         var binning = 1
         while x.count / binning * (y.count / binning) > Self.backgroundPixels, binning < cell / 8 { binning += 1 }
         let width = (x.count + binning - 1) / binning, height = (y.count + binning - 1) / binning
-        let area = ImageCorrection(x: x, y: y, background: nil)
+        var area = ImageCorrection(x: x, y: y)
+        (area.dark, area.flat, area.flatLevel) = (correction.dark, correction.flat, correction.flatLevel)
         var pixels: [Float] = []
         pixels.reserveCapacity(width * height)
         let rows = max(1, 8_000_000 / (x.count * binning))

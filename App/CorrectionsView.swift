@@ -47,6 +47,10 @@ struct CorrectionsView: View {
                     }
                     .padding(.leading, 12)
                 }
+                FrameChoice(title: "Subtract dark or bias", noun: "dark or a bias", isOn: choice(\.subtractsDark), url: choice(\.dark), problem: model.correction?.darkProblem)
+                    .help("Taken as it is, whatever the exposures")
+                FrameChoice(title: "Divide by flat", noun: "flat", isOn: choice(\.dividesByFlat), url: choice(\.flat), problem: model.correction?.flatProblem)
+                    .help("Divided by its median first. Bias is to be subtracted from it already")
                 HStack {
                     Toggle("Subtract background", isOn: choice(\.subtractsBackground)).fixedSize()
                     Picker("Cell", selection: choice(\.cell)) {
@@ -74,6 +78,49 @@ struct CorrectionsView: View {
             Text(title).foregroundStyle(.secondary)
             TextField(title, value: Binding(get: { model.corrections[keyPath: path] }, set: { choice(path).wrappedValue = max($0, 0) }), format: .number.grouping(.never))
                 .textFieldStyle(.roundedBorder).labelsHidden().frame(width: 56)
+        }
+    }
+}
+
+/// A file to correct the image by.
+private struct FrameChoice: View {
+    let title, noun: String
+    @Binding var isOn: Bool
+    @Binding var url: URL?
+    let problem: String?
+
+    /// Those open with images in them, which are files and not only in the memory.
+    private var files: [OpenFile] {
+        OpenFiles.shared.files.filter { file in !file.isConverted && file.hdus.contains { $0.isImage && $0.hasData } && FileManager.default.fileExists(atPath: file.url.path) }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack {
+                Toggle(title, isOn: Binding(get: { isOn && url != nil }, set: { if $0, url == nil { choose() } else { isOn = $0 } })).fixedSize()
+                Menu {
+                    Section("Open Files") { ForEach(files) { file in Button(file.name) { use(file.url) } } }
+                    Divider()
+                    Button("Other File…") { choose() }
+                } label: {
+                    Text(url?.lastPathComponent ?? "Choose").lineLimit(1).truncationMode(.middle)
+                }
+                .help(url?.path ?? "Choose a \(noun)")
+            }
+            if isOn, let problem { Label(problem, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
+        }
+    }
+
+    private func use(_ new: URL) {
+        url = new
+        isOn = true
+    }
+
+    private func choose() {
+        let panel = NSOpenPanel()
+        panel.message = "Choose a \(noun) for the image"
+        panel.begin { response in
+            if response == .OK, let new = panel.url { MainActor.assumeIsolated { use(new) } }
         }
     }
 }

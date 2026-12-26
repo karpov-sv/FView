@@ -699,6 +699,62 @@ final class Tests: XCTestCase {
         XCTAssertNil(try file.correction(chosen, of: hdu, plane: 0))
     }
 
+    func testDarkAndFlat() throws {
+        let width = 60, height = 40, count = width * height
+        func dark(_ i: Int) -> Double { 300 + Double(i * 31 % 17) }
+        func flat(_ i: Int) -> Double { 20_000 * (0.5 + 0.5 * Double(i % width) / Double(width)) }
+        let level = (0..<count).map(flat).sorted()[count / 2]
+        // Everything is 100 with the flat at its median
+        let raw = (0..<count).map { 100 * flat($0) / level + dark($0) }
+        let image = try write { self.image($0, [width, height], raw, ["EXPTIME = 30.0", "FILTER  = 'B'"], &$1) }
+        let darkURL = try write("dark.fits") { self.image($0, [width, height], (0..<count).map(dark), ["EXPTIME = 60.0"], &$1) }
+        // Not in the first HDU, and with a dead pixel
+        let flatURL = try write("flat.fits") {
+            self.image($0, [], [], ["FILTER  = 'V'"], &$1)
+            self.image($0, [5, 5], [Double](repeating: 1, count: 25), [], &$1)
+            self.image($0, [width, height], (0..<count).map { $0 == 7 ? 0 : flat($0) }, [], &$1)
+        }
+        let file = try FITSFile(url: image), hdu = file.hdus[0]
+        var chosen = Corrections()
+        (chosen.dark, chosen.flat) = (darkURL, flatURL)
+        XCTAssertTrue(chosen.isEmpty)
+        chosen.subtractsDark = true
+        XCTAssertEqual(chosen.level, 1)
+        let first = try XCTUnwrap(file.correction(chosen, of: hdu, plane: 0))
+        XCTAssertEqual(try XCTUnwrap(first.value(raw[130], x: 10, y: 2)), 100 * flat(130) / level, accuracy: 1e-3)
+        XCTAssertNotNil(first.darkProblem)
+        chosen.dividesByFlat = true
+        let both = try XCTUnwrap(file.correction(chosen, of: hdu, plane: 0))
+        XCTAssertNotNil(both.flatProblem)
+        let pixels = try file.readPlane(hdu, maxSize: 100, corrected: both).pixels
+        XCTAssertTrue(pixels[7].isNaN)
+        XCTAssertTrue(pixels.enumerated().allSatisfy { $0.offset == 7 || abs($0.element - 100) < 0.01 })
+        // Corrected before they are averaged
+        let binned = try file.readTile(hdu, plane: 0, x: 0, y: 0, width: 15, height: 10, binning: 4, corrected: both)
+        XCTAssertTrue(binned.allSatisfy { abs($0 - 100) < 0.01 })
+        // The background is of the corrected pixels
+        chosen.subtractsBackground = true
+        chosen.cell = 32
+        let flatSky = try file.readPlane(hdu, maxSize: 100, corrected: file.correction(chosen, of: hdu, plane: 0)).pixels
+        XCTAssertTrue(flatSky.enumerated().allSatisfy { $0.offset == 7 || abs($0.element) < 0.02 })
+
+        // Trimmed already
+        let trimmed = try write("trimmed.fits") {
+            self.image($0, [50, 40], (0..<2000).map { dark($0 / 50 * width + $0 % 50 + 10) }, [], &$1)
+        }
+        chosen = Corrections()
+        (chosen.dark, chosen.subtractsDark) = (trimmed, true)
+        XCTAssertThrowsError(try file.correction(chosen, of: hdu, plane: 0)) { XCTAssertTrue($0.localizedDescription.contains("50 × 40")) }
+        chosen.crop = .margins
+        chosen.margins.left = 10
+        let part = try XCTUnwrap(file.correction(chosen, of: hdu, plane: 0))
+        XCTAssertEqual(try XCTUnwrap(part.value(raw[130], x: 10, y: 2)), 100 * flat(130) / level, accuracy: 1e-3)
+        XCTAssertNil(part.value(raw[125], x: 5, y: 2))
+        XCTAssertNil(part.darkProblem)
+        chosen.dark = directory.appendingPathComponent("absent.fits")
+        XCTAssertThrowsError(try file.correction(chosen, of: hdu, plane: 0))
+    }
+
     func testPartOfImage() throws {
         // Two planes, of 0...63 and 64...127
         let url = try write { self.image($0, [8, 8, 2], (0..<128).map(Double.init), [], &$1) }

@@ -10,8 +10,8 @@ final class HDUOptions {
     @ObservationIgnored var cuts: (low: Double, high: Double)?
     /// What the pixels of an image are changed by before they are shown.
     @ObservationIgnored var corrections = Corrections()
-    /// Cuts set by hand when the background is subtracted and when it is not, the levels being different.
-    @ObservationIgnored var manualCuts: [Bool: (low: Double, high: Double)] = [:]
+    /// Cuts set by hand, by the level that the corrections bring the values to.
+    @ObservationIgnored var manualCuts: [Int: (low: Double, high: Double)] = [:]
     /// The scale of a spectrum, and of the profiles of an image.
     var isLogarithmic = false
     var isProfileLogarithmic = false

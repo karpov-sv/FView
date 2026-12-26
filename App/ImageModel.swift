@@ -184,10 +184,10 @@ final class ImageModel {
     @ObservationIgnored private var shown: Corrections?
 
     private func load(plane: Int, _ corrections: Corrections) async {
-        // The levels are quite different without the background, and so are the cuts set by hand
-        let hasBackground = !corrections.subtractsBackground, hadBackground = shown.map { !$0.subtractsBackground } ?? hasBackground
-        let before = display, known = hasBackground != hadBackground ? options.manualCuts[hasBackground] : nil
-        let interval = known != nil ? nil : before.interval ?? (hasBackground != hadBackground ? AppSettings.shared.display.interval ?? .zscale : nil)
+        // The levels are quite different without the background or the bias, and so are the cuts set by hand
+        let level = corrections.level, oldLevel = shown?.level ?? level
+        let before = display, known = level != oldLevel ? options.manualCuts[level] : nil
+        let interval = known != nil ? nil : before.interval ?? (level != oldLevel ? AppSettings.shared.display.interval ?? .zscale : nil)
         let current = known ?? cuts, region = interval != nil && before.isLocal ? visible : nil
         let isSame = corrections == shown && overview?.planeIndex == plane, old = correction
         do {
@@ -208,8 +208,8 @@ final class ImageModel {
                 readProfile()
                 readSharedProfile()
             }
-            if hasBackground != hadBackground {
-                options.manualCuts[hadBackground] = before.interval == nil ? cuts : nil
+            if level != oldLevel {
+                options.manualCuts[oldLevel] = before.interval == nil ? cuts : nil
                 if display == before {
                     display.interval = interval
                     if interval == nil { display.isLocal = false }
@@ -449,8 +449,8 @@ final class ImageModel {
     /// A value of a pixel, with the digits that it has in the file.
     func text(of value: Double) -> String {
         !value.isFinite ? "undefined"
-            : correction?.isLevelChanged == true ? String(format: "%.6g", value)
             : bitpix > 0 && value == value.rounded() ? String(format: "%.0f", value)
+            : correction != nil ? String(format: "%.6g", value)
             : String(format: bitpix == -64 ? "%.10g" : "%.7g", value)
     }
 
