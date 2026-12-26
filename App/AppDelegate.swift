@@ -19,7 +19,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     /// There are no new documents in a viewer, so offer to open one instead.
     func applicationOpenUntitledFile(_ sender: NSApplication) -> Bool {
         hasOffered = true
-        NSDocumentController.shared.openDocument(nil)
+        (NSDocumentController.shared as? DocumentController)?.offer()
         return true
     }
 
@@ -27,7 +27,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
 
     @objc func showSettings(_ sender: Any?) { SettingsWindowController.shared.showWindow(nil) }
 
-    @objc func showOnlineData(_ sender: Any?) { OnlineDataWindowController.shared.showWindow(nil) }
+    @objc func showOnlineData(_ sender: Any?) {
+        OnlineDataWindowController.shared.showWindow(nil)
+        (NSDocumentController.shared as? DocumentController)?.withdrawOffer()
+    }
 
     /// Of Parquet or Avro files, to be shown as a single table.
     @objc func openFolder(_ sender: Any?) {

@@ -30,6 +30,34 @@ final class DocumentController: NSDocumentController {
         super.reopenDocument(for: url, withContentsOf: contents, display: display, completionHandler: completionHandler)
     }
 
+    // MARK: Offering to open a file
+
+    private var isOffering = false
+    /// The panel shown by itself, and not asked for.
+    private weak var offered: NSOpenPanel?
+
+    /// Asks what to open, when there is nothing else to show.
+    func offer() {
+        isOffering = true
+        openDocument(nil)
+    }
+
+    /// Something else was chosen instead.
+    func withdrawOffer() {
+        offered?.cancel(nil)
+        offered = nil
+    }
+
+    override func beginOpenPanel(_ openPanel: NSOpenPanel, forTypes inTypes: [String]?, completionHandler: @escaping (Int) -> Void) {
+        if isOffering { (offered, isOffering) = (openPanel, false) }
+        super.beginOpenPanel(openPanel, forTypes: inTypes) { [weak self] answer in
+            if self?.offered === openPanel { self?.offered = nil }
+            completionHandler(answer)
+        }
+    }
+
+    // MARK: Windows
+
     /// - Parameter isQuiet: Whether to leave out those that cannot be opened without a word.
     @MainActor
     func open(_ urls: [URL], in place: Place, isQuiet: Bool = false, then: (() -> Void)? = nil) {
@@ -53,6 +81,7 @@ final class DocumentController: NSDocumentController {
     /// Gives a file that was just opened its window.
     @MainActor
     fileprivate func place(_ document: Document) {
+        withdrawOffer()
         let place = document.fileURL.flatMap { places.removeValue(forKey: $0.standardizedFileURL) }
         let window = document.wanted ?? (place == nil && AppSettings.shared.opensTogether ? DocumentWindowController.all.first : place?.window)
         if let window { window.add(document) } else { _ = DocumentWindowController(document) }
