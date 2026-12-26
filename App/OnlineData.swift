@@ -52,12 +52,12 @@ final class OnlineData {
 
     // MARK: Catalogues
 
-    /// Its number in VizieR.
+    /// Those to get, as written: their numbers in VizieR, with commas between them.
     var catalogue = VizieR.common[0].id
     var constraints = ""
     var limit = 10_000
     var hasAllColumns = false
-    /// Whether to mark what was found over the image, instead of going to the table.
+    /// Whether to mark what was found over the image, instead of going to the table. Of several, it is the first one.
     var marks = true
 
     // MARK: Images
@@ -148,15 +148,80 @@ final class OnlineData {
         return data
     }
 
+    // MARK: Several at once
+
+    static func identifiers(_ text: String) -> [String] {
+        var known = Set<String>()
+        return text.split { $0 == "," || $0.isWhitespace }.map(String.init).filter { known.insert($0).inserted }
+    }
+
+    /// What is selected in a list, being the same as what is written. Those written may be out of the list, as after a search.
+    func selection(of text: ReferenceWritableKeyPath<OnlineData, String>, among listed: [String]) -> Binding<Set<String>> {
+        Binding {
+            Set(Self.identifiers(self[keyPath: text]))
+        } set: { new in
+            // These keys keep the others. They are those of the click, and not what is pressed by now
+            let keys = NSApp.currentEvent?.modifierFlags ?? [], isAdding = !keys.isDisjoint(with: [.command, .shift]), before = Self.identifiers(self[keyPath: text])
+            guard new != Set(before).intersection(listed), isAdding || !new.isEmpty else { return }
+            let kept = before.filter { new.contains($0) || isAdding && !listed.contains($0) }
+            self[keyPath: text] = (kept + listed.filter { new.contains($0) && !kept.contains($0) }).joined(separator: ", ")
+        }
+    }
+
+    /// Gets several things, a few at a time not to load the servers, and shows them in their order.
+    /// - Returns: What went wrong, for those that did.
+    func fetchAll<Answer>(_ names: [String], _ fetch: @escaping @MainActor (Int) async throws -> Answer, show: (Answer) -> Void) async throws -> [String] {
+        var results: [Int: Result<Answer, Error>] = [:], failures: [String] = [], shown = 0, asked = 0
+        await withTaskGroup(of: (Int, Result<Answer, Error>).self) { tasks in
+            func ask() {
+                guard asked < names.count, !Task.isCancelled else { return }
+                let n = asked
+                asked += 1
+                tasks.addTask { @MainActor in
+                    do { return (n, .success(try await fetch(n))) } catch { return (n, .failure(error)) }
+                }
+            }
+            for _ in 0..<3 { ask() }
+            for await (n, result) in tasks {
+                if Task.isCancelled { break }
+                results[n] = result
+                while let next = results.removeValue(forKey: shown) {
+                    switch next {
+                    case .success(let answer): show(answer)
+                    case .failure(let error): failures.append((names.count == 1 ? "" : names[shown] + ": ") + error.localizedDescription)
+                    }
+                    shown += 1
+                    if names.count > 1 { status = "\(shown) of \(names.count)…" }
+                }
+                ask()
+            }
+            tasks.cancelAll()
+        }
+        try Task.checkCancellation()
+        return failures
+    }
+
     func fetch() {
         start { [self] in
-            let query = try VizieR.Query(catalogue: catalogue, region: region(), constraints: constraints, limit: limit, hasAllColumns: hasAllColumns), window = window
-            let (answer, server) = try await ask(query)
-            try Task.checkCancellation()
-            working = server
-            status = describe(answer, query, server)
-            problem = answer.problem.map { "Some may be missing: \($0)" }
-            if let file = answer.file { show(file, name: file.url.lastPathComponent, in: window) }
+            let ids = Self.identifiers(catalogue), region = try region(), window = window
+            guard !ids.isEmpty else { throw VizieR.Failure("Choose a catalogue") }
+            let queries = try ids.map { try VizieR.Query(catalogue: $0, region: region, constraints: constraints, limit: limit, hasAllColumns: hasAllColumns) }
+            if ids.count > 1 { status = "Asking for \(ids.count) catalogues…" }
+            var abouts: [String] = [], partial: [String] = [], isFirst = true
+            let failures = try await fetchAll(queries.map(\.name)) { n in
+                let (answer, server) = try await self.ask(queries[n], tells: ids.count == 1)
+                return (answer, server, queries[n])
+            } show: { answer, server, query in
+                let isNamed = ids.count > 1
+                abouts.append((isNamed && answer.count > 0 ? query.name + ": " : "") + describe(answer, query, server))
+                if let problem = answer.problem { partial.append((isNamed ? query.name + ": " : "") + "Some may be missing: \(problem)") }
+                if let file = answer.file {
+                    show(file, name: file.url.lastPathComponent, in: window, isMarked: isFirst)
+                    isFirst = false
+                }
+            }
+            status = abouts.joined(separator: "\n")
+            problem = failures.isEmpty && partial.isEmpty ? nil : (partial + failures).joined(separator: "\n")
         }
     }
 
@@ -167,16 +232,18 @@ final class OnlineData {
     }
 
     /// Of the servers that may answer the first one that does.
-    private func ask(_ query: VizieR.Query) async throws -> (VizieR.Answer, VizieR.Server) {
+    private func ask(_ query: VizieR.Query, tells: Bool) async throws -> (VizieR.Answer, VizieR.Server) {
         let chosen = AppSettings.shared.vizierServer
         let servers = chosen.map { [$0] } ?? (working.map { [$0] } ?? []) + VizieR.Server.allCases.filter { $0 != working }
         var failures: [String] = []
         for server in servers {
-            status = "Asking \(server.name)…"
+            if tells { status = "Asking \(server.name)…" }
             do {
                 let data = try await get(query.url(on: server))
                 let name = query.name
-                return (try await Task.detached { try VizieR.read(data, name: name) }.value, server)
+                let answer = try await Task.detached { try VizieR.read(data, name: name) }.value
+                working = server
+                return (answer, server)
             } catch {
                 try Task.checkCancellation()
                 if (error as? VizieR.Failure)?.isMistake == true { throw error }
@@ -186,9 +253,10 @@ final class OnlineData {
         throw VizieR.Failure(failures.joined(separator: "\n"))
     }
 
-    private func show(_ file: FITSFile, name: String, in window: DocumentWindowController?) {
+    private func show(_ file: FITSFile, name: String, in window: DocumentWindowController?, isMarked: Bool) {
         guard marks, let window, let viewer = Optional(window.viewer), viewer.image?.sky != nil else { return Document.show(file, name: name) }
         Document.show(file, name: name, in: window, staysBehind: true) { file in
+            guard isMarked else { return }
             let tables = file.catalogues
             func hasPositions(_ hdu: FITSHDU) -> Bool {
                 guard case .table(_, let columns) = hdu.content else { return false }
@@ -246,7 +314,7 @@ private struct CataloguesView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            List(VizieR.common, selection: Binding(get: { model.catalogue }, set: { if let id = $0 { model.catalogue = id } })) { catalogue in
+            List(VizieR.common, selection: model.selection(of: \.catalogue, among: VizieR.common.map(\.id))) { catalogue in
                 HStack {
                     Text(catalogue.name)
                     Text(catalogue.about).foregroundStyle(.secondary).lineLimit(1)
@@ -258,14 +326,14 @@ private struct CataloguesView: View {
             VStack(alignment: .leading, spacing: 8) {
                 Grid(alignment: .leadingFirstTextBaseline, verticalSpacing: 8) {
                     GridRow {
-                        Text("Catalogue").gridColumnAlignment(.trailing)
-                        TextField("Catalogue", text: $model.catalogue, prompt: Text("J/A+A/600/A1")).textFieldStyle(.roundedBorder).labelsHidden()
-                            .help("Any catalogue of VizieR, or one of its tables: II/246, or II/246/out")
+                        Text("Catalogues").gridColumnAlignment(.trailing)
+                        TextField("Catalogues", text: $model.catalogue, prompt: Text("J/A+A/600/A1")).textFieldStyle(.roundedBorder).labelsHidden()
+                            .help("Those selected in the list, with ⌘ or ⇧ for several. Any catalogue of VizieR can be given, or one of its tables, as II/246 or II/246/out, with commas between them")
                     }
                     GridRow {
                         Text("Only with")
                         TextField("Only with", text: $model.constraints, prompt: Text("Gmag<18, Plx>1")).textFieldStyle(.roundedBorder).labelsHidden()
-                            .help("Conditions on the columns of the catalogue, separated by commas")
+                            .help("Conditions on the columns, separated by commas. If there are several catalogues, all have to have these columns")
                     }
                     GridRow {
                         Text("At most")
@@ -275,7 +343,7 @@ private struct CataloguesView: View {
                         }
                     }
                 }
-                Toggle("Mark over the image", isOn: $model.marks).help("In the front window, if it has an image with coordinates. The table is added to its files")
+                Toggle("Mark over the image", isOn: $model.marks).help("In the front window, if it has an image with coordinates. The table is added to its files. If there are several, the first one is marked, and the others can be chosen in the menu of catalogues")
                 FetchBar(model: model) { model.fetch() }
             }
             .padding(12)

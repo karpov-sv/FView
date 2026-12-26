@@ -17,24 +17,6 @@ extension OnlineData {
         return HiPS.common.map { HiPS.Group(name: $0.name, surveys: matching($0.surveys)) }.filter { !$0.surveys.isEmpty }
     }
 
-    /// The identifiers of those to get.
-    var chosen: [String] {
-        get {
-            var known = Set<String>()
-            return survey.split { $0 == "," || $0.isWhitespace }.map(String.init).filter { known.insert($0).inserted }
-        }
-        set { survey = newValue.joined(separator: ", ") }
-    }
-
-    /// Takes what is selected in the list. Those chosen before may be out of it, after a search.
-    /// - Parameter isAdding: Whether it is with a key that keeps the others.
-    func select(_ new: Set<String>, isAdding: Bool) {
-        let listed = surveys.flatMap(\.surveys).map(\.id), before = chosen
-        guard new != Set(before).intersection(listed), isAdding || !new.isEmpty else { return }
-        let kept = before.filter { new.contains($0) || isAdding && !listed.contains($0) }
-        chosen = kept + listed.filter { new.contains($0) && !kept.contains($0) }
-    }
-
     /// What is asked for: around the image if its pixels are to be the same, or else as written.
     private func imageRegion() throws -> SkyRegion {
         guard hasSameGrid else { return try region() }
@@ -63,7 +45,7 @@ extension OnlineData {
 
     func fetchImages() {
         start { [self] in
-            let ids = chosen, window = window, origin = image, before = origin.flatMap { window?.viewer.reference(of: $0) }
+            let ids = Self.identifiers(survey), window = window, origin = image, before = origin.flatMap { window?.viewer.reference(of: $0) }
             guard !ids.isEmpty else { throw VizieR.Failure("Choose a survey") }
             var grid: HiPS.Grid?
             if hasSameGrid {
@@ -75,37 +57,13 @@ extension OnlineData {
             let region = grid == nil ? try region() : try? imageRegion(), limit = imageLimit
             status = ids.count == 1 ? "Asking for \(HiPS.name(of: ids[0]))…" : "Asking for \(ids.count) images…"
 
-            var results: [Int: Result<Fetched, Error>] = [:], failures: [String] = [], abouts: [String] = [], shown = 0, asked = 0
-            await withTaskGroup(of: (Int, Result<Fetched, Error>).self) { tasks in
-                func ask() {
-                    guard asked < ids.count, !Task.isCancelled else { return }
-                    let n = asked
-                    asked += 1
-                    tasks.addTask { @MainActor in
-                        do { return (n, .success(try await self.fetchImage(ids[n], region: region, grid: grid, limit: limit))) } catch { return (n, .failure(error)) }
-                    }
-                }
-                // Not to load the service with all of them at once
-                for _ in 0..<3 { ask() }
-                for await (n, result) in tasks {
-                    if Task.isCancelled { break }
-                    results[n] = result
-                    // In the order they were chosen
-                    while let next = results.removeValue(forKey: shown) {
-                        switch next {
-                        case .success(let image):
-                            show(image: image.file, in: window, with: before, origin: origin, isFirst: abouts.isEmpty)
-                            abouts.append(image.about)
-                        case .failure(let error): failures.append((ids.count == 1 ? "" : HiPS.name(of: ids[shown]) + ": ") + error.localizedDescription)
-                        }
-                        shown += 1
-                        if ids.count > 1 { status = "\(shown) of \(ids.count)…" }
-                    }
-                    ask()
-                }
-                tasks.cancelAll()
+            var abouts: [String] = []
+            let failures = try await fetchAll(ids.map(HiPS.name)) { n in
+                try await self.fetchImage(ids[n], region: region, grid: grid, limit: limit)
+            } show: { image in
+                show(image: image.file, in: window, with: before, origin: origin, isFirst: abouts.isEmpty)
+                abouts.append(image.about)
             }
-            try Task.checkCancellation()
             problem = failures.isEmpty ? nil : failures.joined(separator: "\n")
             if ids.count == 1 { status = abouts.first ?? "" } else { status = "\(abouts.count) of \(ids.count) images" + (grid != nil && !abouts.isEmpty ? ", in the pixels of the image" : "") }
         }
@@ -168,7 +126,7 @@ struct ImagesView: View {
             }
             .padding(8)
             Divider()
-            List(selection: Binding(get: { Set(model.chosen) }, set: { model.select($0, isAdding: !NSEvent.modifierFlags.isDisjoint(with: [.command, .shift])) })) {
+            List(selection: model.selection(of: \.survey, among: model.surveys.flatMap(\.surveys).map(\.id))) {
                 ForEach(model.surveys) { group in
                     Section(group.name) {
                         ForEach(group.surveys) { survey in
