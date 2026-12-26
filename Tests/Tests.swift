@@ -755,6 +755,53 @@ final class Tests: XCTestCase {
         XCTAssertThrowsError(try file.correction(chosen, of: hdu, plane: 0))
     }
 
+    func testSmoothing() throws {
+        let width = 90, height = 70
+        var values = (0..<width * height).map { 100 + Double($0 * 7919 % 101) }
+        values[30 * width + 40] = .nan
+        let file = try FITSFile(url: write { self.image($0, [width, height], values, [], &$1) }), hdu = file.hdus[0]
+        /// The straightforward way.
+        func expected(_ x: Int, _ y: Int, _ kept: Range<Int>, _ weight: (Int, Int) -> Double) -> Double {
+            var sum = 0.0, total = 0.0
+            for j in 0..<height { for i in kept where values[j * width + i].isFinite { let w = weight(i, j); sum += w * values[j * width + i]; total += w } }
+            return sum / total
+        }
+        var chosen = Corrections()
+        chosen.crop = .margins
+        chosen.margins.left = 5
+        for smoothing in [Smoothing.gaussian(1.5), .blocks(4)] {
+            chosen.smoothing = smoothing
+            let correction = try XCTUnwrap(file.correction(chosen, of: hdu, plane: 0))
+            let plane = try file.readPlane(hdu, maxSize: 1000, corrected: correction).pixels
+            for (x, y) in [(5, 0), (6, 3), (41, 31), (44, 28), (60, 50), (89, 69)] {
+                let right = expected(x, y, 5..<width) { i, j in
+                    if case .gaussian(let sigma) = smoothing {
+                        abs(i - x) > 5 || abs(j - y) > 5 ? 0 : exp(-Double((i - x) * (i - x) + (j - y) * (j - y)) / (2 * sigma * sigma))
+                    } else { (i - 5) / 4 == (x - 5) / 4 && j / 4 == y / 4 ? 1 : 0 }
+                }
+                XCTAssertEqual(Double(plane[y * width + x]), right, accuracy: 1e-3, "\(smoothing) at \(x), \(y)")
+                XCTAssertEqual(try XCTUnwrap(file.readPixel(hdu, plane: 0, x: x, y: y, corrected: correction)), right, accuracy: 1e-9)
+            }
+            XCTAssertTrue(plane[4].isNaN)
+            XCTAssertNil(try file.readPixel(hdu, plane: 0, x: 4, y: 0, corrected: correction))
+            // An undefined pixel stays so, unless its block has others
+            XCTAssertEqual(plane[30 * width + 40].isNaN, smoothing == .gaussian(1.5))
+            // No seams, wherever the pieces read begin
+            let tile = try file.readTile(hdu, plane: 0, x: 39, y: 29, width: 20, height: 13, binning: 1, corrected: correction)
+            for i in 0..<tile.count where !tile[i].isNaN { XCTAssertEqual(tile[i], plane[(29 + i / 20) * width + 39 + i % 20], accuracy: 1e-3) }
+            var statistics: ImageStatistics?
+            while let next = file.addStatistics(of: hdu, plane: 0, to: statistics, pixels: 700, corrected: correction) { statistics = next }
+            statistics?.finish(corrected: correction)
+            let known = plane.filter(\.isFinite)
+            XCTAssertEqual(statistics?.count, known.count)
+            XCTAssertEqual(statistics?.undefined, smoothing == .gaussian(1.5) ? 1 : 0)
+            XCTAssertEqual(statistics?.maximum?.value ?? 0, Double(known.max()!), accuracy: 1e-3)
+            // Only some of the rows
+            let quick = try file.readPlane(hdu, maxSize: 10, pixelBudget: 1, corrected: correction).pixels
+            XCTAssertTrue(quick.allSatisfy { (120...180).contains($0) })
+        }
+    }
+
     func testPartOfImage() throws {
         // Two planes, of 0...63 and 64...127
         let url = try write { self.image($0, [8, 8, 2], (0..<128).map(Double.init), [], &$1) }

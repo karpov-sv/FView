@@ -431,13 +431,16 @@ final class ImageModel {
             var at = start
             while true {
                 let (x, y, plane) = (Int(at.x), Int(at.y), plane)
-                let value = try? await reader.read { [hdu] in try $0.readPixel(hdu, plane: plane, x: x, y: y) }
+                let read = try? await reader.read { [hdu, correction] file in
+                    let raw = try file.readPixel(hdu, plane: plane, x: x, y: y)
+                    return (raw: raw, corrected: try correction.map { try file.readPixel(hdu, plane: plane, x: x, y: y, corrected: $0) } ?? raw)
+                }
                 guard let now = pointer else {
                     (readout, self.value) = ("", "")
                     break
                 }
-                let corrected = correction.map { correction in value.flatMap { correction.value($0, x: x, y: y) } } ?? value
-                readout = describe(at, corrected, raw: correction == nil ? nil : value)
+                let corrected = read?.corrected
+                readout = describe(at, corrected, raw: correction == nil ? nil : read?.raw)
                 self.value = corrected.map(text) ?? ""
                 if now == at { break }
                 at = now

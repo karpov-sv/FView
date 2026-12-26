@@ -91,10 +91,14 @@ extension FITSFile {
         }
         // Whole rows, as the tiles of compressed images usually are
         let count = min(max(pixels / axes[0], 1) * axes[0], total - first)
-        if var values = try? readPixels(hdu, start: start, count: count) {
-            if let correction {
-                values.withUnsafeMutableBufferPointer { correction.apply(to: $0, x: 0, y: first / axes[0], width: axes[0], height: count / axes[0]) }
-            }
+        func read() throws -> [Double] {
+            guard let correction else { return try readPixels(hdu, start: start, count: count) }
+            var values = [Double](repeating: .nan, count: count)
+            try select(hdu)
+            try readRectangle(axes, plane: plane, x: 0, y: first / axes[0], width: axes[0], height: count / axes[0], into: &values, corrected: correction)
+            return values
+        }
+        if let values = try? read() {
             statistics.add(values, first: first)
         } else {
             statistics.isIncomplete = true

@@ -398,14 +398,18 @@ public final class FITSFile {
             let rows = min(rowsUsed * binsPerRead, ny - firstRow)
             start[1] = Int64(firstRow + 1)
             do {
-                try check { ffgpxvll(fptr, TFLOAT, &start, Int64(nx * rows), &null, &buffer, &anyNull, &$0) }
+                if let correction, correction.smoothing != .none {
+                    try readRectangle(axes, plane: plane, x: 0, y: firstRow, width: nx, height: rows, into: &buffer, corrected: correction, readsAround: rowsUsed == bin)
+                } else {
+                    try check { ffgpxvll(fptr, TFLOAT, &start, Int64(nx * rows), &null, &buffer, &anyNull, &$0) }
+                    if let correction { buffer.withUnsafeMutableBufferPointer { correction.apply(to: $0, x: 0, y: firstRow, width: nx, height: rows) } }
+                }
             } catch {
                 // What a truncated file still has is worth showing
                 guard firstBin > 0 else { throw error }
                 isIncomplete = true
                 break
             }
-            if let correction { buffer.withUnsafeMutableBufferPointer { correction.apply(to: $0, x: 0, y: firstRow, width: nx, height: rows) } }
 
             buffer.withUnsafeBufferPointer { source in
                 for out in firstBin..<min(firstBin + binsPerRead, height) {
@@ -447,7 +451,7 @@ public final class FITSFile {
             let firstRow = y + firstBin * bin
             let rows = min(rowsUsed * binsPerRead, axes[1] - firstRow)
             guard rows > 0 else { break }
-            try readRectangle(axes, plane: plane, x: x, y: firstRow, width: columns, height: rows, into: &buffer, corrected: correction)
+            try readRectangle(axes, plane: plane, x: x, y: firstRow, width: columns, height: rows, into: &buffer, corrected: correction, readsAround: rowsUsed == bin)
             for out in firstBin..<min(firstBin + binsPerRead, height) {
                 let from = (out - firstBin) * bin, to = min(from + rowsUsed, rows)
                 guard from < to else { break }
@@ -484,8 +488,21 @@ public final class FITSFile {
     }
 
     /// Full resolution pixels of the selected HDU, as `Float` or `Double`.
+    /// - Parameter readsAround: Whether the rows above and below are read too, for the smoothing to be exact. Not worth it if only some rows are averaged.
     func readRectangle<T: BinaryFloatingPoint & BitwiseCopyable>(_ axes: [Int], plane: Int, x: Int, y: Int, width: Int, height: Int,
-                                               into buffer: inout [T], corrected correction: ImageCorrection? = nil) throws {
+                                               into buffer: inout [T], corrected correction: ImageCorrection? = nil, readsAround: Bool = true) throws {
+        if var correction, correction.smoothing != .none {
+            let smoothing = correction.smoothing, to = (x: x..<(x + width), y: y..<(y + height))
+            let from = (x: smoothing.source(of: to.x, from: correction.x.lowerBound, in: 0..<axes[0]),
+                        y: readsAround ? smoothing.source(of: to.y, from: correction.y.lowerBound, in: 0..<axes[1]) : to.y)
+            correction.smoothing = .none
+            var source = [T](repeating: .nan, count: from.x.count * from.y.count)
+            try readRectangle(axes, plane: plane, x: from.x.lowerBound, y: from.y.lowerBound, width: from.x.count, height: from.y.count, into: &source, corrected: correction)
+            source.withUnsafeBufferPointer { source in
+                buffer.withUnsafeMutableBufferPointer { smoothing.apply(source, from: from, into: $0, to: to, kept: (correction.x, correction.y)) }
+            }
+            return
+        }
         var first = [x + 1, y + 1], last = [x + width, y + height], step = [Int](repeating: 1, count: axes.count)
         var rest = plane
         for length in axes.dropFirst(2) {
@@ -507,5 +524,15 @@ public final class FITSFile {
             rest /= length
         }
         return try readPixels(hdu, start: start, count: 1)[0]
+    }
+
+    /// The same after the corrections, and nil for one that is left out.
+    public func readPixel(_ hdu: FITSHDU, plane: Int, x: Int, y: Int, corrected correction: ImageCorrection) throws -> Double? {
+        guard case .image(let axes, _) = hdu.content, axes.count >= 2 else { throw FITSError("Not an image") }
+        guard correction.x.contains(x), correction.y.contains(y) else { return nil }
+        var pixel = [Double.nan]
+        try select(hdu)
+        try readRectangle(axes, plane: plane, x: x, y: y, width: 1, height: 1, into: &pixel, corrected: correction)
+        return pixel[0]
     }
 }

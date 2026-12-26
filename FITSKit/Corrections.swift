@@ -21,10 +21,11 @@ public struct Corrections: Equatable, Sendable {
     public var subtractsBackground = false
     /// Side of the cells that the background is found in, in pixels.
     public var cell = 128
+    public var smoothing = Smoothing.none
 
     public init() {}
 
-    public var isEmpty: Bool { crop == .none && !subtractsBackground && !hasDark && !hasFlat }
+    public var isEmpty: Bool { crop == .none && !subtractsBackground && !hasDark && !hasFlat && smoothing == .none }
     private var hasDark: Bool { subtractsDark && dark != nil }
     private var hasFlat: Bool { dividesByFlat && flat != nil }
 
@@ -41,6 +42,7 @@ public struct Corrections: Equatable, Sendable {
         if hasFlat { (result.dividesByFlat, result.flat) = (true, flat) }
         result.subtractsBackground = subtractsBackground
         if subtractsBackground { result.cell = cell }
+        result.smoothing = smoothing
         return result
     }
 
@@ -67,6 +69,8 @@ public struct ImageCorrection: Sendable {
     /// What the flat is divided by.
     var flatLevel: Float = 1
     var background: BackgroundMap?
+    /// Done last, and only by what reads the pixels, as it needs those around too.
+    var smoothing = Smoothing.none
     /// What seems to be wrong with the dark and with the flat.
     public internal(set) var darkProblem, flatProblem: String?
 
@@ -78,8 +82,8 @@ public struct ImageCorrection: Sendable {
 
     init(x: Range<Int>, y: Range<Int>) { (self.x, self.y) = (x, y) }
 
-    /// What the pixel becomes, and nil for one that is left out.
-    public func value(_ raw: Double, x column: Int, y row: Int) -> Double? {
+    /// What the pixel becomes before it is smoothed, and nil for one that is left out.
+    func value(_ raw: Double, x column: Int, y row: Int) -> Double? {
         guard x.contains(column), y.contains(row) else { return nil }
         var value = raw
         withUnsafeMutablePointer(to: &value) { apply(to: UnsafeMutableBufferPointer(start: $0, count: 1), x: column, y: row, width: 1, height: 1) }
@@ -187,7 +191,7 @@ extension FITSFile {
         if let section, section.x.overlaps(x), section.y.overlaps(y) { sky = (section.x.clamped(to: x), section.y.clamped(to: y)) }
 
         var correction = ImageCorrection(x: x, y: y)
-        (correction.dark, correction.flat) = (dark, flat)
+        (correction.dark, correction.flat, correction.smoothing) = (dark, flat, wanted.smoothing)
         if let its = dark?.frame.exposure, its > 0, let exposure = exposure(of: hdu), abs(its - exposure) > 0.01 * max(its, exposure) {
             correction.darkProblem = String(format: "Its exposure is %g s, and that of the image %g s", its, exposure)
         }

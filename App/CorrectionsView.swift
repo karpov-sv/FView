@@ -61,6 +61,17 @@ struct CorrectionsView: View {
                     .disabled(!model.corrections.subtractsBackground)
                     .help("Side of the cells the background is found in. Objects as large as that are taken for the background too")
                 }
+                Picker("Smooth or bin", selection: choice(\.smoothing)) {
+                    Text("Off").tag(Smoothing.none)
+                    Section("Gaussian") {
+                        ForEach([1, 1.5, 2, 3, 5], id: \.self) { Text("σ \($0.formatted()) px").tag(Smoothing.gaussian($0)) }
+                    }
+                    Section("Bins") {
+                        ForEach([2, 3, 4, 8], id: \.self) { Text("\($0) × \($0)").tag(Smoothing.blocks($0)) }
+                    }
+                }
+                .fixedSize()
+                .help("Makes faint objects easier to see. Bins have the mean of their pixels, and the coordinates stay the same")
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.top, 4)
