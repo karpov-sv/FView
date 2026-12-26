@@ -2265,12 +2265,25 @@ int sep_sum_circle_optimal_multi_bkg(
 /*****************************************************************************/
 /* elliptical aperture */
 
+/* Catalog angles are floats, so a vertical major axis can round just
+ * past either double-precision endpoint. Clamp before any geometry. */
+static int validate_ellipse_angle(double * theta) {
+  const double half_pi = PI / 2.0;
+  if (!(fabs(*theta) <= (float)half_pi)) {
+    return 0;
+  }
+  if (fabs(*theta) > half_pi) {
+    *theta = copysign(half_pi, *theta);
+  }
+  return 1;
+}
+
 #define APER_NAME sep_sum_ellipse
 #define APER_ARGS double a, double b, double theta, double r
 #define APER_DECL double cxx, cyy, cxy, r2, r_in2, r_out2
-#define APER_CHECKS                                                               \
-  if (!(r >= 0.0 && b >= 0.0 && a >= b && theta >= -PI / 2. && theta <= PI / 2.)) \
-  return ILLEGAL_APER_PARAMS
+#define APER_CHECKS                                                                 \
+  if (!(r >= 0.0 && b >= 0.0 && a >= b && validate_ellipse_angle(&theta)))          \
+    return ILLEGAL_APER_PARAMS
 #define APER_INIT                                    \
   r2 = r * r;                                        \
   oversamp_ann_ellipse(r, b, &r_in2, &r_out2);       \
@@ -2737,9 +2750,8 @@ int sep_stats_ellipann(
   char *keep = NULL;
   const double mad_scale = 1.4826;
 
-  if (!(rin >= 0.0 && rout >= rin && b >= 0.0 && a >= b && theta >= -PI / 2.
-        && theta <= PI / 2.))
-  {
+  if (!(rin >= 0.0 && rout >= rin && b >= 0.0 && a >= b
+        && validate_ellipse_angle(&theta))) {
     return ILLEGAL_APER_PARAMS;
   }
   if (subpix < 0) {
@@ -3047,10 +3059,10 @@ exit:
 #define APER_DECL       \
   double cxx, cyy, cxy; \
   double rin2, rin_in2, rin_out2, rout2, rout_in2, rout_out2
-#define APER_CHECKS                                                          \
-  if (!(rin >= 0.0 && rout >= rin && b >= 0.0 && a >= b && theta >= -PI / 2. \
-        && theta <= PI / 2.))                                                \
-  return ILLEGAL_APER_PARAMS
+#define APER_CHECKS                                                                 \
+  if (!(rin >= 0.0 && rout >= rin && b >= 0.0 && a >= b                             \
+        && validate_ellipse_angle(&theta)))                                         \
+    return ILLEGAL_APER_PARAMS
 #define APER_INIT                                       \
   rin2 = rin * rin;                                     \
   oversamp_ann_ellipse(rin, b, &rin_in2, &rin_out2);    \
