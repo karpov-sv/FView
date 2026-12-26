@@ -23,7 +23,7 @@ xcodebuild -project FView.xcodeproj -scheme FView -derivedDataPath build/Derived
 ## Architecture
 
 - `Vendor/cfitsio`: CFITSIO sources, built as a static library. The only change is in `ffgttb` of `getkey.c`, where three errors were compared and not assigned (`return(*status == BAD_NAXES)`), and a damaged header gave a random number of columns: to be made again after an update, unless it has it. Swift mostly sees the short function names (`ffgpxvll`, not `fits_read_pixll`), the long ones being macros. Always pass a real `anynul` pointer: CFITSIO crashes on NaN pixels without it.
-- `Vendor/sep`: the C sources of SEP-X, unchanged, built as a static library, for the background of images.
+- `Vendor/sep`: the C sources of SEP-X, unchanged, built as a static library, for the background of images and the detection of objects.
 - `FITSKit`: reading and mathematics, with no interface code; this is what the tests cover, with synthetic files.
 - `App`: the interface. `Document` opens the file, `OpenFile` has its HDUs and reader, `ViewerModel` the files of a window and the selected HDU, `ImageModel` the plane, cuts and readout of an image, `SpectrumModel` a spectrum or a light curve, `TableModel` the rows of a table.
 
@@ -46,6 +46,7 @@ How an image gets to the screen:
 - `SkyOverlay` draws the grid of coordinates and the arrows to the north and the east. `FITSKit/SkyGrid.swift` finds its lines as contours of the positions of the pixels, for it to work with all the projections and at the poles.
 - Lines over the image and the mark of the pointer are `CAShapeLayer`s of the canvas. The rings of a catalogue, which may be a million, are drawn by the shader.
 - `CatalogueModel` belongs to `ViewerModel`, not to the image, for the marks to stay when going from one image to another. Its table may be of another file. `CatalogueMarks` in `FITSKit` finds the positions in the image.
+- `DetectedObjects` (`FITSKit/Detection.swift`) of an image are made into a table in the memory, for them to be marked, shown and saved as any other: `CatalogueModel.objects` has them until the table is asked for, when it becomes a document of its own.
 - `RowSelection` has the rows selected in a table, by those of the file. `OpenFile` keeps one per HDU, and the `TableModel`, the `CatalogueModel` and the canvas all use the same one: that is how clicking a mark selects its row, and the other way round.
 - Automatic cuts are only of the pixels in the DATASEC of the header (`DataSection`, `FITSPlane.section`), if it fits the image; the histogram and the statistics are of all.
 - Local cuts are of the part in sight (`ImageModel.visible`, told by the canvas), computed once it stops moving from what `FITSFile.readPart` reads: the overview is too coarse for that in large images, averaging the noise away.

@@ -755,6 +755,56 @@ final class Tests: XCTestCase {
         XCTAssertThrowsError(try file.correction(chosen, of: hdu, plane: 0))
     }
 
+    func testDetection() throws {
+        // Stars over a slope with noise, and an overscan that is not to be looked in
+        let width = 300, height = 260, stars = [(60.0, 50.0, 4000.0), (200.3, 120.6, 3000), (100.7, 200.2, 2500), (250, 220, 20_000)]
+        var state: UInt64 = 1
+        func random() -> Double {
+            state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            return Double(state >> 11) / Double(1 << 53)
+        }
+        var values = (0..<width * height).map { i in 500 + 0.5 * Double(i % width) + (0..<12).reduce(0) { sum, _ in sum + random() - 0.5 } * 5 }
+        for y in 0..<height { for x in 0..<width { for star in stars {
+            let r2 = pow(Double(x) - star.0, 2) + pow(Double(y) - star.1, 2)
+            if r2 < 400 { values[y * width + x] += star.2 / (2 * .pi * 4) * exp(-r2 / 8) }
+        } } }
+        for y in 0..<height { for x in 0..<20 { values[y * width + x] = y % 9 == 0 ? 5000 : 10 } }
+        values[50 * width + 63] = .nan
+        let file = try FITSFile(url: write { self.image($0, [width, height], values, ["DATASEC = '[21:300,1:260]'", "CTYPE1  = 'RA---TAN'", "CTYPE2  = 'DEC--TAN'", "CRVAL1  = 150.0",
+            "CRVAL2  = 20.0", "CRPIX1  = 150", "CRPIX2  = 130", "CDELT1  = -0.001", "CDELT2  = 0.001"], &$1) }), hdu = file.hdus[0]
+        var detection = Detection(), corrections = Corrections()
+        detection.threshold = 5
+        // Squares of equal pixels would all be taken for objects
+        corrections.smoothing = .blocks(4)
+        for correction in [nil, try file.correction(corrections, of: hdu, plane: 0)] {
+            let found = try file.detectionArea(of: hdu, plane: 0, corrected: correction, cell: 64).detect(detection)
+            XCTAssertEqual(found.count, 4)
+            for (object, star) in zip(found.objects, stars.sorted { $0.2 > $1.2 }) {
+                XCTAssertEqual(object.x, star.0 + 1, accuracy: 0.4)
+                XCTAssertEqual(object.y, star.1 + 1, accuracy: 0.4)
+                // Without the wings, and the undefined pixel
+                XCTAssertTrue((0.6...1.05).contains(object.flux / star.2), "\(object.flux / star.2)")
+            }
+            let table = try found.table(name: "objects"), rows = try XCTUnwrap(table.hdus.last)
+            guard case .table(let count, let columns) = rows.content else { return XCTFail("Not a table") }
+            XCTAssertEqual(count, 4)
+            XCTAssertTrue(table.isConverted)
+            // Marked by either positions in the same places
+            let sky = SkyCoordinates(hdu.header)
+            let marks = try [PositionKind.sky, .pixels].map { kind in
+                let at = try XCTUnwrap(kind.columns(in: columns))
+                return CatalogueMarks(x: try table.readValues(columns[at.x], of: rows), y: try table.readValues(columns[at.y], of: rows), kind: kind, sky: sky, width: width, height: height)
+            }
+            XCTAssertEqual(marks[0].points.count, 4)
+            for (a, b) in zip(marks[0].points, marks[1].points) { XCTAssertLessThan(abs(a.x - b.x) + abs(a.y - b.y), 0.01) }
+            XCTAssertEqual(Double(marks[1].points[0].x), 250.5, accuracy: 0.1)
+        }
+        detection.threshold = 1e6
+        XCTAssertEqual(try file.detectionArea(of: hdu, plane: 0, corrected: nil, cell: 64).detect(detection).count, 0)
+        let empty = try FITSFile(url: write("empty.fits") { self.image($0, [50, 50], [Double](repeating: 7, count: 2500), [], &$1) })
+        XCTAssertThrowsError(try empty.detectionArea(of: empty.hdus[0], plane: 0, corrected: nil, cell: 64).detect(detection))
+    }
+
     func testSavingCorrected() throws {
         let width = 40, height = 30
         let values = (0..<width * height * 3).map { Double($0) }, sky = ["CTYPE1  = 'RA---TAN'", "CTYPE2  = 'DEC--TAN'", "CRVAL1  = 150.0", "CRVAL2  = 20.0", "CRPIX1  = 20.5",

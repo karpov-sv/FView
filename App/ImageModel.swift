@@ -147,6 +147,7 @@ final class ImageModel {
         self.options = options
         display = options.display
         corrections = options.corrections
+        detection = options.detection
         if let known = options.cuts { cuts = known }
         width = axes[0]
         height = axes[1]
@@ -354,6 +355,32 @@ final class ImageModel {
         guard let sky, let x = sky.separation(from: point, to: CGPoint(x: point.x + 1, y: point.y)),
               let y = sky.separation(from: point, to: CGPoint(x: point.x, y: point.y + 1)) else { return nil }
         return (x * y).squareRoot()
+    }
+
+    // MARK: Objects
+
+    var detection: Detection { didSet { options.detection = detection } }
+    private(set) var isDetecting = false
+    private(set) var detectionProblem: String?
+
+    /// Finds objects in the plane shown. Nil if there are none.
+    func detect() async -> DetectedObjects? {
+        isDetecting = true
+        defer { isDetecting = false }
+        detectionProblem = nil
+        // The corrections may have just been changed
+        await wait()
+        // In the same cells, if the background is subtracted
+        let cell = corrections.effective.subtractsBackground ? corrections.cell : Corrections().cell
+        do {
+            let area = try await reader.read { [hdu, plane, correction] in try $0.detectionArea(of: hdu, plane: plane, corrected: correction, cell: cell) }
+            let found = try await Task.detached { [detection] in try area.detect(detection) }.value
+            if found.count > 0 { return found }
+            detectionProblem = "No objects found"
+        } catch {
+            detectionProblem = error.localizedDescription
+        }
+        return nil
     }
 
     // MARK: Saving

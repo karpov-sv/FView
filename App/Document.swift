@@ -54,7 +54,7 @@ final class DocumentController: NSDocumentController {
     @MainActor
     fileprivate func place(_ document: Document) {
         let place = document.fileURL.flatMap { places.removeValue(forKey: $0.standardizedFileURL) }
-        let window = place == nil && AppSettings.shared.opensTogether ? DocumentWindowController.all.first : place?.window
+        let window = document.wanted ?? (place == nil && AppSettings.shared.opensTogether ? DocumentWindowController.all.first : place?.window)
         if let window { window.add(document) } else { _ = DocumentWindowController(document) }
         place?.window = document.window
     }
@@ -66,6 +66,8 @@ final class Document: NSDocument {
     private var opened: FITSFile?
     private(set) var file: OpenFile?
     fileprivate(set) weak var window: DocumentWindowController?
+    /// The one to go to, if it is not up to the settings.
+    fileprivate weak var wanted: DocumentWindowController?
     var viewer: ViewerModel? { window?.viewer }
 
     override class var autosavesInPlace: Bool { false }
@@ -78,12 +80,15 @@ final class Document: NSDocument {
     }
 
     /// Shows a file that is only in the memory.
-    static func show(_ file: FITSFile, name: String) {
+    /// - Parameter ready: Called before it is shown.
+    static func show(_ file: FITSFile, name: String, in window: DocumentWindowController? = nil, ready: ((OpenFile) -> Void)? = nil) {
         let document = Document()
+        document.wanted = window
         document.opened = file
         document.displayName = name
         NSDocumentController.shared.addDocument(document)
         document.makeWindowControllers()
+        if let file = document.file { ready?(file) }
         document.showWindows()
     }
 

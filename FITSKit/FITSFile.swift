@@ -157,6 +157,14 @@ public final class FITSFile {
         try readHDUs(maxHDUs: .max)
     }
 
+    /// Of tables made here.
+    init(tables: [NewTable], name: String) throws {
+        url = URL(fileURLWithPath: name)
+        isConverted = true
+        fptr = try makeFITS(tables)
+        try readHDUs(maxHDUs: .max)
+    }
+
     public init(url: URL, maxHDUs: Int = .max) throws {
         self.url = url
         var status: Int32 = 0

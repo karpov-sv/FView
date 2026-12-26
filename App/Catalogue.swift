@@ -22,6 +22,9 @@ final class CatalogueModel {
     var selection: RowSelection
     let columns: [FITSColumn]
     let rowCount: Int
+    /// If they were found in an image, and not taken from a file, and what is chosen for that one: its model may be made anew.
+    var objects: DetectedObjects?
+    @ObservationIgnored weak var detectedIn: HDUOptions?
     var kind: PositionKind {
         didSet {
             guard kind != oldValue else { return }
@@ -284,6 +287,7 @@ extension ViewerModel {
             show(table: catalogue.hdu.index, of: file)
             return
         }
+        if let objects = catalogue.objects { return showTable(of: objects, catalogue) }
         NSDocumentController.shared.openDocument(withContentsOf: catalogue.url, display: true) { document, _, error in
             if let error { NSApp.presentError(error) }
             guard let document = document as? Document, let file = document.file, let viewer = document.viewer,
@@ -339,6 +343,7 @@ struct CatalogueMenu: View {
             }
             Divider()
             Button("Other File…") { viewer.markFromFile() }
+            Button("Objects in the Image") { viewer.detectObjects() }.disabled(viewer.image?.isDetecting != false)
         } label: {
             Label("Mark a Catalogue", systemImage: "mappin.and.ellipse").labelStyle(.iconOnly)
         }

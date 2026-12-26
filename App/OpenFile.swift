@@ -10,6 +10,8 @@ final class HDUOptions {
     @ObservationIgnored var cuts: (low: Double, high: Double)?
     /// What the pixels of an image are changed by before they are shown.
     @ObservationIgnored var corrections = Corrections()
+    /// How to find objects in it.
+    @ObservationIgnored var detection = Detection()
     /// Cuts set by hand, by the level that the corrections bring the values to.
     @ObservationIgnored var manualCuts: [Int: (low: Double, high: Double)] = [:]
     /// The scale of a spectrum, and of the profiles of an image.

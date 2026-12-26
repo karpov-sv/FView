@@ -419,6 +419,8 @@ struct InspectorView: View {
                     if let image = model.image {
                         CorrectionsView(model: image).id(ObjectIdentifier(image))
                         Divider()
+                        ObjectsView(viewer: model, model: image).id(ObjectIdentifier(image))
+                        Divider()
                         StatisticsView(viewer: model, model: image).id(ObjectIdentifier(image))
                         Divider()
                     } else if let table = model.table {
