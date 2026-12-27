@@ -220,22 +220,22 @@ final class ColumnPlotModel {
     }
 
     private var typicalRange: ClosedRange<Double>?
-    /// The plot without the trends taken off with this window.
-    @ObservationIgnored private var flat: (plot: Plot, range: ClosedRange<Double>?, window: Double)?
+    /// The plot without these trends.
+    @ObservationIgnored private var flat: (plot: Plot, range: ClosedRange<Double>?, by: PeriodModel.Removal)?
 
     /// The trends of the series plotted. Nil if they are to stay.
     private var trends: [Trend?]? {
-        guard let curve, let plot, let all = period.flattened(curve).trends else { return nil }
+        guard let curve, let plot, let all = period.trends(of: curve) else { return nil }
         guard isOfLists else { return all }
         return plot.series.indices.map { i in i < parts.count ? curve.bands.firstIndex { $0.name == parts[i].band }.flatMap { all[$0] } : nil }
     }
 
-    /// What is plotted when folded.
+    /// What is plotted without the trends.
     private func flattened(_ plot: Plot, _ curve: LightCurve) -> (plot: Plot, range: ClosedRange<Double>?) {
-        guard let window = period.trendWindow(of: curve), let trends else { return (plot, typicalRange) }
-        if let flat, flat.window == window { return (flat.plot, flat.range) }
+        guard let removal = period.removal(of: curve), let trends else { return (plot, typicalRange) }
+        if let flat, flat.by == removal { return (flat.plot, flat.range) }
         let new = isOfLists ? plot.without(trends) : rows?.without(trends) ?? plot
-        flat = (new, new.typicalRange, window)
+        flat = (new, new.typicalRange, removal)
         return (new, new.typicalRange)
     }
     /// The one that the lists plotted are of.
@@ -248,7 +248,7 @@ final class ColumnPlotModel {
     var data: PlotData {
         guard var plot else { return PlotData(series: [], xLabel: "", yLabel: "") }
         var typicalRange = typicalRange
-        if isFolded, let curve { (plot, typicalRange) = flattened(plot, curve) }
+        if period.isFlat, let curve { (plot, typicalRange) = flattened(plot, curve) }
         var data = PlotData(series: plot.series.map { .init(x: $0.x, y: $0.y, style: .points, error: isOfLists ? $0.error : nil) }, xLabel: plot.xLabel, yLabel: plot.yLabel)
         data.isPlane = true
         if isOfLists {
@@ -277,7 +277,7 @@ final class ColumnPlotModel {
         data.isFlippedX = isFlippedX
         data.isLogarithmicX = isLogarithmicX
         guard isFolded, let curve else {
-            if let trends { data.addTrends(trends) }
+            if !period.isFlat, let trends { data.addTrends(trends) }
             return data
         }
         (data.isLogarithmicX, data.isFlippedX) = (false, false)
@@ -368,24 +368,7 @@ struct ColumnPlotPane: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
-                Picker("Tool", selection: $model.tool) {
-                    ForEach([PlotTool.pan, .zoom], id: \.self) { Label($0.title, systemImage: $0.symbol).help($0.title) }
-                }
-                .pickerStyle(.segmented)
-                .labelStyle(.iconOnly)
-                .labelsHidden()
-                .fixedSize()
-                axis("X", $model.x, isLogarithmic: $model.isLogarithmicX, isFlipped: $model.isFlippedX)
-                axis("Y", $model.y, isLogarithmic: $model.isLogarithmicY, isFlipped: $model.isInverted)
-                if model.hasForced { Toggle("Forced", isOn: $model.showsForced).toggleStyle(.button).help("Forced photometry, as open circles") }
-                if model.hasLimits { Toggle("Limits", isOn: $model.showsLimits).toggleStyle(.button).help("Limiting magnitudes where there was no detection, as arrows") }
-                Spacer(minLength: 0)
-                if model.curve != nil { FoldToggle(model: model.period) }
-                if model.curve != nil, model.dates != nil { DatesToggle(viewer: viewer).disabled(model.isFolded) }
-                Toggle("Grid", isOn: $viewer.showsPlotGrid)
-                PlotWindowButton(isDetached: isDetached, action: toggleWindow)
-            }
+            SwitchBar { controls } switches: { switches }
             .controlSize(.small)
             .padding(8)
             PlotPane(data: model.data.with(viewer.showsDates && !model.isFolded && model.curve != nil ? model.dates : nil), zoom: model.isFolded ? model.period.foldedZoom : model.zoom, isLogarithmic: model.isLogarithmicY, showsGrid: viewer.showsPlotGrid, tool: model.tool,
@@ -402,6 +385,32 @@ struct ColumnPlotPane: View {
         }
         // It may have changed while the plot was out of sight
         .onChange(of: model.row, initial: true) { model.followRow() }
+    }
+
+    @ViewBuilder
+    private var controls: some View {
+        Picker("Tool", selection: $model.tool) {
+            ForEach([PlotTool.pan, .zoom], id: \.self) { Label($0.title, systemImage: $0.symbol).help($0.title) }
+        }
+        .pickerStyle(.segmented)
+        .labelStyle(.iconOnly)
+        .labelsHidden()
+        .fixedSize()
+        axis("X", $model.x, isLogarithmic: $model.isLogarithmicX, isFlipped: $model.isFlippedX)
+        axis("Y", $model.y, isLogarithmic: $model.isLogarithmicY, isFlipped: $model.isInverted)
+        if model.hasForced { Toggle("Forced", isOn: $model.showsForced).toggleStyle(.button).help("Forced photometry, as open circles") }
+        if model.hasLimits { Toggle("Limits", isOn: $model.showsLimits).toggleStyle(.button).help("Limiting magnitudes where there was no detection, as arrows") }
+    }
+
+    @ViewBuilder
+    private var switches: some View {
+        if model.curve != nil {
+            FoldToggle(model: model.period)
+            DetrendToggle(model: model.period)
+        }
+        if model.curve != nil, model.dates != nil { DatesToggle(viewer: viewer).disabled(model.isFolded) }
+        Toggle("Grid", isOn: $viewer.showsPlotGrid)
+        PlotWindowButton(isDetached: isDetached, action: toggleWindow)
     }
 
     @ViewBuilder

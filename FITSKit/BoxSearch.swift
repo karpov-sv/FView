@@ -54,6 +54,15 @@ public struct BoxSearch: Sendable {
         return least < range.upperBound / 2 ? least...range.upperBound / 2 : nil
     }
 
+    /// Without the trends of the light curve. Once the dips are known, the trends are found again together with them, for these to have all of their depth.
+    public static func search(_ curve: LightCurve, periods: ClosedRange<Double>, trendWindow: Double) -> BoxSearch? {
+        guard let first = BoxSearch(curve.withoutTrends(window: trendWindow).curve, periods: periods) else { return nil }
+        let best = first.peaks[0], times = curve.times.filter(\.isFinite), span = times.max()! - times.min()!
+        guard let second = BoxSearch(curve.withoutTrends(window: trendWindow, signal: .init(best)).curve, periods: periods) else { return Task.isCancelled ? nil : first }
+        // The trend is only for these dips, so others are not to be found by it
+        return abs(1 / second.peaks[0].period - 1 / best.period) < 1 / span ? second : first
+    }
+
     /// - Returns: Nil if there are too few points, they are all the same, or the task was cancelled.
     public init?(_ curve: LightCurve, periods: ClosedRange<Double>) {
         guard periods.lowerBound > 0, periods.lowerBound < periods.upperBound else { return nil }

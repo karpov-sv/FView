@@ -1497,10 +1497,66 @@ final class Tests: XCTestCase {
         XCTAssertEqual(next, 1)
         XCTAssertEqual(plot.without(ofSeries).series[1].y[0], 1 + level, accuracy: 0.01)
         XCTAssertEqual(plot.without(ofSeries).series[0].y, left)
+        // Two files at the level of one of them, by the band that both have
+        func file(_ levels: [(String, Double)], magnitudes: Bool) -> (Plot, [Trend?]) {
+            var plot = Plot.points(x: [], y: [], xLabel: "", yLabel: "")
+            plot.series = levels.map { band, level in
+                var series = Plot.Series(x: t, y: t.map { magnitudes ? level + slow($0) : level * (1 + slow($0)) }, error: nil)
+                series.band = band
+                return series
+            }
+            return (plot, plot.series.map { Trend(times: $0.x, values: $0.y, window: 2, day: 1, areMagnitudes: magnitudes) })
+        }
+        for magnitudes in [true, false] {
+            let (first, its) = file([("g", 15), ("r", 14)], magnitudes: magnitudes), (second, others) = file([("r", 12)], magnitudes: magnitudes)
+            let change = try XCTUnwrap(second.leveling(others, to: first, its))
+            XCTAssertEqual(change.scale, magnitudes ? 1 : 14.0 / 12, accuracy: 1e-6)
+            XCTAssertEqual(change.shift, magnitudes ? 2 : 0, accuracy: 1e-6)
+            let left = second.without(others).series[0].y.map { $0 * change.scale + change.shift }
+            XCTAssertLessThan(most(left, first.without(its).series[1].y), 1e-6)
+            XCTAssertNil(second.leveling([nil], to: first, its))
+            XCTAssertNil(second.leveling(others, to: file([("r", 14)], magnitudes: !magnitudes).0, file([("r", 14)], magnitudes: !magnitudes).1))
+        }
         // Bands plotted all together
         let bands = RowBands(t.indices.map { $0 % 2 == 0 ? "g" : "r" }), rows = RowPlot(x: t, y: magnitudes, error: nil, bands: bands, order: nil, xLabel: "", yLabel: "", time: ("d", true))
         let apart = try XCTUnwrap(rows.curve).withoutTrends(window: 2)
         XCTAssertEqual(rows.without(apart.trends).series.map(\.y), apart.curve.bands.map(\.values))
+    }
+
+    func testTrendsWithPeriods() throws {
+        func most(_ a: [Double], _ b: [Double]) -> Double { zip(a, b).map { abs($0 - $1) }.max()! }
+        // Deep eclipses once a window, with another trend for each of the bands
+        let t = (0..<1000).map { Double($0) * 0.02 }
+        func eclipse(_ t: Double) -> Double { 1 - 0.6 * max(1 - abs((t / 1.03 + 0.3).remainder(dividingBy: 1)) / 0.06, 0) }
+        let slow = [0.3, 0.5].map { speed in t.map { 1 + 0.05 * sin(speed * $0) } }
+        let curve = LightCurve(bands: slow.map { trend in .init(name: "", times: t, values: zip(t, trend).map { 100 * eclipse($0) * $1 }, errors: nil) }, timeUnit: "d", areMagnitudes: false)
+        let alone = curve.withoutTrends(window: 1), known = curve.withoutTrends(window: 1, signal: .init(period: 1.03))
+        for i in 0..<2 {
+            func off(_ trend: Trend?) throws -> Double { most(try XCTUnwrap(trend).values.map { $0 / 100 }, slow[i]) }
+            XCTAssertGreaterThan(try off(alone.trends[i]), 0.03)
+            XCTAssertLessThan(try off(known.trends[i]), 0.01)
+        }
+        // A wave of a period close to the window
+        let wave = t.map { 14 + 0.1 * sin(0.3 * $0) + 0.05 * sin(2 * .pi * $0 / 1.4) + 0.001 * sin(1e4 * $0 * $0) }
+        let waves = LightCurve(bands: [.init(name: "", times: t, values: wave, errors: nil)], timeUnit: "d", areMagnitudes: true)
+        let search = try XCTUnwrap(Periodogram(waves.withoutTrends(window: 2).curve, periods: 0.5...3, trendWindow: 2)), best = search.peaks[0]
+        XCTAssertEqual(best.period, 1.4, accuracy: 0.001)
+        XCTAssertGreaterThan(best.explained, 0.99)
+        XCTAssertLessThan(try XCTUnwrap(best.error), 0.001)
+        // The height stays, as do the times without a trend
+        let left = waves.withoutTrends(window: 2, signal: .init(period: 1.4)).curve.bands[0].values
+        XCTAssertEqual((left.max()! - left.min()!) / 2, 0.05, accuracy: 0.003)
+        // Too few points for a shape, and a period that says nothing
+        XCTAssertNotNil(Trend(times: Array(t[..<20]), values: Array(wave[..<20]), window: 0.1, day: 1, areMagnitudes: true, signal: .init(period: 0.1)))
+        for period in [0, -1, .nan] { XCTAssertNil(Trend.Signal(period: period)) }
+        for period in [1e-9, 1e9] { XCTAssertTrue(try XCTUnwrap(Trend(times: t, values: wave, window: 2, day: 1, areMagnitudes: true, signal: .init(period: period))).values.allSatisfy(\.isFinite)) }
+        // With a period of many windows only the points of the dips are left out, for the slow wave of nearly the same period to be of the trend
+        let star = t.map { 14 + 0.02 * sin(2 * .pi * $0 / 5.6) }, noise = t.map { 0.001 * sin(1e4 * $0 * $0) }
+        func isIn(_ t: Double) -> Bool { abs((t - 1).remainder(dividingBy: 5.5)) < 0.1 }
+        let dips = t.indices.map { star[$0] + noise[$0] + (isIn(t[$0]) ? 0.004 : 0) }
+        let known5 = try XCTUnwrap(Trend(times: t, values: dips, window: 1, day: 1, areMagnitudes: true, signal: .init(period: 5.5, middle: 1, duration: 0.2)))
+        let inside = t.indices.filter { isIn(t[$0]) }
+        XCTAssertEqual(inside.reduce(0) { $0 + dips[$1] - known5.values[$1] } / Double(inside.count), 0.004, accuracy: 0.0003)
     }
 
     func testDips() throws {

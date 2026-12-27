@@ -35,8 +35,8 @@ final class SpectrumModel {
     }
     /// For the linear and for the logarithmic scale, made when needed.
     @ObservationIgnored private var compositions: [Bool: Composition] = [:]
-    /// The window of the trends taken off in these.
-    @ObservationIgnored private var composedWindow: Double?
+    /// The trends taken off in these.
+    @ObservationIgnored private var composedRemoval: PeriodModel.Removal?
     /// Nil until it is asked for.
     @ObservationIgnored private var knownCurve: LightCurve??
     var hovered: PlotPoint?
@@ -151,8 +151,8 @@ final class SpectrumModel {
 
     private func composition(isLogarithmic: Bool) -> Composition {
         // Asking for it is what makes the view follow it
-        let overplot = overplot, window = isFolded ? curve.flatMap { period.trendWindow(of: $0) } : nil
-        if window != composedWindow { (compositions, composedWindow) = ([:], window) }
+        let overplot = overplot, removal = isFlat ? curve.flatMap { period.removal(of: $0) } : nil
+        if removal != composedRemoval { (compositions, composedRemoval) = ([:], removal) }
         if let known = compositions[isLogarithmic] { return known }
         let new = compose(overplot, isLogarithmic: isLogarithmic)
         compositions[isLogarithmic] = new
@@ -161,7 +161,7 @@ final class SpectrumModel {
 
     /// The trends of the series, of its own and of those plotted with it. Nil if they are to stay.
     private var trends: (own: [Trend?], others: [HDUReference: [Trend?]])? {
-        guard let curve, let all = period.flattened(curve).trends else { return nil }
+        guard let curve, let all = period.trends(of: curve) else { return nil }
         var next = 0
         let own = plot.trends(all, from: &next)
         var others: [HDUReference: [Trend?]] = [:]
@@ -170,7 +170,7 @@ final class SpectrumModel {
     }
 
     private func compose(_ overplot: Overplot?, isLogarithmic: Bool) -> Composition {
-        let trends = composedWindow == nil ? nil : trends, plot = trends.map { self.plot.without($0.own) } ?? self.plot
+        let trends = composedRemoval == nil ? nil : trends, plot = trends.map { self.plot.without($0.own) } ?? self.plot
         let flat = trends.map { trends in Dictionary(uniqueKeysWithValues: (overplot?.others ?? []).compactMap { member in member.plot.map { (member.id, $0.without(trends.others[member.id] ?? [])) } }) }
         /// Of any of them, as it is to be plotted.
         func its(_ member: Overplot.Member) -> Plot? { flat == nil ? member.plot : member.id == overplot?.selected ? plot : flat?[member.id] ?? member.plot }
@@ -179,6 +179,14 @@ final class SpectrumModel {
         // From the top one to the bottom one
         let shown = others.isEmpty ? [] : overplot?.members.filter { $0.plot != nil } ?? []
         var changes = Dictionary(uniqueKeysWithValues: shown.map { ($0.id, isNormalized ? its($0)!.normalization(over: common) : (scale: 1, shift: 0)) })
+        // Without the trends their own levels tell nothing either
+        var isLeveled = false
+        if let trends, !isNormalized {
+            for member in others {
+                guard let change = member.plot?.leveling(trends.others[member.id] ?? [], to: self.plot, trends.own) else { continue }
+                (changes[member.id], isLeveled) = (change, true)
+            }
+        }
         var result = Composition(data: PlotData(series: [], xLabel: plot.xLabel, yLabel: plot.yLabel))
         if let overplot, overplot.isSpread, shown.count > 1 {
             let up = plot.invertedY ? -1.0 : 1.0
@@ -224,6 +232,7 @@ final class SpectrumModel {
             }
             data.legend = shown.map { ($0.name + (result.shifts[$0.id].map { " " + $0 } ?? ""), $0.colour) }
             if isNormalized { data.yLabel = plot.invertedY ? "Difference from the median" : "Relative to the median" }
+            if isLeveled { data.yLabel += ", at one level" }
             if !result.shifts.isEmpty { data.yLabel += isLogarithmic ? ", multiplied" : ", shifted" }
             let known = ranges.compactMap { $0 }
             data.yRange = isTypical ? known.map(\.lowerBound).min()!...known.map(\.upperBound).max()! : nil
@@ -410,6 +419,8 @@ final class SpectrumModel {
         var data = composition.data
         // The lines fitted are of the time
         if isFolded, let curve { return period.folded(data, curve, measured: data.series.indices.filter { !data.series[$0].isFlagged }) }
+        // The lines are fitted with the trend
+        if isFlat { return data }
         if let trends {
             let all = [(trends.own, composition.change)] + (overplot?.others ?? []).map { (trends.others[$0.id] ?? [], composition.changes[$0.id] ?? (1, 0)) }
             for (trends, change) in all { data.addTrends(trends, change) }
@@ -482,10 +493,10 @@ struct SpectrumPane: View {
     var body: some View {
         @Bindable var options = model.options
         let period = model.period
-        let isLogarithmic = options.isLogarithmic, isFolded = model.isFolded
+        let isLogarithmic = options.isLogarithmic, isFolded = model.isFolded, canFit = !isFolded && !model.isFlat
         VStack(spacing: 0) {
             VStack(spacing: 6) {
-                HStack {
+                SwitchBar {
                     PlotOrDataPicker(viewer: viewer)
                     Picker("Tool", selection: $viewer.plotTool) {
                         ForEach(PlotTool.allCases, id: \.self) { Label($0.title, systemImage: $0.symbol).help($0.title) }
@@ -497,9 +508,10 @@ struct SpectrumPane: View {
                     if model.hasLines {
                         LineButtons(marks: model.marks, isVacuum: model.plot.isVacuum)
                     }
-                    Spacer(minLength: 0)
+                } switches: {
                     if model.plot.isLightCurve {
                         FoldToggle(model: period)
+                        DetrendToggle(model: period)
                     }
                     Toggle("Overplot", isOn: $viewer.isOverplotting).disabled(viewer.group.isEmpty)
                         .help("Plot the others of the group too. They have filled circles in the list on the left: click them to change that")
@@ -509,13 +521,13 @@ struct SpectrumPane: View {
                 }
                 if model.hasLines, model.marks.isShiftable { ShiftControls(marks: model.marks) }
                 if let overplot = model.overplot { OverplotBar(viewer: viewer, overplot: overplot, shifts: model.shifts(isLogarithmic: isLogarithmic)) }
-                if !isFolded, viewer.plotTool == .fit || model.hasFit { FitControls(model: model) }
+                if canFit, viewer.plotTool == .fit || model.hasFit { FitControls(model: model) }
             }
             .controlSize(.small)
             .padding(8)
             Divider()
             PlotPane(data: model.markedData(isLogarithmic: isLogarithmic).with(viewer.showsDates && !isFolded ? model.plot.dates : nil), zoom: isFolded ? period.foldedZoom : model.overplot == nil ? model.plotZoom : viewer.overplotZoom, isLogarithmic: isLogarithmic, showsGrid: viewer.showsPlotGrid,
-                     tool: isFolded && viewer.plotTool == .fit ? .zoom : viewer.plotTool,
+                     tool: !canFit && viewer.plotTool == .fit ? .zoom : viewer.plotTool,
                      onSelect: { model.fit($0) }, onHover: { model.hovered = $0 }, onRange: model.overplot == nil || isFolded ? nil : { viewer.spread(over: $0) })
             Divider()
             HStack {

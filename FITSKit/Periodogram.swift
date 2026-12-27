@@ -71,7 +71,8 @@ public struct Periodogram: Sendable {
     }
 
     /// Of all the bands together, each about its own level. The peaks are then fitted with a shape of its own for each.
-    public init?(_ curve: LightCurve, periods: ClosedRange<Double>, harmonics: Int = 1) {
+    /// - Parameter trendWindow: Of the trends taken off the light curve, for these to be fitted again together with the peaks.
+    public init?(_ curve: LightCurve, periods: ClosedRange<Double>, harmonics: Int = 1, trendWindow: Double? = nil) {
         guard periods.lowerBound > 0, periods.lowerBound < periods.upperBound, (1...Self.maxHarmonics).contains(harmonics) else { return nil }
         var (bands, hasErrors) = curve.prepared()
         let start = bands.lazy.flatMap(\.times).min() ?? 0
@@ -108,7 +109,7 @@ public struct Periodogram: Sendable {
         // A sinusoid alone, for the peaks that come only of the other harmonics to be told apart
         let single = harmonics == 1 ? [] : Self.highest(Self.solve(ofWeights, ofValues, count: count, harmonics: 1)).prefix(3)
         let (first, step) = (first, step), deviation = Self.deviation(t, weights)
-        let fit = PeriodFit(bands, hasErrors: hasErrors, harmonics: max(harmonics, Self.leastFitted))
+        let fit = PeriodFit(bands, hasErrors: hasErrors, harmonics: max(harmonics, Self.leastFitted), trend: trendWindow.map { ($0, LightCurve.day(curve.timeUnit)) })
         guard let ranked = fit.rank(highest.map { first + step * Double($0) }, others: single.map { first + step * Double($0) }, within: low...high), let best = ranked.first?.fit else { return nil }
         let scale = fit.scale(best)
         peaks = ranked.map { peak, its in

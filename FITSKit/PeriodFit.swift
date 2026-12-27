@@ -2,7 +2,7 @@ import Foundation
 
 /// Harmonics of a frequency fitted to a light curve together with its level, for each band by itself, for the peaks of a periodogram to be told apart and to have errors.
 ///
-/// The same as `refine_peaks` in the period search of lcserver, without the trends.
+/// The same as `refine_peaks` in the period search of lcserver. If trends were taken off, they are fitted again together with the harmonics, for what they took of these not to matter.
 struct PeriodFit {
     /// Those with enough points for their harmonics.
     private let bands: [Band]
@@ -32,16 +32,20 @@ struct PeriodFit {
         var sinusoid = 0.0
     }
 
-    /// - Parameter curves: With the times from the first point, and the values about the means.
-    init(_ curves: [LightCurve.Prepared], hasErrors: Bool, harmonics: Int) {
+    /// - Parameters:
+    ///   - curves: With the times from the first point, and the values about the means.
+    ///   - trend: The window of the trends taken off, and the length of a day.
+    init(_ curves: [LightCurve.Prepared], hasErrors: Bool, harmonics: Int, trend: (window: Double, day: Double?)? = nil) {
         (self.hasErrors, self.harmonics) = (hasErrors, harmonics)
-        let all = curves.map(Band.init), enough = all.filter { $0.times.count - 1 > 2 * harmonics + 2 }
+        let all = curves.map { Band($0, trend: trend) }
+        func isEnough(_ band: Band) -> Bool { band.times.count - band.columns > 2 * harmonics + 2 }
+        let enough = all.filter(isEnough)
         // Together, if each of them is too short
-        bands = enough.isEmpty ? [Band(.init(times: curves.flatMap(\.times), values: curves.flatMap(\.values), weights: curves.flatMap(\.weights)))] : enough
+        bands = enough.isEmpty ? [Band(.init(times: curves.flatMap(\.times), values: curves.flatMap(\.values), weights: curves.flatMap(\.weights)), trend: nil)] : enough
         whole = all.reduce(0) { $0 + $1.whole }
-        rest = enough.isEmpty ? 0 : all.filter { $0.times.count - 1 <= 2 * harmonics + 2 }.reduce(0) { $0 + $1.whole }
+        rest = enough.isEmpty ? 0 : all.filter { !isEnough($0) }.reduce(0) { $0 + $1.whole }
         let times = curves.flatMap(\.times)
-        freedom = max(times.count - curves.count - 2 * harmonics * bands.count, 1)
+        freedom = max(times.count - all.reduce(0) { $0 + $1.columns } - 2 * harmonics * bands.count, 1)
         span = (times.max() ?? 0) - (times.min() ?? 0)
     }
 
@@ -54,30 +58,51 @@ struct PeriodFit {
     // MARK: One frequency
 
     private struct Band {
-        let times, values, weights: [Double], total, whole: Double
+        let times, values, weights: [Double], total: Double
+        /// What is left by the level or the trend alone.
+        let whole: Double
+        /// Of the trend, or one for the level.
+        let columns: Int
+        /// The splines of the trend at each point, their matrix as decomposed, and what they have of the values. Nil for a level.
+        private let trend: (first: [Int], values: [Double], matrix: [Double], ofValues: [Double])?
 
-        init(_ curve: LightCurve.Prepared) {
-            (times, values, weights) = (curve.times, curve.values, curve.weights)
+        init(_ curve: LightCurve.Prepared, trend: (window: Double, day: Double?)?) {
+            let order = curve.times.indices.sorted { curve.times[$0] < curve.times[$1] }
+            (times, values, weights) = trend == nil ? (curve.times, curve.values, curve.weights) : (order.map { curve.times[$0] }, order.map { curve.values[$0] }, order.map { curve.weights[$0] })
             total = weights.reduce(0, +)
-            whole = zip(values, weights).reduce(0) { $0 + $1.0 * $1.0 * $1.1 }
+            let squares = zip(values, weights).reduce(0) { $0 + $1.0 * $1.0 * $1.1 }
+            if let trend {
+                let splines = Trend.Columns(times, window: trend.window, day: trend.day)
+                if splines.count > 1, let l = Trend.factor(splines.matrix(weights, penalty: Trend.penalty * Periodogram.median(weights))) {
+                    var d = [Double](repeating: 0, count: splines.count + 3)
+                    for i in times.indices { for j in 0..<4 { d[splines.first[i] + j] += weights[i] * values[i] * splines.values[4 * i + j] } }
+                    d.removeLast(3)
+                    Trend.forward(l, &d)
+                    (self.trend, columns, whole) = ((splines.first, splines.values, l, d), splines.count, max(squares - d.reduce(0) { $0 + $1 * $1 }, 0))
+                    return
+                }
+            }
+            (self.trend, columns, whole) = (nil, 1, squares)
         }
 
         /// What is left of each point, by its error.
         func residuals(_ frequency: Double, harmonics: Int) -> [Double] {
-            let (_, coefficients, level) = solve(frequency, harmonics: harmonics)
+            let (_, coefficients, level, slow) = solve(frequency, harmonics: harmonics)
             var h = [Double](repeating: 0, count: 2 * harmonics)
             return h.withUnsafeMutableBufferPointer { h in
                 times.indices.map { i -> Double in
                     PeriodFit.fill(h, frequency * times[i], harmonics)
                     var rest = values[i] - level
                     for k in h.indices { rest -= h[k] * coefficients[k] }
+                    if let trend { for j in 0..<4 { rest -= trend.values[4 * i + j] * slow[trend.first[i] + j] } }
                     return rest * weights[i].squareRoot()
                 }
             }
         }
 
-        /// Weighted means of the harmonics and their products, from which the level is taken out.
-        func solve(_ frequency: Double, harmonics n: Int) -> (chi2: Double, coefficients: [Double], level: Double) {
+        /// Weighted means of the harmonics and their products, from which the level is taken out, or the trend.
+        /// - Returns: With the coefficients of the trend, if there is one.
+        func solve(_ frequency: Double, harmonics n: Int) -> (chi2: Double, coefficients: [Double], level: Double, slow: [Double]) {
             let size = 2 * n
             var a = [Double](repeating: 0, count: size * size), b = [Double](repeating: 0, count: size), means = b, h = b
             times.withUnsafeBufferPointer { times in values.withUnsafeBufferPointer { values in weights.withUnsafeBufferPointer { weights in
@@ -94,7 +119,29 @@ struct PeriodFit {
                     }
                 } } } }
             } } }
-            for p in 0..<size { for q in 0...p { a[p * size + q] -= means[p] * means[q] / total } }
+            var ofTrend: [Double] = []
+            if let trend {
+                ofTrend = [Double](repeating: 0, count: (columns + 3) * size)
+                h.withUnsafeMutableBufferPointer { h in ofTrend.withUnsafeMutableBufferPointer { c in trend.values.withUnsafeBufferPointer { splines in
+                    for i in times.indices {
+                        PeriodFit.fill(h, frequency * times[i], n)
+                        for j in 0..<4 {
+                            let weighted = weights[i] * splines[4 * i + j], at = (trend.first[i] + j) * size
+                            for p in 0..<size { c[at + p] += weighted * h[p] }
+                        }
+                    }
+                } } }
+                ofTrend.removeLast(3 * size)
+                Trend.forward(trend.matrix, &ofTrend, width: size)
+                for i in 0..<columns {
+                    for p in 0..<size {
+                        b[p] -= ofTrend[i * size + p] * trend.ofValues[i]
+                        for q in 0...p { a[p * size + q] -= ofTrend[i * size + p] * ofTrend[i * size + q] }
+                    }
+                }
+            } else {
+                for p in 0..<size { for q in 0...p { a[p * size + q] -= means[p] * means[q] / total } }
+            }
             // By Cholesky, without what the times cannot tell from the rest
             var isKept = [Bool](repeating: true, count: size), explained = 0.0
             for p in 0..<size {
@@ -120,7 +167,13 @@ struct PeriodFit {
                 for r in p + 1..<max(size, p + 1) where isKept[r] { value -= a[r * size + p] * coefficients[r] }
                 coefficients[p] = value / a[p * size + p]
             }
-            return (max(whole - explained, 0), coefficients, -zip(coefficients, means).reduce(0) { $0 + $1.0 * $1.1 } / total)
+            if let trend {
+                var slow = trend.ofValues
+                for i in 0..<columns { for p in 0..<size { slow[i] -= ofTrend[i * size + p] * coefficients[p] } }
+                Trend.backward(trend.matrix, &slow)
+                return (max(whole - explained, 0), coefficients, 0, slow + [0, 0, 0])
+            }
+            return (max(whole - explained, 0), coefficients, -zip(coefficients, means).reduce(0) { $0 + $1.0 * $1.1 } / total, [])
         }
     }
 
