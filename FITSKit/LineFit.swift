@@ -32,6 +32,8 @@ public struct LineFit: Sendable {
 
     public struct Value: Sendable {
         public let value, error: Double
+
+        public init(value: Double, error: Double) { (self.value, self.error) = (value, error) }
     }
 
     public let shape: Shape

@@ -164,20 +164,45 @@ final class SpectrumModel {
     var fitDescription: String {
         guard fitted != nil else { return "Drag over a line to fit it" }
         guard let fit else { return "No line found there" }
-        func text(_ value: LineFit.Value, unit: String?) -> String {
-            // Two digits of the uncertainty
-            let digits = value.error > 0 ? Int(floor(log10(value.error))) - 1 : -6
-            let isPlain = (-8...0).contains(digits) && abs(value.value) < 1e7
-            let numbers = isPlain ? String(format: "%.\(-digits)f ± %.\(-digits)f", value.value, value.error)
-                : String(format: "%.4g ± %.2g", value.value, value.error)
-            return numbers + (unit.map { " " + $0 } ?? "")
-        }
         let unit = plot.wavelengthUnit
-        var parts = [text(fit.center, unit: unit), "FWHM " + text(fit.fwhm, unit: unit)]
+        var parts = [Self.text(fit.center, unit), "FWHM " + Self.text(fit.fwhm, unit)]
         if unit != nil { parts[1] += String(format: ", %.4g km/s", fit.fwhm.value / fit.center.value * LineMarks.lightSpeed) }
-        if plot.style == .line, let width = fit.equivalentWidth { parts.append("EW " + text(width, unit: unit)) }
-        parts.append((plot.style == .line ? "flux " : "area ") + text(fit.flux, unit: nil))
+        if plot.style == .line, let width = fit.equivalentWidth { parts.append("EW " + Self.text(width, unit)) }
+        parts.append((plot.style == .line ? "flux " : "area ") + Self.text(fit.flux))
         return parts.joined(separator: "   ")
+    }
+
+    private static func text(_ value: LineFit.Value, _ unit: String? = nil) -> String {
+        // Two digits of the uncertainty
+        let digits = value.error > 0 ? Int(floor(log10(value.error))) - 1 : -6
+        let isPlain = (-8...0).contains(digits) && abs(value.value) < 1e7
+        let numbers = isPlain ? String(format: "%.\(-digits)f ± %.\(-digits)f", value.value, value.error)
+            : value.error > 0 && value.value != 0 ? String(format: "%.\(min(max(Int(floor(log10(abs(value.value)))) - digits, 1), 9))e ± %.1e", value.value, value.error)
+            : String(format: "%.4g ± %.2g", value.value, value.error)
+        return numbers + (unit.map { " " + $0 } ?? "")
+    }
+
+    /// The same in the inspector, with what there is no place for over the plot.
+    var fitRows: [MeasuredRow] {
+        guard let fitted else { return [] }
+        let unit = plot.wavelengthUnit
+        func text(_ x: Double) -> String { String(format: "%.7g", x) }
+        let range = MeasuredRow(title: "Range", value: "\(text(fitted.range.lowerBound)) – \(text(fitted.range.upperBound))" + (unit.map { " " + $0 } ?? ""), help: "As selected to fit in")
+        guard let fit else { return [MeasuredRow(title: "Profile", value: "no line found"), range] }
+        var rows = [MeasuredRow(title: "Centre", value: Self.text(fit.center, unit)), MeasuredRow(title: "FWHM", value: Self.text(fit.fwhm, unit))]
+        if unit != nil {
+            let scale = LineMarks.lightSpeed / fit.center.value
+            rows.append(MeasuredRow(title: "FWHM, km/s", value: Self.text(LineFit.Value(value: fit.fwhm.value * scale, error: fit.fwhm.error * scale)), help: "As a difference of velocities"))
+        }
+        if plot.style == .line, let width = fit.equivalentWidth { rows.append(MeasuredRow(title: "Equiv. width", value: Self.text(width, unit), help: "Positive in absorption")) }
+        rows.append(MeasuredRow(title: plot.style == .line ? "Flux" : "Area", value: Self.text(fit.flux), help: "Of the line without the continuum, negative in absorption" + (unit.map { ". In the units of the plot by \($0)" } ?? "")))
+        rows.append(MeasuredRow(title: "Height", value: Self.text(fit.amplitude), help: "Over the continuum, negative in absorption"))
+        rows.append(MeasuredRow(title: "Continuum", value: Self.text(fit.continuum), help: "In the middle of the line"))
+        rows.append(MeasuredRow(title: "Profile", value: fit.shape.rawValue.capitalized))
+        rows.append(range)
+        // Of a file with several of them
+        if plot.series.filter({ !$0.isFlagged }).count > 1 { rows.append(MeasuredRow(title: "Spectrum", value: "\(fitted.series + 1)")) }
+        return rows
     }
 
     /// How the spectra are moved apart.
@@ -303,13 +328,25 @@ private struct FitControls: View {
                 .textSelection(.enabled)
                 .font(.callout.monospacedDigit())
                 .lineLimit(1)
-                .help(model.fitDescription + "\n\nThe equivalent width is positive in absorption")
+                .help(model.hasFit ? MeasuredRow.text(model.fitRows) + "\n\nThe equivalent width is positive in absorption" : model.fitDescription)
             Spacer(minLength: 0)
             if model.hasFit {
                 Button { model.removeFit() } label: { Image(systemName: "xmark") }
                     .buttonStyle(.borderless)
                     .help("Remove the fit")
             }
+        }
+    }
+}
+
+/// The line fitted, in the inspector.
+struct LineFitView: View {
+    let model: SpectrumModel
+
+    var body: some View {
+        MeasuredSection(title: "Line Fit", rows: model.fitRows, isExpanded: AppStorage(wrappedValue: true, "showsLineFit")) {
+            Spacer()
+            Button("Clear") { model.removeFit() }.help("Remove the fit")
         }
     }
 }

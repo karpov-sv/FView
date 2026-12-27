@@ -100,7 +100,7 @@ struct ProfilePane: View {
         VStack(spacing: 0) {
             HStack {
                 Text(description).textSelection(.enabled)
-                    .help(model.cut?.aperture == nil ? description : CircleView.text(model.circleRows))
+                    .help(model.cut?.aperture == nil ? description : MeasuredRow.text(model.circleRows))
                 Spacer()
                 if let line = model.cut?.line {
                     let width = Binding(get: { line.width }, set: { width in
@@ -248,10 +248,6 @@ struct ProfilePane: View {
 }
 
 extension ImageModel {
-    struct CircleRow {
-        let title, value: String
-        var help = ""
-    }
 
     /// With two digits of the error at least, and all those before the point.
     private static func text(_ value: Double, error: Double) -> String {
@@ -261,25 +257,25 @@ extension ImageModel {
     }
 
     /// What is measured in the circle over it.
-    var circleRows: [CircleRow] {
+    var circleRows: [MeasuredRow] {
         guard case .radial(let aperture, let profile)? = profile else { return [] }
         let center = profile.center
-        var rows = [CircleRow(title: "Centre", value: ProfilePane.text(center, digits: 2), help: aperture.isCentering && profile.isCentered ? "Of the source" : "As clicked")]
-        if let text = sky?.text(x: center.x + 0.5, y: center.y + 0.5) { rows.append(CircleRow(title: "Sky", value: text)) }
-        rows.append(CircleRow(title: "Radius", value: String(format: "%.4g px", aperture.radius)))
+        var rows = [MeasuredRow(title: "Centre", value: ProfilePane.text(center, digits: 2), help: aperture.isCentering && profile.isCentered ? "Of the source" : "As clicked")]
+        if let text = sky?.text(x: center.x + 0.5, y: center.y + 0.5) { rows.append(MeasuredRow(title: "Sky", value: text)) }
+        rows.append(MeasuredRow(title: "Radius", value: String(format: "%.4g px", aperture.radius)))
         if let fit = profile.fit {
-            rows.append(CircleRow(title: "FWHM", value: String(format: "%.2f px", fit.fwhm) + (pixelScale(at: center).map { ", " + ProfilePane.text(angle: $0 * fit.fwhm) } ?? "")))
-            rows.append(CircleRow(title: "Profile", value: fit.beta.isFinite ? String(format: "Moffat, β %.2f", fit.beta) : "Gaussian", help: "β is that of the Moffat profile: the smaller, the stronger the wings"))
-            rows.append(CircleRow(title: "Peak", value: String(format: "%.5g", fit.amplitude), help: "Of the fit, over the background"))
-            rows.append(CircleRow(title: "Background", value: String(format: "%.5g", fit.background)))
+            rows.append(MeasuredRow(title: "FWHM", value: String(format: "%.2f px", fit.fwhm) + (pixelScale(at: center).map { ", " + ProfilePane.text(angle: $0 * fit.fwhm) } ?? "")))
+            rows.append(MeasuredRow(title: "Profile", value: fit.beta.isFinite ? String(format: "Moffat, β %.2f", fit.beta) : "Gaussian", help: "β is that of the Moffat profile: the smaller, the stronger the wings"))
+            rows.append(MeasuredRow(title: "Peak", value: String(format: "%.5g", fit.amplitude), help: "Of the fit, over the background"))
+            rows.append(MeasuredRow(title: "Background", value: String(format: "%.5g", fit.background)))
         } else {
-            rows.append(CircleRow(title: "Profile", value: aperture.isCentering && !profile.isCentered ? "no source found" : "no fit"))
+            rows.append(MeasuredRow(title: "Profile", value: aperture.isCentering && !profile.isCentered ? "no source found" : "no fit"))
         }
         if measured != nil, let light {
-            rows.append(CircleRow(title: "Aperture", value: text(length: light.radius, at: center), help: "Radius of the circle that the flux is measured in. It is that of the calibration, and not of the circle shown"))
-            rows.append(CircleRow(title: "Flux", value: Self.text(light.photometry.flux, error: light.photometry.error),
+            rows.append(MeasuredRow(title: "Aperture", value: text(length: light.radius, at: center), help: "Radius of the circle that the flux is measured in. It is that of the calibration, and not of the circle shown"))
+            rows.append(MeasuredRow(title: "Flux", value: Self.text(light.photometry.flux, error: light.photometry.error),
                                   help: "In the aperture, without the background around"))
-            if let magnitude { rows.append(CircleRow(title: "Magnitude", value: magnitude, help: "Of this flux, by the calibration without its colour term")) }
+            if let magnitude { rows.append(MeasuredRow(title: "Magnitude", value: magnitude, help: "Of this flux, by the calibration without its colour term")) }
         }
         return rows
     }
@@ -289,39 +285,13 @@ extension ImageModel {
 struct CircleView: View {
     let viewer: ViewerModel
     let model: ImageModel
-    @AppStorage("showsCircle") private var isExpanded = true
-
-    static func text(_ rows: [ImageModel.CircleRow]) -> String { rows.map { "\($0.title)\t\($0.value)" }.joined(separator: "\n") }
 
     var body: some View {
-        let rows = model.circleRows
-        DisclosureGroup(isExpanded: $isExpanded) {
-            VStack(alignment: .leading, spacing: 6) {
-                Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 8, verticalSpacing: 3) {
-                    ForEach(rows, id: \.title) { InspectorValue(title: $0.title, value: $0.value).help($0.help) }
-                }
-                .inspectorValues()
-                HStack {
-                    Toggle("Plot", isOn: Binding(get: { viewer.isSeen(.profile, of: model) }, set: { viewer.showCirclePlot($0, of: model) })).toggleStyle(.button)
-                        .help("Show the radial profile. The circle and what is measured in it stay without it")
-                    Spacer()
-                    Button("Clear") { viewer.removeCut(of: model) }.help("Remove the circle and its plot")
-                }
-            }
-            .inspectorControls()
-        } label: {
-            HStack {
-                Text("Circle").font(.headline)
-                Spacer()
-                Button {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(Self.text(rows), forType: .string)
-                } label: { Image(systemName: "doc.on.doc") }
-                    .buttonStyle(.borderless)
-                    .help("Copy all of it")
-                    .accessibilityLabel("Copy")
-            }
+        MeasuredSection(title: "Circle", rows: model.circleRows, isExpanded: AppStorage(wrappedValue: true, "showsCircle")) {
+            Toggle("Plot", isOn: Binding(get: { viewer.isSeen(.profile, of: model) }, set: { viewer.showCirclePlot($0, of: model) })).toggleStyle(.button)
+                .help("Show the radial profile. The circle and what is measured in it stay without it")
+            Spacer()
+            Button("Clear") { viewer.removeCut(of: model) }.help("Remove the circle and its plot")
         }
-        .padding(8)
     }
 }

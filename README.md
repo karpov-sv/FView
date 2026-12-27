@@ -69,7 +69,7 @@ These are recognised by the axes of an image or the names of the columns, and ca
 - X-ray spectra
 - light curves
 
-Spectra have markers of common lines, shifted by a velocity or a redshift, and fits of a line by a Gaussian or a Lorentzian: position, width, flux and equivalent width, with their errors.
+Spectra have markers of common lines, shifted by a velocity or a redshift, and fits of a line by a Gaussian or a Lorentzian: position, width, flux and equivalent width, with their errors. They are in the inspector too, with the height and the continuum, to be copied all at once.
 
 ## Tables
 

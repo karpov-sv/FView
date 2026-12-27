@@ -464,6 +464,10 @@ struct InspectorView: View {
                 VStack(spacing: 0) {
                     OverviewView(model: model)
                     Divider()
+                    if let spectrum = model.spectrum, spectrum.hasFit, !model.showsData {
+                        LineFitView(model: spectrum)
+                        Divider()
+                    }
                     if let image = model.image {
                         if image.cut?.aperture != nil {
                             CircleView(viewer: model, model: image).id(ObjectIdentifier(image))
@@ -534,6 +538,53 @@ struct InspectorValue: View {
             Text(title).foregroundStyle(.secondary).fixedSize().frame(minWidth: InspectorView.titleWidth, alignment: .leading)
             Text(verbatim: value).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
         }
+    }
+}
+
+struct MeasuredRow {
+    let title, value: String
+    var help = ""
+
+    /// To be copied, with tabs.
+    static func text(_ rows: [MeasuredRow]) -> String { rows.map { "\($0.title)\t\($0.value)" }.joined(separator: "\n") }
+}
+
+/// A section of the inspector with what was measured, which can be copied.
+struct MeasuredSection<Controls: View>: View {
+    let title: String
+    let rows: [MeasuredRow]
+    @AppStorage var isExpanded: Bool
+    @ViewBuilder let controls: Controls
+
+    init(title: String, rows: [MeasuredRow], isExpanded: AppStorage<Bool>, @ViewBuilder controls: () -> Controls) {
+        (self.title, self.rows, self.controls) = (title, rows, controls())
+        _isExpanded = isExpanded
+    }
+
+    var body: some View {
+        DisclosureGroup(isExpanded: $isExpanded) {
+            VStack(alignment: .leading, spacing: 6) {
+                Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 8, verticalSpacing: 3) {
+                    ForEach(rows, id: \.title) { InspectorValue(title: $0.title, value: $0.value).help($0.help) }
+                }
+                .inspectorValues()
+                HStack { controls }
+            }
+            .inspectorControls()
+        } label: {
+            HStack {
+                Text(title).font(.headline)
+                Spacer()
+                Button {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(MeasuredRow.text(rows), forType: .string)
+                } label: { Image(systemName: "doc.on.doc") }
+                    .buttonStyle(.borderless)
+                    .help("Copy all of it")
+                    .accessibilityLabel("Copy")
+            }
+        }
+        .padding(8)
     }
 }
 
