@@ -1504,6 +1504,12 @@ final class Tests: XCTestCase {
         XCTAssertEqual([12345.5, 0, 1.00004].map(style.format), ["12345.5", "0", "1"])
     }
 
+    /// A strong narrow line.
+    private func fitted(at center: Double, in range: ClosedRange<Double>) throws -> LineFit {
+        let x = Array(stride(from: range.lowerBound, through: range.upperBound, by: 0.25))
+        return try XCTUnwrap(LineFit(x: x, y: spectrum(x, .gaussian, height: 5, center: center, fwhm: 3, noise: 0.01) { _ in 1 }, error: nil, range: range, shape: .gaussian))
+    }
+
     func testLineIdentity() throws {
         let groups = SpectralLines.all.filter { ["H", "Nebular"].contains($0.name) }, hydrogen = try XCTUnwrap(groups.first)
         // Where they are put is where they are found, in air and in vacuum, and in any unit
@@ -1522,11 +1528,13 @@ final class Tests: XCTestCase {
         // Lyman alpha, seen in air at a redshift of 3
         XCTAssertEqual(try XCTUnwrap(hydrogen.positions(unit: "Å", isVacuum: false, redshift: 3)).first!.position, 4862.68 - 1.358, accuracy: 0.003)
 
-        func closest(_ x: Double, _ range: ClosedRange<Double>, _ z: Double = 0) -> SpectralLines.Line? { SpectralLines.closest(to: x, in: range, of: groups, unit: "Å", isVacuum: false, redshift: z) }
-        XCTAssertEqual(closest(6564, 6500...6600)?.label, "Hα")
-        XCTAssertEqual(closest(6580, 6500...6600)?.wavelength, 6583.45)
-        XCTAssertNil(closest(6400, 6390...6410))
-        XCTAssertEqual(closest(6694, 6650...6720, 0.02)?.label, "Hα")
+        func closest(_ x: Double, _ range: ClosedRange<Double>, _ z: Double = 0) throws -> SpectralLines.Line? {
+            SpectralLines.identify([try fitted(at: x, in: range)], known: [nil], of: groups, unit: "Å", isVacuum: false, redshift: z)[0]
+        }
+        XCTAssertEqual(try closest(6564, 6500...6600)?.label, "Hα")
+        XCTAssertEqual(try closest(6580, 6500...6600)?.wavelength, 6583.45)
+        XCTAssertNil(try closest(6400, 6390...6410))
+        XCTAssertEqual(try closest(6694, 6650...6720, 0.02)?.label, "Hα")
         XCTAssertNil(hydrogen.all[0].redshift(at: .init(value: 1, error: 1), unit: "Hz", isVacuum: true))
     }
 
@@ -1555,7 +1563,7 @@ final class Tests: XCTestCase {
         XCTAssertTrue(hydrogen.ranges(unit: "Å", isVacuum: false, redshift: 0)?.isEmpty == true)
         XCTAssertNil(sky.ranges(unit: "keV", isVacuum: false, redshift: 0))
         // A line is never taken for a band
-        XCTAssertNil(SpectralLines.closest(to: 7605, in: 7580...7700, of: [sky], unit: "Å", isVacuum: false, redshift: 0))
+        XCTAssertEqual(SpectralLines.identify([try fitted(at: 7605, in: 7580...7700)], known: [nil], of: [sky], unit: "Å", isVacuum: false, redshift: 0), [nil])
     }
 
     // MARK: Tables
@@ -1722,13 +1730,54 @@ final class Tests: XCTestCase {
         // Not to be taken for a spectrum, having a flux
         XCTAssertNil(table.graphKind(of: hdu)); XCTAssertNil(table.plot(for: hdu))
         guard case .table(let rows, let columns) = hdu.content else { return XCTFail() }
-        XCTAssertEqual(rows, 6); XCTAssertEqual(columns.count, 24)
+        XCTAssertEqual(rows, 6); XCTAssertEqual(columns.count, 25)
         let text = lines.text.components(separatedBy: "\n").map { $0.components(separatedBy: "\t") }
-        XCTAssertEqual(text.count, 7); XCTAssertEqual(Set(text.map(\.count)), [24])
+        XCTAssertEqual(text.count, 7); XCTAssertEqual(Set(text.map(\.count)), [25])
         XCTAssertEqual(text[1][0], "Hβ"); XCTAssertEqual(text[6][0], ""); XCTAssertEqual(text[6][1], "")
         // A light curve has none of what is for wavelengths
         let curve = try FittedLines(items: [items[5]], unit: nil, isVacuum: false, isSpectrum: false).table(name: "peaks")
         XCTAssertNil(curve.plot(for: try XCTUnwrap(curve.hdus.last)))
+    }
+
+    func testBlendedLines() throws {
+        let x = (0..<150).map { 6480 + Double($0) * 1.2 }, noise = noise(150)
+        typealias Line = (height: Double, center: Double, fwhm: Double)
+        func blend(_ lines: [Line], _ shape: LineFit.Shape = .gaussian) -> [Double] {
+            x.indices.map { i in lines.reduce(2 + 0.001 * (x[i] - 6563)) { $0 + $1.height * shape.value((x[i] - $1.center) / $1.fwhm) } + 0.05 * noise[i] }
+        }
+        func fit(_ y: [Double], _ count: Int, _ shape: LineFit.Shape = .gaussian, sharesWidth: Bool = false) -> [LineFit] {
+            LineFit.lines(x: x, y: y, error: nil, range: 6490...6640, model: .init(shape: shape, count: count, sharesWidth: sharesWidth))
+        }
+        // H alpha with [N II], where the lines overlap; also in absorption
+        let nitrogen: [Line] = [(0.5, 6548.05, 14), (2, 6562.79, 14), (1.5, 6583.45, 14)]
+        for (sign, shape) in [(1.0, LineFit.Shape.gaussian), (-0.5, .gaussian), (1, .lorentzian)] {
+            for sharesWidth in [false, true] {
+                let lines = nitrogen.map { ($0.height * sign, $0.center, $0.fwhm) as Line }, found = fit(blend(lines, shape), 3, shape, sharesWidth: sharesWidth)
+                XCTAssertEqual(found.count, 3)
+                for (line, its) in zip(lines, found) {
+                    XCTAssertLessThan(abs(its.center.value - line.center), 4 * its.center.error)
+                    XCTAssertLessThan(abs(its.fwhm.value - line.fwhm), 4 * its.fwhm.error)
+                    XCTAssertLessThan(abs(its.flux.value - line.height * line.fwhm * shape.area), 4 * its.flux.error)
+                    XCTAssertEqual(its.together, 3)
+                }
+                if sharesWidth { XCTAssertEqual(Set(found.map(\.fwhm.value)).count, 1) }
+                XCTAssertEqual(LineFit.value(of: found, at: 6563), lines.reduce(2) { $0 + $1.height * shape.value((6563 - $1.center) / $1.fwhm) }, accuracy: 0.05)
+            }
+        }
+        // No more lines than there are, and none in the noise
+        XCTAssertEqual(fit(blend([(2, 6563, 14)]), 3).count, 1)
+        XCTAssertEqual(fit(blend([(2, 6550, 12), (1, 6580, 12)]), 3).count, 2)
+        XCTAssertEqual(fit(blend([]), 3).count, 0)
+        // A narrow line over a broad one, which are the same line
+        let both = fit(blend([(1, 6564, 60), (3, 6563, 8)]), 2)
+        XCTAssertEqual(both.map { ($0.fwhm.value / 10).rounded() }.sorted(), [1, 6])
+        func names(_ fits: [LineFit], _ known: [SpectralLines.Line?]? = nil) -> [String?] {
+            SpectralLines.identify(fits, known: known ?? fits.map { _ in nil }, of: SpectralLines.all.filter { $0.name != "Sky" }, unit: "Å", isVacuum: false, redshift: 0).map { $0?.label }
+        }
+        XCTAssertEqual(names(both), ["Hα", "Hα"])
+        let three = fit(blend(nitrogen), 3)
+        XCTAssertEqual(names(three), ["[N II]", "Hα", "[N II]"])
+        XCTAssertEqual(names(three, [nil, nil, SpectralLines.all[0].all[0]]), ["[N II]", "Hα", "Lyα"])
     }
 
     func testLineFitUsesErrorsAndRange() throws {

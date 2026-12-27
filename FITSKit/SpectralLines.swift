@@ -62,10 +62,21 @@ public struct SpectralLines: Sendable {
 
     public var all: [Line] { lines.map { Line(group: name, label: $0.label, wavelength: $0.wavelength, isSky: isSky) } }
 
-    /// The line closest to a position, of those that are in the range when moved by the redshift.
-    public static func closest(to position: Double, in range: ClosedRange<Double>, of groups: [SpectralLines], unit: String, isVacuum: Bool, redshift: Double) -> Line? {
-        groups.flatMap { group in zip(group.all, group.positions(unit: unit, isVacuum: isVacuum, redshift: redshift) ?? []).map { ($0, $1.position) } }
-            .filter { range.contains($0.1) }.min { abs($0.1 - position) < abs($1.1 - position) }?.0
+    /// What lines fitted together are: for each the closest of those that are in the range when moved by the redshift, but not the same for two of them,
+    /// unless they are at the same place, as a narrow one over a broad one.
+    /// - Parameter known: What is known already.
+    public static func identify(_ fits: [LineFit], known: [Line?], of groups: [SpectralLines], unit: String, isVacuum: Bool, redshift: Double) -> [Line?] {
+        let there = groups.flatMap { group in zip(group.all, group.positions(unit: unit, isVacuum: isVacuum, redshift: redshift) ?? []).map { (line: $0, position: $1.position) } }
+        var result = known
+        let pairs = fits.indices.filter { known[$0] == nil }.flatMap { i in
+            there.filter { fits[i].range.contains($0.position) }.map { (fit: i, line: $0.line, distance: abs($0.position - fits[i].center.value)) }
+        }
+        for pair in pairs.sorted(by: { $0.distance < $1.distance }) where result[pair.fit] == nil {
+            let fit = fits[pair.fit]
+            let isFree = fits.indices.allSatisfy { result[$0] != pair.line || abs(fits[$0].center.value - fit.center.value) < max(fits[$0].fwhm.value, fit.fwhm.value) / 4 }
+            if isFree { result[pair.fit] = pair.line }
+        }
+        return result
     }
 
     /// Morton (2000), as used by VALD.

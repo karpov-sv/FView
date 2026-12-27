@@ -69,7 +69,7 @@ Sections of the inspector are laid out by `InspectorRow` for controls and `Inspe
 
 Spectra and light curves are grouped as images are, by `FITSFile.graphKind`, which tells them by the header only: it has to agree with `plot`. `Overplot` has those of a group to be plotted together, `Plot.converted` puts them on the axis of the selected one, and `SpectrumModel` composes the `PlotData`: its own series come first, then the others, then the fit. `OpenFile` keeps the plots read. `FITSKit/Spreading.swift` finds how far to move them apart, for the range in sight, which `PlotView` tells; the logarithmic scale has a composition of its own, as they are multiplied there.
 
-The lines fitted (`FittedLine`) are kept in `HDUOptions`, with one of them selected; `FittedLines` (`FITSKit/FittedLines.swift`) has them all measured, and makes their table, which is replaced as they change, as those of the objects are (`ViewerModel.replace`).
+The lines fitted (`FittedLine`) are kept in `HDUOptions`, with one of them selected; those fitted together have the same `blend`, and are fitted anew and removed all at once; `FittedLines` (`FITSKit/FittedLines.swift`) has them all measured, and makes their table, which is replaced as they change, as those of the objects are (`ViewerModel.replace`).
 
 `LineMarks` has the spectral lines marked and their shift. It belongs to `ViewerModel`, for one-dimensional spectra, images of two-dimensional ones (`ImageModel.spectral`) and cuts through these to have the same.
 

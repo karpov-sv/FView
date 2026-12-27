@@ -60,9 +60,9 @@ public struct FittedLines: Sendable, Equatable {
     /// To be copied: with tabs, and the names of the columns.
     public var text: String {
         let numbers = numbers
-        let head = ["LINE"] + numbers.map { $0.name + ($0.unit.map { " (\($0))" } ?? "") } + ["PROFILE", "SPECTRUM"]
+        let head = ["LINE"] + numbers.map { $0.name + ($0.unit.map { " (\($0))" } ?? "") } + ["PROFILE", "BLEND", "SPECTRUM"]
         return ([head] + items.map { item in
-            [item.line?.label ?? ""] + numbers.map { let x = $0.value(item); return x.isFinite ? String(format: "%.10g", x) : "" } + [item.fit.shape.rawValue, "\(item.series + 1)"]
+            [item.line?.label ?? ""] + numbers.map { let x = $0.value(item); return x.isFinite ? String(format: "%.10g", x) : "" } + [item.fit.shape.rawValue, "\(item.fit.together)", "\(item.series + 1)"]
         }).map { $0.joined(separator: "\t") }.joined(separator: "\n")
     }
 
@@ -73,13 +73,16 @@ public struct FittedLines: Sendable, Equatable {
             for item in items { column.append(text: value(item).utf8) }
             return column
         }
-        let spectrum = NewColumn(name: "SPECTRUM", comment: "Its number in the file", kind: .integer)
-        for item in items { spectrum.append(Int64(item.series + 1)) }
+        let spectrum = NewColumn(name: "SPECTRUM", comment: "Its number in the file", kind: .integer), blend = NewColumn(name: "BLEND", comment: "Lines fitted together with it, and itself", kind: .integer)
+        for item in items {
+            spectrum.append(Int64(item.series + 1))
+            blend.append(Int64(item.fit.together))
+        }
         let columns = [texts("LINE", "What it is") { $0.line?.label ?? "" }] + numbers.map { number in
             let column = NewColumn(name: number.name, unit: number.unit, comment: number.comment, kind: .real)
             for item in items { column.append(number.value(item)) }
             return column
-        } + [texts("PROFILE", "What was fitted") { $0.fit.shape.rawValue }, spectrum]
+        } + [texts("PROFILE", "What was fitted") { $0.fit.shape.rawValue }, blend, spectrum]
         return try FITSFile(tables: [NewTable(name: "LINES", columns: columns)], name: name)
     }
 }

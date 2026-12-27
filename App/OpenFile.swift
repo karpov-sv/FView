@@ -34,10 +34,10 @@ final class HDUOptions {
     @ObservationIgnored let plotZoom = PlotZoom()
     /// The same when it was plotted with others of its group, and the range to spread them for.
     @ObservationIgnored var groupZoom: (zoom: PlotZoom, spreadRange: ClosedRange<Double>?)?
-    /// The lines fitted in a spectrum, the one selected, and the profile for the next one.
+    /// The lines fitted in a spectrum, the one selected, and what to fit next.
     @ObservationIgnored var fittedLines: [FittedLine] = []
     @ObservationIgnored var selectedLine: UUID?
-    @ObservationIgnored var lineShape = LineFit.Shape.gaussian
+    @ObservationIgnored var lineModel = LineFit.Model()
     /// The table of them, if it was made.
     @ObservationIgnored weak var linesTable: OpenFile?
     /// Of the next line and of the next circle: the last ones used.

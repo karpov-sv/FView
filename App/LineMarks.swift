@@ -24,9 +24,9 @@ final class LineMarks {
         set { lines = newValue ? Set(AppSettings.shared.lineGroups.map(\.name)) : [] }
     }
 
-    /// The one marked in the range that is the closest to a position.
-    func closest(to position: Double, in range: ClosedRange<Double>, unit: String, isVacuum: Bool) -> SpectralLines.Line? {
-        SpectralLines.closest(to: position, in: range, of: AppSettings.shared.lineGroups.filter { lines.contains($0.name) }, unit: unit, isVacuum: isVacuum, redshift: redshift)
+    /// What lines fitted together are, of those marked.
+    func identify(_ fits: [LineFit], known: [SpectralLines.Line?], unit: String, isVacuum: Bool) -> [SpectralLines.Line?] {
+        SpectralLines.identify(fits, known: known, of: AppSettings.shared.lineGroups.filter { lines.contains($0.name) }, unit: unit, isVacuum: isVacuum, redshift: redshift)
     }
 
     /// Moves all of them for a line to be where it was measured.

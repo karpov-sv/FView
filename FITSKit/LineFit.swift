@@ -1,3 +1,4 @@
+import Accelerate
 import Foundation
 
 /// A spectral line, in emission or in absorption, over a sloping continuum.
@@ -49,9 +50,39 @@ public struct LineFit: Sendable, Equatable {
     public func continuum(at x: Double) -> Double { continuum.value + slope * (x - center.value) }
     public func value(at x: Double) -> Double { continuum(at: x) + amplitude.value * shape.value((x - center.value) / fwhm.value) }
 
-    /// Fits the points inside of the range. Errors, if known, are the weights only: the uncertainties are from the scatter.
-    /// Nil if there is no line to see.
+    /// How many lines were fitted together with it, with itself.
+    public let together: Int
+
+    /// What to fit.
+    public struct Model: Sendable, Equatable {
+        public var shape = Shape.gaussian
+        /// The most lines to look for, over the same continuum.
+        public var count = 1
+        /// Whether these have the same FWHM.
+        public var sharesWidth = false
+
+        public init(shape: Shape = .gaussian, count: Int = 1, sharesWidth: Bool = false) { (self.shape, self.count, self.sharesWidth) = (shape, count, sharesWidth) }
+    }
+
+    /// The sum of lines fitted together.
+    public static func value(of lines: [LineFit], at x: Double) -> Double {
+        lines.first.map { first in lines.reduce(first.continuum(at: x)) { $0 + $1.amplitude.value * $1.shape.value((x - $1.center.value) / $1.fwhm.value) } } ?? .nan
+    }
+
+    /// A single line. Nil if there is none to see.
     public init?(x: [Double], y: [Double], error: [Double]?, range: ClosedRange<Double>, shape: Shape) {
+        guard let line = Self.lines(x: x, y: y, error: error, range: range, model: Model(shape: shape)).first else { return nil }
+        self = line
+    }
+
+    private init(shape: Shape, range: ClosedRange<Double>, amplitude: Value, center: Value, fwhm: Value, flux: Value, continuum: Value, equivalentWidth: Value?, slope: Double, together: Int) {
+        (self.shape, self.range, self.amplitude, self.center, self.fwhm, self.flux) = (shape, range, amplitude, center, fwhm, flux)
+        (self.continuum, self.equivalentWidth, self.slope, self.together) = (continuum, equivalentWidth, slope, together)
+    }
+
+    /// Fits the points inside of the range. Errors, if known, are the weights only: the uncertainties are from the scatter.
+    /// There are fewer lines than asked for, in the order of their positions, if no more are to be seen.
+    public static func lines(x: [Double], y: [Double], error: [Double]?, range: ClosedRange<Double>, model: Model) -> [LineFit] {
         var points = x.indices.filter { range.contains(x[$0]) && y[$0].isFinite }
         var errors: [Double]?
         if let error {
@@ -59,64 +90,126 @@ public struct LineFit: Sendable, Equatable {
             // Those without an error are masked, if others have it
             if !known.isEmpty { (points, errors) = (known, known.map { error[$0] }) }
         }
-        guard points.count >= 8 else { return nil }
+        guard points.count >= 8 else { return [] }
 
         // Everything of the order of one: from -1 to 1 along the range, and in units of the scatter
         let n = Double(points.count), middle = (range.lowerBound + range.upperBound) / 2, half = (range.upperBound - range.lowerBound) / 2
         let mean = points.reduce(0) { $0 + y[$1] } / n
         let scale = (points.reduce(0) { $0 + (y[$1] - mean) * (y[$1] - mean) } / n).squareRoot()
-        guard half > 0, scale > 0, scale.isFinite else { return nil }
+        guard half > 0, scale > 0, scale.isFinite else { return [] }
         let t = points.map { (x[$0] - middle) / half }, v = points.map { (y[$0] - mean) / scale }
         let typical = errors.map { $0.sorted()[$0.count / 2] } ?? 1
-        let w = errors?.map { typical * typical / ($0 * $0) } ?? [Double](repeating: 1, count: points.count)
+        let data = Points(t: t, v: v, w: errors?.map { typical * typical / ($0 * $0) } ?? [Double](repeating: 1, count: points.count))
 
-        guard let flat = Self.linear(t, v, w, profile: nil),
-              let start = Self.search(t, v, w, shape),
-              let (p, inverse, residual) = Self.refine(t, v, w, shape, start) else { return nil }
-        let width = exp(p[2])
-        // Five sigmas better than the continuum alone
-        guard abs(p[1]) < 1, width < 2, flat.residual - residual > 25 * residual / (n - 5) else { return nil }
-
-        let variance = residual / (n - 5)
-        /// The uncertainty of something with these derivatives by the parameters.
-        func uncertainty(_ gradient: [Double]) -> Double {
-            var sum = 0.0
-            for i in 0..<5 { for j in 0..<5 { sum += gradient[i] * inverse[i][j] * gradient[j] } }
-            return (max(sum, 0) * variance).squareRoot()
+        guard var least = linear(data, [])?.residual else { return [] }
+        let shape = model.shape
+        var found: Solution?
+        for count in 1...max(model.count, 1) {
+            let layout = Layout(count: count, sharesWidth: model.sharesWidth), free = n - Double(layout.size)
+            guard free >= 3 else { break }
+            var first = starts(data, shape, layout, after: found)
+            if count > 1, !model.sharesWidth {
+                // Where they are with the same width, which is found more surely: a broad one may take the light of its neighbour otherwise
+                let common = Layout(count: count, sharesWidth: true)
+                first += first.prefix(3).compactMap { start in
+                    refine(data, shape, common, Array(start[...layout.width(0)] + start[(layout.size - 2)...])).map { solution in
+                        let p = solution.parameters
+                        return p[..<(2 * count)] + [Double](repeating: p[common.width(0)], count: count) + p[(common.size - 2)...]
+                    }
+                }
+            }
+            let solutions = first.compactMap { refine(data, shape, layout, $0) }.sorted { $0.residual < $1.residual }
+            // Five sigmas better for each one added to those found, or to the continuum alone
+            let added = Double(count - (found?.layout.count ?? 0))
+            guard let solution = solutions.first(where: { solution in
+                let p = solution.parameters, variance = solution.residual / free
+                return least - solution.residual > 25 * added * variance && (0..<count).allSatisfy { k in
+                    abs(p[layout.center(k)]) < 1 && exp(p[layout.width(k)]) < 2
+                        // Two that cancel each other are none
+                        && (count == 1 || abs(p[layout.amplitude(k)]) > 3 * (solution.inverse[layout.amplitude(k)][layout.amplitude(k)] * variance).squareRoot())
+                }
+            }) else { continue }
+            (found, least) = (solution, solution.residual)
         }
-        self.shape = shape
-        self.range = range
-        slope = p[4] * scale / half
-        amplitude = Value(value: p[0] * scale, error: uncertainty([scale, 0, 0, 0, 0]))
-        center = Value(value: middle + p[1] * half, error: uncertainty([0, half, 0, 0, 0]))
-        fwhm = Value(value: width * half, error: uncertainty([0, 0, width * half, 0, 0]))
-        let level = mean + (p[3] + p[4] * p[1]) * scale, levelGradient = [0, p[4] * scale, 0, scale, p[1] * scale]
-        continuum = Value(value: level, error: uncertainty(levelGradient))
-        let unit = shape.area * width * half * scale, total = p[0] * unit, totalGradient = [unit, 0, total, 0, 0]
-        flux = Value(value: total, error: uncertainty(totalGradient))
-        equivalentWidth = level <= 0 ? nil : Value(value: -total / level, error: uncertainty(zip(totalGradient, levelGradient).map {
-            -$0 / level + total * $1 / (level * level)
-        }))
+        guard let found else { return [] }
+
+        let p = found.parameters, layout = found.layout, size = layout.size, variance = found.residual / (n - Double(size))
+        /// With the uncertainty by its derivatives by the parameters.
+        func value(_ value: Double, _ gradient: [(index: Int, by: Double)]) -> Value {
+            var sum = 0.0
+            for a in gradient { for b in gradient { sum += a.by * found.inverse[a.index][b.index] * b.by } }
+            return Value(value: value, error: (max(sum, 0) * variance).squareRoot())
+        }
+        let level = size - 2, slope = size - 1
+        return (0..<layout.count).map { k -> LineFit in
+            let a = layout.amplitude(k), c = layout.center(k), w = layout.width(k), width = exp(p[w])
+            let continuum = mean + (p[level] + p[slope] * p[c]) * scale, continuumGradient = [(c, p[slope] * scale), (level, scale), (slope, p[c] * scale)]
+            let unit = shape.area * width * half * scale, total = p[a] * unit, totalGradient = [(a, unit), (w, total)]
+            return LineFit(shape: shape, range: range, amplitude: value(p[a] * scale, [(a, scale)]), center: value(middle + p[c] * half, [(c, half)]),
+                           fwhm: value(width * half, [(w, width * half)]), flux: value(total, totalGradient), continuum: value(continuum, continuumGradient),
+                           equivalentWidth: continuum <= 0 ? nil : value(-total / continuum, totalGradient.map { ($0.0, -$0.1 / continuum) } + continuumGradient.map { ($0.0, total * $0.1 / (continuum * continuum)) }),
+                           slope: p[slope] * scale / half, together: layout.count)
+        }.sorted { $0.center.value < $1.center.value }
     }
 
     // MARK: Least squares
 
-    /// The best amplitude and continuum for a given profile, or the continuum alone.
-    private static func linear(_ t: [Double], _ v: [Double], _ w: [Double],
-                               profile: ((Double) -> Double)?) -> (values: [Double], residual: Double)? {
-        let size = profile == nil ? 2 : 3
-        var matrix = [[Double]](repeating: [Double](repeating: 0, count: size), count: size), right = [Double](repeating: 0, count: size)
-        var total = 0.0
-        for i in t.indices {
-            let s = profile?(t[i]) ?? 0
-            let row = (1.0, t[i], s)
-            matrix[0][0] += w[i]; matrix[0][1] += w[i] * row.1; matrix[1][1] += w[i] * row.1 * row.1
-            right[0] += w[i] * v[i]; right[1] += w[i] * row.1 * v[i]
-            if size == 3 {
-                matrix[0][2] += w[i] * s; matrix[1][2] += w[i] * row.1 * s; matrix[2][2] += w[i] * s * s
-                right[2] += w[i] * s * v[i]
+    private struct Points {
+        let t, v, w: [Double]
+        /// Multiplied by the weights.
+        let weighted: (t: [Double], v: [Double])
+
+        init(t: [Double], v: [Double], w: [Double]) {
+            (self.t, self.v, self.w) = (t, v, w)
+            weighted = (vDSP.multiply(w, t), vDSP.multiply(w, v))
+        }
+
+        /// Averages, if there are too many of them.
+        func averaged(_ most: Int) -> Points {
+            let group = (self.t.count + most - 1) / most
+            guard group > 1 else { return self }
+            var t: [Double] = [], v: [Double] = [], w: [Double] = []
+            for first in stride(from: 0, to: self.t.count, by: group) {
+                let part = first..<min(first + group, self.t.count), weight = part.reduce(0) { $0 + self.w[$1] }
+                t.append(part.reduce(0) { $0 + weighted.t[$1] } / weight)
+                v.append(part.reduce(0) { $0 + weighted.v[$1] } / weight)
+                w.append(weight)
             }
-            total += w[i] * v[i] * v[i]
+            return Points(t: t, v: v, w: w)
+        }
+    }
+
+    /// Where the parameters are: the amplitude and the centre of each line, the logarithms of FWHM, and the continuum with its slope.
+    private struct Layout {
+        let count: Int, sharesWidth: Bool
+        var size: Int { 2 * count + (sharesWidth ? 1 : count) + 2 }
+        func amplitude(_ k: Int) -> Int { 2 * k }
+        func center(_ k: Int) -> Int { 2 * k + 1 }
+        func width(_ k: Int) -> Int { 2 * count + (sharesWidth ? 0 : k) }
+
+        func parameters(_ lines: [(amplitude: Double, center: Double, width: Double)], _ continuum: ArraySlice<Double>) -> [Double] {
+            lines.flatMap { [$0.amplitude, $0.center] } + (sharesWidth ? [log(lines[0].width)] : lines.map { log($0.width) }) + Array(continuum)
+        }
+    }
+
+    private struct Solution {
+        let layout: Layout
+        let parameters: [Double]
+        let inverse: [[Double]]
+        let residual: Double
+    }
+
+    /// The best continuum with its slope, and the amplitudes of given profiles.
+    private static func linear(_ data: Points, _ profiles: [[Double]]) -> (values: [Double], residual: Double)? {
+        let size = profiles.count + 2, weighted = data.weighted
+        var matrix = [[Double]](repeating: [Double](repeating: 0, count: size), count: size), right = [Double](repeating: 0, count: size)
+        let total = vDSP.dot(weighted.v, data.v)
+        (matrix[0][0], matrix[0][1], matrix[1][1]) = (vDSP.sum(data.w), vDSP.sum(weighted.t), vDSP.dot(weighted.t, data.t))
+        (right[0], right[1]) = (vDSP.sum(weighted.v), vDSP.dot(weighted.v, data.t))
+        for (k, s) in profiles.enumerated() {
+            (matrix[0][k + 2], matrix[1][k + 2], right[k + 2]) = (vDSP.dot(data.w, s), vDSP.dot(weighted.t, s), vDSP.dot(weighted.v, s))
+            let product = vDSP.multiply(data.w, s)
+            for l in 0...k { matrix[l + 2][k + 2] = vDSP.dot(product, profiles[l]) }
         }
         for i in 0..<size { for j in 0..<i { matrix[i][j] = matrix[j][i] } }
         guard let inverse = inverted(matrix) else { return nil }
@@ -124,62 +217,81 @@ public struct LineFit: Sendable, Equatable {
         return (values, total - zip(values, right).reduce(0) { $0 + $1.0 * $1.1 })
     }
 
-    /// The best of many positions and widths, for the fit not to end at a wrong line.
-    private static func search(_ t: [Double], _ v: [Double], _ w: [Double], _ shape: Shape) -> [Double]? {
-        // Averages are enough here if there are too many points
-        let group = (t.count + 1999) / 2000
-        var (bt, bv, bw) = (t, v, w)
-        if group > 1 {
-            (bt, bv, bw) = ([], [], [])
-            for first in stride(from: 0, to: t.count, by: group) {
-                let part = first..<min(first + group, t.count), weight = part.reduce(0) { $0 + w[$1] }
-                bt.append(part.reduce(0) { $0 + w[$1] * t[$1] } / weight)
-                bv.append(part.reduce(0) { $0 + w[$1] * v[$1] } / weight)
-                bw.append(weight)
-            }
-        }
-        var best: [Double]?, least = Double.infinity
-        var width = max(1.5 * 2 / Double(bt.count), 0.02)
+    /// The best of many positions and widths, for the fit not to end at wrong lines.
+    /// - Parameter before: The fit with fewer lines.
+    private static func starts(_ data: Points, _ shape: Shape, _ layout: Layout, after before: Solution?) -> [[Double]] {
+        let data = data.averaged(layout.count == 1 ? 2000 : 600), count = layout.count
+        var known: [(residual: Double, start: [Double])] = [], added: (residual: Double, start: [Double])?
+        // The lines there are already, for one more of any width: a narrow one over a broad one has to be found too
+        let old = count == 1 || layout.sharesWidth ? [] : before.map { before in
+            (0..<before.layout.count).map { (center: before.parameters[before.layout.center($0)], width: exp(before.parameters[before.layout.width($0)])) }
+        } ?? []
+        let oldProfiles = old.map { line in data.t.map { shape.value(($0 - line.center) / line.width) } }
+        var width = max(1.5 * 2 / Double(data.t.count), 0.02)
         while width < 1.5 {
-            var center = -0.98
-            while center < 1 {
-                if let (values, residual) = linear(bt, bv, bw, profile: { shape.value(($0 - center) / width) }), residual < least {
-                    least = residual
-                    best = [values[2], center, log(width), values[0], values[1]]
+            let centers = Array(stride(from: -0.98, to: 1, by: max(width / 2, 0.02)))
+            let profiles = centers.map { center in data.t.map { shape.value(($0 - center) / width) } }
+            func best(with others: [[Double]]) -> (index: Int, values: [Double], residual: Double)? {
+                var best: (index: Int, values: [Double], residual: Double)?
+                for i in centers.indices {
+                    if let (values, residual) = linear(data, others + [profiles[i]]), residual < best?.residual ?? .infinity { best = (i, values, residual) }
                 }
-                center += max(width / 2, 0.02)
+                return best
+            }
+            // All of this width: one after another, and then each of them once more with the others there
+            var chosen: [Int] = [], last: (values: [Double], residual: Double)?
+            for step in 0..<(count == 1 ? 1 : 3 * count) {
+                if step >= count { chosen.removeFirst() }
+                guard let next = best(with: chosen.map { profiles[$0] }) else { break }
+                chosen.append(next.index)
+                last = (next.values, next.residual)
+            }
+            if chosen.count == count, let last {
+                known.append((last.residual, layout.parameters(chosen.enumerated().map { (last.values[$0 + 2], centers[$1], width) }, last.values[..<2])))
+            }
+            if !old.isEmpty, old.count == count - 1, let next = best(with: oldProfiles), next.residual < added?.residual ?? .infinity {
+                let lines = old + [(centers[next.index], width)]
+                added = (next.residual, layout.parameters(lines.enumerated().map { (next.values[$0 + 2], $1.center, $1.width) }, next.values[..<2]))
             }
             width *= 1.4
         }
-        return best
+        return known.sorted { $0.residual < $1.residual }.prefix(count == 1 ? 1 : 3).map(\.start) + (added.map { [$0.start] } ?? [])
     }
 
-    /// Levenberg-Marquardt over the amplitude, centre, logarithm of FWHM, and the continuum with its slope.
-    private static func refine(_ t: [Double], _ v: [Double], _ w: [Double], _ shape: Shape,
-                               _ start: [Double]) -> (parameters: [Double], inverse: [[Double]], residual: Double)? {
+    /// Levenberg-Marquardt over all the parameters.
+    private static func refine(_ data: Points, _ shape: Shape, _ layout: Layout, _ start: [Double]) -> Solution? {
+        let size = layout.size, (t, v, w) = (data.t, data.v, data.w)
         func residual(_ p: [Double]) -> Double {
-            let width = exp(p[2])
+            let widths = (0..<layout.count).map { exp(p[layout.width($0)]) }
             var sum = 0.0
             for i in t.indices {
-                let r = v[i] - p[0] * shape.value((t[i] - p[1]) / width) - p[3] - p[4] * t[i]
+                var r = v[i] - p[size - 2] - p[size - 1] * t[i]
+                for k in 0..<layout.count { r -= p[layout.amplitude(k)] * shape.value((t[i] - p[layout.center(k)]) / widths[k]) }
                 sum += w[i] * r * r
             }
             return sum
         }
         func equations(_ p: [Double]) -> (matrix: [[Double]], right: [Double]) {
-            let width = exp(p[2])
-            var matrix = [[Double]](repeating: [Double](repeating: 0, count: 5), count: 5), right = [Double](repeating: 0, count: 5)
-            var row = [0, 0, 0, 1, 0.0]
+            let widths = (0..<layout.count).map { exp(p[layout.width($0)]) }
+            var matrix = [[Double]](repeating: [Double](repeating: 0, count: size), count: size), right = [Double](repeating: 0, count: size)
+            var row = [Double](repeating: 0, count: size)
             for i in t.indices {
-                let u = (t[i] - p[1]) / width, s = shape.value(u), d = p[0] * shape.derivative(u)
-                (row[0], row[1], row[2], row[4]) = (s, -d / width, -d * u, t[i])
-                let r = v[i] - p[0] * s - p[3] - p[4] * t[i]
-                for j in 0..<5 {
-                    right[j] += w[i] * row[j] * r
-                    for k in 0...j { matrix[j][k] += w[i] * row[j] * row[k] }
+                var r = v[i] - p[size - 2] - p[size - 1] * t[i]
+                (row[size - 2], row[size - 1]) = (1, t[i])
+                if layout.sharesWidth { row[layout.width(0)] = 0 }
+                for k in 0..<layout.count {
+                    let a = p[layout.amplitude(k)], u = (t[i] - p[layout.center(k)]) / widths[k], s = shape.value(u), d = a * shape.derivative(u)
+                    (row[layout.amplitude(k)], row[layout.center(k)]) = (s, -d / widths[k])
+                    if layout.sharesWidth { row[layout.width(k)] -= d * u } else { row[layout.width(k)] = -d * u }
+                    r -= a * s
+                }
+                for j in 0..<size {
+                    let weighted = w[i] * row[j]
+                    right[j] += weighted * r
+                    for k in 0...j { matrix[j][k] += weighted * row[k] }
                 }
             }
-            for j in 0..<5 { for k in 0..<j { matrix[k][j] = matrix[j][k] } }
+            for j in 0..<size { for k in 0..<j { matrix[k][j] = matrix[j][k] } }
             return (matrix, right)
         }
 
@@ -188,7 +300,7 @@ public struct LineFit: Sendable, Equatable {
             let (matrix, right) = equations(p)
             while true {
                 var damped = matrix
-                for i in 0..<5 { damped[i][i] *= 1 + damping }
+                for i in 0..<size { damped[i][i] *= 1 + damping }
                 if let inverse = inverted(damped) {
                     let new = zip(p, inverse).map { $0 + zip($1, right).reduce(0) { $0 + $1.0 * $1.1 } }
                     let value = residual(new)
@@ -204,7 +316,7 @@ public struct LineFit: Sendable, Equatable {
             }
         }
         guard current.isFinite, p.allSatisfy(\.isFinite), let inverse = inverted(equations(p).matrix) else { return nil }
-        return (p, inverse, current)
+        return Solution(layout: layout, parameters: p, inverse: inverse, residual: current)
     }
 
     /// By elimination with a choice of the pivot. Nil if there is no inverse.

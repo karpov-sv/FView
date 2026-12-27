@@ -8,7 +8,9 @@ struct FittedLine: Identifiable {
     /// Number of its series in the plot.
     let series: Int
     let range: ClosedRange<Double>
-    var shape: LineFit.Shape
+    let model: LineFit.Model
+    /// The same for all those fitted together.
+    let blend: UUID
     /// What it is, if told by hand. Otherwise it is the closest of those marked.
     var identified: SpectralLines.Line?
     var fit: LineFit?
@@ -41,31 +43,32 @@ final class SpectrumModel {
     private(set) var selectedLine: UUID? {
         didSet { options.selectedLine = selectedLine }
     }
-    private var nextShape: LineFit.Shape {
-        didSet { options.lineShape = nextShape }
+    private var nextModel: LineFit.Model {
+        didSet { options.lineModel = nextModel }
     }
     private var selectedIndex: Int? { lines.firstIndex { $0.id == selectedLine } }
     private var selected: FittedLine? { selectedIndex.map { lines[$0] } }
     var fit: LineFit? { selected?.fit }
 
-    /// Of the line selected, and of the next one.
-    var shape: LineFit.Shape {
-        get { selected?.shape ?? nextShape }
+    /// What to fit: for the line selected with those together with it, and for the next one.
+    var model: LineFit.Model {
+        get { selected?.model ?? nextModel }
         set {
-            nextShape = newValue
-            guard let i = selectedIndex else { return }
-            var line = lines[i]
-            (line.shape, line.fit) = (newValue, fitted(line.series, line.range, newValue))
-            lines[i] = line
+            nextModel = newValue
+            guard let selected, selected.model != newValue else { return }
+            put(fitted(selected.series, selected.range, newValue), insteadOf: [selected.blend], near: selected.fit?.center.value)
         }
     }
+
+    /// All those fitted together with a line, and itself.
+    private func blend(_ line: FittedLine) -> [FittedLine] { lines.filter { $0.blend == line.blend } }
 
     init(_ plot: Plot, marks: LineMarks, options: HDUOptions) {
         self.plot = plot
         self.options = options
         self.marks = marks
         // It may have been shown before
-        (lines, selectedLine, nextShape) = (options.fittedLines, options.selectedLine, options.lineShape)
+        (lines, selectedLine, nextModel) = (options.fittedLines, options.selectedLine, options.lineModel)
     }
 
     /// What the selected line is, if told by hand.
@@ -77,8 +80,10 @@ final class SpectrumModel {
     var closest: SpectralLines.Line? { selected.flatMap(closest) }
 
     private func closest(to line: FittedLine) -> SpectralLines.Line? {
-        guard let fit = line.fit, let unit = plot.wavelengthUnit else { return nil }
-        return marks.closest(to: fit.center.value, in: fit.range, unit: unit, isVacuum: plot.isVacuum)
+        let together = blend(line).filter { $0.fit != nil }
+        guard let i = together.firstIndex(where: { $0.id == line.id }), let unit = plot.wavelengthUnit else { return nil }
+        // By itself, whatever was told about it
+        return marks.identify(together.compactMap(\.fit), known: together.map { $0.id == line.id ? nil : $0.identified }, unit: unit, isVacuum: plot.isVacuum)[i]
     }
 
     /// With the redshift that it has.
@@ -203,21 +208,34 @@ final class SpectrumModel {
         let series = hovered.map(\.series).flatMap { $0 < plot.series.count && count($0) > 0 ? $0 : nil }
             ?? plot.series.indices.max { count($0) < count($1) }
         guard let series else { return }
-        var new = FittedLine(series: series, range: range, shape: shape)
-        new.fit = fitted(series, range, new.shape)
-        var others = lines.filter { $0.fit != nil }
-        // The same line once more is instead of the one before, and is what that was
-        if let fit = new.fit, let i = others.firstIndex(where: { $0.series == series && Self.isSame($0.fit, fit) }) { new.identified = others.remove(at: i).identified }
-        func place(_ line: FittedLine) -> Double { line.fit?.center.value ?? line.range.lowerBound }
-        lines = (others + [new]).sorted { place($0) < place($1) }
-        selectedLine = new.id
+        let new = fitted(series, range, model)
+        // The same line once more is instead of the one before, with those that were fitted together with it
+        let same = lines.filter { old in old.series == series && new.contains { Self.isSame(old.fit, $0.fit) } }
+        put(new, insteadOf: Set(same.map(\.blend)), near: nil)
     }
 
-    private static func isSame(_ a: LineFit?, _ b: LineFit) -> Bool { a.map { abs($0.center.value - b.center.value) < min($0.fwhm.value, b.fwhm.value) / 2 } ?? false }
+    /// Adds lines fitted, which are what those before them were.
+    /// - Parameter place: Of the one to select. Otherwise it is the strongest.
+    private func put(_ new: [FittedLine], insteadOf blends: Set<UUID>, near place: Double?) {
+        var new = new, old = lines.filter { blends.contains($0.blend) }
+        for i in new.indices {
+            if let k = old.firstIndex(where: { $0.identified != nil && Self.isSame($0.fit, new[i].fit) }) { new[i].identified = old.remove(at: k).identified }
+        }
+        func position(_ line: FittedLine) -> Double { line.fit?.center.value ?? line.range.lowerBound }
+        lines = (lines.filter { $0.fit != nil && !blends.contains($0.blend) } + new).sorted { position($0) < position($1) }
+        selectedLine = (place.map { place in new.min { abs(position($0) - place) < abs(position($1) - place) } } ?? new.max { abs($0.fit?.flux.value ?? 0) < abs($1.fit?.flux.value ?? 0) })?.id
+    }
 
-    private func fitted(_ series: Int, _ range: ClosedRange<Double>, _ shape: LineFit.Shape) -> LineFit? {
-        let series = plot.series[series]
-        return LineFit(x: series.x, y: series.y, error: series.error, range: range, shape: shape)
+    private static func isSame(_ a: LineFit?, _ b: LineFit?) -> Bool {
+        guard let a, let b else { return false }
+        return abs(a.center.value - b.center.value) < min(a.fwhm.value, b.fwhm.value) / 2
+    }
+
+    /// One without a fit, if there is nothing to be seen.
+    private func fitted(_ series: Int, _ range: ClosedRange<Double>, _ model: LineFit.Model) -> [FittedLine] {
+        let its = plot.series[series], blend = UUID()
+        let fits = LineFit.lines(x: its.x, y: its.y, error: its.error, range: range, model: model)
+        return (fits.isEmpty ? [nil] : fits.map(Optional.some)).map { FittedLine(series: series, range: range, model: model, blend: blend, fit: $0) }
     }
 
     func select(_ line: FittedLine) {
@@ -226,10 +244,10 @@ final class SpectrumModel {
         selectedLine = line.id
     }
 
-    /// Removes the selected one, and goes to that next to it.
+    /// Removes the selected one with those fitted together with it, and goes to that next to them.
     func removeFit() {
-        guard let i = selectedIndex else { return }
-        lines.remove(at: i)
+        guard let selected, let i = lines.firstIndex(where: { $0.blend == selected.blend }) else { return }
+        lines.removeAll { $0.blend == selected.blend }
         selectedLine = lines.isEmpty ? nil : lines[min(i, lines.count - 1)].id
     }
 
@@ -249,6 +267,7 @@ final class SpectrumModel {
         if let identity { parts.insert(identity.line.label + " " + Self.text(Self.velocity(identity.redshift), "km/s"), at: 1) }
         if plot.style == .line, let width = fit.equivalentWidth { parts.append("EW " + Self.text(width, unit)) }
         parts.append((plot.style == .line ? "flux " : "area ") + Self.text(fit.flux))
+        if fit.together < model.count { parts.insert("only \(fit.together) of \(model.count) lines seen", at: 0) }
         return parts.joined(separator: "   ")
     }
 
@@ -286,6 +305,10 @@ final class SpectrumModel {
         rows.append(MeasuredRow(title: "Height", value: Self.text(fit.amplitude), help: "Over the continuum, negative in absorption"))
         rows.append(MeasuredRow(title: "Continuum", value: Self.text(fit.continuum), help: "In the middle of the line"))
         rows.append(MeasuredRow(title: "Profile", value: fit.shape.rawValue.capitalized))
+        if fit.together > 1 || model.count > 1 {
+            rows.append(MeasuredRow(title: "Blend", value: (fit.together < model.count ? "only \(fit.together) of \(model.count) lines seen" : "of \(fit.together) lines") + (model.sharesWidth && fit.together > 1 ? ", one width" : ""),
+                                    help: "Lines fitted together over the same continuum"))
+        }
         rows.append(range)
         // Of a file with several of them
         if plot.series.filter({ !$0.isFlagged }).count > 1 { rows.append(MeasuredRow(title: "Spectrum", value: "\(fitted.series + 1)")) }
@@ -295,31 +318,40 @@ final class SpectrumModel {
     /// How the spectra are moved apart.
     func shifts(isLogarithmic: Bool) -> [HDUReference: String] { composition(isLogarithmic: isLogarithmic).shifts }
 
-    private static func points(of fit: LineFit) -> [Double] {
+    private static func points(of fits: [LineFit]) -> [Double] {
+        guard let fit = fits.first else { return [] }
         let low = fit.range.lowerBound, high = fit.range.upperBound
         // The line itself may take a small part of the range
         let coarse = (0...300).map { (i: Int) -> Double in low + (high - low) * Double(i) / 300 }
-        let fine = (-100...100).map { (i: Int) -> Double in fit.center.value + fit.fwhm.value * Double(i) / 40 }
+        let fine = fits.flatMap { fit in (-100...100).map { (i: Int) -> Double in fit.center.value + fit.fwhm.value * Double(i) / 40 } }
         return (coarse + fine).filter(fit.range.contains).sorted()
     }
 
     func markedData(isLogarithmic: Bool) -> PlotData {
         let composition = composition(isLogarithmic: isLogarithmic)
         var data = composition.data
+        let together = selected.map(blend) ?? []
         if let fit {
             let low = fit.range.lowerBound, high = fit.range.upperBound
-            let xs = Self.points(of: fit)
+            let fits = together.compactMap(\.fit), xs = Self.points(of: fits)
             let change = composition.change, first = data.series.count
-            data.series.append(.init(x: xs, y: xs.map { fit.value(at: $0) * change.scale + change.shift }, isReadable: false))
+            data.series.append(.init(x: xs, y: xs.map { LineFit.value(of: fits, at: $0) * change.scale + change.shift }, isReadable: false))
             data.series.append(.init(x: [low, high], y: [low, high].map { fit.continuum(at: $0) * change.scale + change.shift }, isReadable: false))
             // Not to be taken for one of the others
             if !composition.added.isEmpty { (data.series[first].colour, data.series[first + 1].colour) = (.labelColor, .secondaryLabelColor) }
+            // Each of them, the selected one being clearer
+            for line in together where together.count > 1 {
+                guard let its = line.fit else { continue }
+                data.series.append(.init(x: xs, y: xs.map { its.value(at: $0) * change.scale + change.shift }, colour: NSColor.systemOrange.withAlphaComponent(line.id == selectedLine ? 0.9 : 0.4), isReadable: false))
+            }
         }
         // After it, for the colours of the selected one to be the same with them and without
-        for line in lines where line.id != selectedLine {
-            guard let fit = line.fit else { continue }
-            let xs = Self.points(of: fit), change = composition.change
-            data.series.append(.init(x: xs, y: xs.map { fit.value(at: $0) * change.scale + change.shift }, colour: .secondaryLabelColor, isReadable: false))
+        for line in lines where line.blend != together.first?.blend {
+            let blend = blend(line), fits = blend.compactMap(\.fit)
+            // Once for all of them
+            guard blend.first?.id == line.id, !fits.isEmpty else { continue }
+            let xs = Self.points(of: fits), change = composition.change
+            data.series.append(.init(x: xs, y: xs.map { LineFit.value(of: fits, at: $0) * change.scale + change.shift }, colour: .secondaryLabelColor, isReadable: false))
         }
         if let unit = plot.wavelengthUnit { data.markers = marks.markers(unit: unit, isVacuum: plot.isVacuum) }
         return data
@@ -417,12 +449,21 @@ private struct FitControls: View {
 
     var body: some View {
         HStack {
-            Picker("Profile", selection: $model.shape) {
+            Picker("Profile", selection: $model.model.shape) {
                 ForEach(LineFit.Shape.allCases, id: \.self) { Text($0.rawValue.capitalized) }
             }
             .pickerStyle(.segmented)
             .labelsHidden()
             .fixedSize()
+            Picker("Lines", selection: $model.model.count) {
+                ForEach(1...3, id: \.self) { Text("\($0)") }
+            }
+            .pickerStyle(.segmented)
+            .fixedSize()
+            .help("How many lines to fit together over the same continuum, if they are blended. There will be fewer if no more are seen")
+            if model.model.count > 1 {
+                Toggle("Same width", isOn: $model.model.sharesWidth).help("All the lines fitted together have the same FWHM")
+            }
             Text(model.fitDescription)
                 .textSelection(.enabled)
                 .font(.callout.monospacedDigit())
@@ -432,7 +473,7 @@ private struct FitControls: View {
             if model.hasFit {
                 Button { model.removeFit() } label: { Image(systemName: "xmark") }
                     .buttonStyle(.borderless)
-                    .help(model.lines.count > 1 ? "Remove the line selected" : "Remove the fit")
+                    .help(model.lines.count > 1 ? "Remove the line selected, with those fitted together with it" : "Remove the fit")
             }
         }
     }
@@ -518,7 +559,7 @@ struct LineFitView: View {
                 Button("Table") { viewer.showLinesTable(of: model) }.disabled(model.measured.items.isEmpty)
                     .help("Show all the lines fitted as a table, which can be saved. It follows them while it is open")
                 Spacer()
-                Button("Clear") { model.removeFit() }.help(model.lines.count > 1 ? "Remove the line selected" : "Remove the fit")
+                Button("Clear") { model.removeFit() }.help(model.lines.count > 1 ? "Remove the line selected, with those fitted together with it" : "Remove the fit")
                 if model.lines.count > 1 { Button("Clear All") { model.removeAllFits() }.help("Remove all the lines fitted") }
             }
         }

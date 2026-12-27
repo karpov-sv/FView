@@ -69,7 +69,7 @@ These are recognised by the axes of an image or the names of the columns, and ca
 - X-ray spectra
 - light curves
 
-Spectra have markers of common lines, shifted by a velocity or a redshift, and fits of a line by a Gaussian or a Lorentzian: position, width, flux and equivalent width, with their errors. They are in the inspector too, with the height and the continuum, to be copied all at once. Lines fitted one after another are kept in a list there, with their mean velocity, and **Table** makes them a table, to be saved as any other; fitting the same line again replaces it. The line is identified as the closest one marked, or by hand, which gives its redshift and velocity; **Shift Marks** moves all the markers by it.
+Spectra have markers of common lines, shifted by a velocity or a redshift, and fits of a line by a Gaussian or a Lorentzian: position, width, flux and equivalent width, with their errors. They are in the inspector too, with the height and the continuum, to be copied all at once. Lines fitted one after another are kept in a list there, with their mean velocity, and **Table** makes them a table, to be saved as any other; fitting the same line again replaces it. Two or three blended lines can be fitted together over a common continuum, with the same width if wanted. The line is identified as the closest one marked, or by hand, which gives its redshift and velocity; **Shift Marks** moves all the markers by it.
 
 ## Tables
 
