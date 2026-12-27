@@ -18,10 +18,10 @@ struct OverviewView: View {
 
     var body: some View {
         DisclosureGroup(isExpanded: $isExpanded) {
-            Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 12, verticalSpacing: 3) {
+            Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 8, verticalSpacing: 3) {
                 ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
                     GridRow {
-                        Text(row.title).foregroundStyle(.secondary).fixedSize()
+                        Text(row.title).foregroundStyle(.secondary).fixedSize().frame(minWidth: InspectorView.titleWidth, alignment: .leading)
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
                             Text(row.value).textSelection(.enabled).truncationMode(.middle).layoutPriority(1)
                                 .help(row.title == "File" ? model.current.url.path : row.value)
@@ -31,8 +31,7 @@ struct OverviewView: View {
                     .lineLimit(1)
                 }
             }
-            .font(.callout.monospacedDigit())
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .inspectorValues()
             .padding(.top, 4)
         } label: {
             Text("Overview").font(.headline)

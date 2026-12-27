@@ -33,48 +33,48 @@ struct CorrectionsView: View {
     var body: some View {
         DisclosureGroup(isExpanded: $isExpanded) {
             VStack(alignment: .leading, spacing: 6) {
-                Picker("Crop", selection: crop) {
-                    Text("Off").tag(Corrections.Crop.none)
-                    if Corrections.dataMargins(of: model.hdu) != nil { Text("DATASEC").tag(Corrections.Crop.dataSection) }
-                    Text("Margins").tag(Corrections.Crop.margins)
-                }
-                .fixedSize()
-                .help("Pixels outside are neither shown nor used. The others keep their positions")
-                if model.corrections.crop == .margins {
-                    Grid(alignment: .trailing, horizontalSpacing: 8, verticalSpacing: 4) {
-                        GridRow { margin("Left", \.margins.left); margin("Right", \.margins.right) }
-                        GridRow { margin("Bottom", \.margins.bottom); margin("Top", \.margins.top) }
-                    }
-                    .padding(.leading, 12)
-                }
-                FrameChoice(title: "Subtract dark or bias", noun: "dark or a bias", isOn: choice(\.subtractsDark), url: choice(\.dark), problem: model.correction?.darkProblem)
-                    .help("Taken as it is, whatever the exposures")
-                FrameChoice(title: "Divide by flat", noun: "flat", isOn: choice(\.dividesByFlat), url: choice(\.flat), problem: model.correction?.flatProblem)
-                    .help("Divided by its median first. Bias is to be subtracted from it already")
-                HStack {
-                    Toggle("Subtract background", isOn: choice(\.subtractsBackground)).fixedSize()
-                    Picker("Cell", selection: choice(\.cell)) {
-                        ForEach(Corrections.cells(width: model.width, height: model.height), id: \.self) { Text("\($0) px").tag($0) }
+                InspectorRow("Crop") {
+                    Picker("Crop", selection: crop) {
+                        Text("Off").tag(Corrections.Crop.none)
+                        if Corrections.dataMargins(of: model.hdu) != nil { Text("DATASEC").tag(Corrections.Crop.dataSection) }
+                        Text("Margins").tag(Corrections.Crop.margins)
                     }
                     .labelsHidden()
-                    .fixedSize()
+                }
+                .help("Pixels outside are neither shown nor used. The others keep their positions")
+                if model.corrections.crop == .margins {
+                    InspectorRow("Left, right") { margin("Left", \.margins.left); margin("Right", \.margins.right) }
+                    InspectorRow("Bottom, top") { margin("Bottom", \.margins.bottom); margin("Top", \.margins.top) }
+                }
+                FrameChoice(title: "Dark or bias", noun: "dark or a bias", isOn: choice(\.subtractsDark), url: choice(\.dark), problem: model.correction?.darkProblem)
+                    .help("Subtract a dark or a bias. It is taken as it is, whatever the exposures")
+                FrameChoice(title: "Flat", noun: "flat", isOn: choice(\.dividesByFlat), url: choice(\.flat), problem: model.correction?.flatProblem)
+                    .help("Divide by a flat. It is divided by its median first, and bias is to be subtracted from it already")
+                InspectorRow {
+                    Picker("Cell", selection: choice(\.cell)) {
+                        ForEach(Corrections.cells(width: model.width, height: model.height), id: \.self) { Text("Cells of \($0) px").tag($0) }
+                    }
+                    .labelsHidden()
                     .disabled(!model.corrections.subtractsBackground)
                     .help("Side of the cells the background is found in. Objects as large as that are taken for the background too")
+                } title: {
+                    Toggle("Background", isOn: choice(\.subtractsBackground)).help("Subtract the background")
                 }
-                Picker("Smooth or bin", selection: choice(\.smoothing)) {
-                    Text("Off").tag(Smoothing.none)
-                    Section("Gaussian") {
-                        ForEach([1, 1.5, 2, 3, 5], id: \.self) { Text("σ \($0.formatted()) px").tag(Smoothing.gaussian($0)) }
+                InspectorRow("Smooth or bin") {
+                    Picker("Smooth or bin", selection: choice(\.smoothing)) {
+                        Text("Off").tag(Smoothing.none)
+                        Section("Gaussian") {
+                            ForEach([1, 1.5, 2, 3, 5], id: \.self) { Text("σ \($0.formatted()) px").tag(Smoothing.gaussian($0)) }
+                        }
+                        Section("Bins") {
+                            ForEach([2, 3, 4, 8], id: \.self) { Text("\($0) × \($0)").tag(Smoothing.blocks($0)) }
+                        }
                     }
-                    Section("Bins") {
-                        ForEach([2, 3, 4, 8], id: \.self) { Text("\($0) × \($0)").tag(Smoothing.blocks($0)) }
-                    }
+                    .labelsHidden()
                 }
-                .fixedSize()
                 .help("Makes faint objects easier to see. Bins have the mean of their pixels, and the coordinates stay the same")
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.top, 4)
+            .inspectorControls()
         } label: {
             HStack {
                 Text("Corrections").font(.headline)
@@ -85,11 +85,8 @@ struct CorrectionsView: View {
     }
 
     private func margin(_ title: String, _ path: WritableKeyPath<Corrections, Int>) -> some View {
-        HStack(spacing: 4) {
-            Text(title).foregroundStyle(.secondary)
-            TextField(title, value: Binding(get: { model.corrections[keyPath: path] }, set: { choice(path).wrappedValue = max($0, 0) }), format: .number.grouping(.never))
-                .textFieldStyle(.roundedBorder).labelsHidden().frame(width: 56)
-        }
+        TextField(title, value: Binding(get: { model.corrections[keyPath: path] }, set: { choice(path).wrappedValue = max($0, 0) }), format: .number.grouping(.never))
+            .textFieldStyle(.roundedBorder).labelsHidden().frame(maxWidth: 72).help(title)
     }
 }
 
@@ -107,16 +104,17 @@ private struct FrameChoice: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            HStack {
-                Toggle(title, isOn: Binding(get: { isOn && url != nil }, set: { if $0, url == nil { choose() } else { isOn = $0 } })).fixedSize()
+            InspectorRow {
                 Menu {
                     Section("Open Files") { ForEach(files) { file in Button(file.name) { use(file.url) } } }
                     Divider()
                     Button("Other File…") { choose() }
                 } label: {
-                    Text(url?.lastPathComponent ?? "Choose").lineLimit(1).truncationMode(.middle)
+                    Text(url?.lastPathComponent ?? "Choose…").lineLimit(1).truncationMode(.middle)
                 }
                 .help(url?.path ?? "Choose a \(noun)")
+            } title: {
+                Toggle(title, isOn: Binding(get: { isOn && url != nil }, set: { if $0, url == nil { choose() } else { isOn = $0 } }))
             }
             if isOn, let problem { Label(problem, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
         }

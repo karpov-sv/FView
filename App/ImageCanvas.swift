@@ -608,7 +608,7 @@ final class ImageCanvas: MTKView {
 
     override func keyDown(with event: NSEvent) {
         // Escape and both kinds of Delete
-        if [53, 51, 117].contains(event.keyCode), model.cut != nil { model.cut = nil }
+        if [53, 51, 117].contains(event.keyCode), model.cut != nil { viewer.removeCut(of: model) }
         else if event.keyCode == 53, let selection = viewer.catalogue?.selection, !selection.rows.isEmpty { selection.rows = [] }
         else { super.keyDown(with: event) }
     }

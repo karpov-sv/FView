@@ -33,7 +33,7 @@ struct StatisticsView: View {
     }
 
     private func table(_ statistics: ImageStatistics) -> some View {
-        Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 12, verticalSpacing: 3) {
+        Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 8, verticalSpacing: 3) {
             if statistics.isIncomplete { row("Pixels", "\(statistics.count)", "a part is missing") }
             row("Undefined", "\(statistics.undefined)",
                 statistics.undefined > 0 ? String(format: "%.3g%%", 100 * Double(statistics.undefined) / Double(statistics.count + statistics.undefined)) : "")
@@ -49,13 +49,12 @@ struct StatisticsView: View {
                 row("Sum", number(statistics.total), "")
             }
         }
-        .font(.callout.monospacedDigit())
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .inspectorValues()
     }
 
     private func row(_ title: String, _ value: String, _ note: String) -> some View {
         GridRow {
-            Text(title).foregroundStyle(.secondary)
+            Text(title).foregroundStyle(.secondary).fixedSize().frame(minWidth: InspectorView.titleWidth, alignment: .leading)
             Text(value).textSelection(.enabled)
             Text(note).foregroundStyle(.secondary)
         }

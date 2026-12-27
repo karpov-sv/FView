@@ -185,13 +185,23 @@ struct ImagePane: View {
     @AppStorage("plotHeight") private var plotHeight = 200.0
     @State private var heightBeforeDrag: Double?
 
+    /// Also while the plot is hidden.
+    private struct Measuring: Equatable {
+        let image: UUID
+        let measured: ImageModel.Measured?
+    }
+
     var body: some View {
+        content.task(id: Measuring(image: model.id, measured: model.measured)) { await model.measure() }
+    }
+
+    private var content: some View {
         VStack(spacing: 0) {
             controls.padding(8)
             Divider()
             let tiles = viewer.tiles
             if !tiles.isEmpty { TileGrid(viewer: viewer, tiles: tiles).frame(minHeight: 100) } else { canvas }
-            if model.cut != nil, !model.isPlotDetached {
+            if viewer.showsProfile(of: model), !model.isPlotDetached {
                 Divider().overlay { plotResizer }
                 ProfilePane(viewer: viewer, model: model).id(model.id).frame(height: plotHeight)
             }
@@ -411,6 +421,8 @@ struct InspectorView: View {
     let model: ViewerModel
     /// Of the header, for some of it to be seen under everything else.
     private static let leastHeight = 280.0
+    /// For the controls and the values to begin at the same place in all the sections.
+    static let titleWidth = 84.0
     @AppStorage("showsHeader") private var showsHeader = true
 
     var body: some View {
@@ -422,7 +434,7 @@ struct InspectorView: View {
                     Divider()
                     if let image = model.image {
                         if image.cut?.aperture != nil {
-                            CircleView(model: image).id(ObjectIdentifier(image))
+                            CircleView(viewer: model, model: image).id(ObjectIdentifier(image))
                             Divider()
                         }
                         CorrectionsView(model: image).id(ObjectIdentifier(image))
@@ -453,6 +465,43 @@ struct InspectorView: View {
 
     private func openHeader() {
         if let hdu = model.selected { HeaderWindowController.show(hdu, of: model.current) }
+    }
+}
+
+/// A control in the inspector, with what it is of in a column that all of them share.
+struct InspectorRow<Title: View, Content: View>: View {
+    @ViewBuilder let content: Content
+    @ViewBuilder let title: Title
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            title.lineLimit(1).frame(width: InspectorView.titleWidth, alignment: .leading)
+            HStack(alignment: .firstTextBaseline, spacing: 6) { content }.frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
+extension InspectorRow where Title == Text {
+    init(_ title: String, @ViewBuilder content: () -> Content) { self.init(content: content) { Text(title) } }
+}
+
+extension View {
+    /// Controls of a section of the inspector.
+    func inspectorControls() -> some View { controlSize(.small).font(.subheadline).frame(maxWidth: .infinity, alignment: .leading).padding(.top, 4) }
+
+    /// Names and values, with the values under the controls.
+    func inspectorValues() -> some View { font(.subheadline.monospacedDigit()).frame(maxWidth: .infinity, alignment: .leading) }
+}
+
+/// A value found, in a grid.
+struct InspectorValue: View {
+    let title, value: String
+
+    var body: some View {
+        GridRow {
+            Text(title).foregroundStyle(.secondary).fixedSize().frame(minWidth: InspectorView.titleWidth, alignment: .leading)
+            Text(verbatim: value).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+        }
     }
 }
 

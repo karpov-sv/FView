@@ -71,54 +71,59 @@ struct ObjectsView: View {
     var body: some View {
         DisclosureGroup(isExpanded: $isExpanded) {
             VStack(alignment: .leading, spacing: 6) {
-                HStack {
+                InspectorRow("Threshold") {
                     Picker("Threshold", selection: $model.detection.threshold) {
                         ForEach([1.5, 2, 3, 5, 10, 20, 50], id: \.self) { Text("\($0.formatted()) σ").tag($0) }
                     }
+                    .labelsHidden()
                     .fixedSize()
                     .help("Over the background, in the deviations of its noise around")
                     Text("in")
                     TextField("Pixels", value: Binding(get: { model.detection.area }, set: { model.detection.area = min(max($0, 1), 100_000) }), format: .number.grouping(.never))
-                        .textFieldStyle(.roundedBorder).labelsHidden().frame(width: 44)
-                    Text("pixels")
+                        .textFieldStyle(.roundedBorder).labelsHidden().frame(width: 40)
+                    Text("px")
                 }
                 .help("How many adjacent pixels have to be over the threshold")
-                HStack {
-                    Text("Aperture")
+                InspectorRow("Aperture") {
                     TextField("Aperture", value: Binding(get: { model.detection.radius }, set: { model.detection.radius = min(max($0, 0.5), 1000) }), format: .number.grouping(.never))
-                        .textFieldStyle(.roundedBorder).labelsHidden().frame(width: 44)
+                        .textFieldStyle(.roundedBorder).labelsHidden().frame(width: 56)
                     Picker("Unit", selection: $model.detection.isRadiusInWidths) {
                         Text("× FWHM").tag(true)
-                        Text("pixels").tag(false)
+                        Text("px").tag(false)
                     }
                     .labelsHidden()
                     .fixedSize()
                 }
                 .help("Radius of the circles to sum the pixels in. The FWHM is the median one of the objects")
-                HStack {
-                    Text("Gain")
+                InspectorRow("Gain") {
                     TextField("Gain", value: Binding(get: { model.detection.gain ?? 0 }, set: { model.detection.gain = $0.isFinite ? max($0, 0) : 0 }), format: .number.grouping(.never))
-                        .textFieldStyle(.roundedBorder).labelsHidden().frame(width: 56)
+                        .textFieldStyle(.roundedBorder).labelsHidden().frame(width: 72)
                     Text(model.detection.gain ?? 0 > 0 ? "e⁻ per unit" : "not known").foregroundStyle(.secondary)
                 }
                 .help("For the errors to have the noise of the light of the objects too, and not only of the background. From EGAIN or GAIN in the header, if they are there")
                 HStack {
                     Button("Detect") { viewer.detectObjects() }.disabled(model.isDetecting || model.overview == nil)
-                    if model.isDetecting { ProgressView().controlSize(.small) } else if let problem = model.detectionProblem {
-                        Label(problem, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
-                    } else if let found {
-                        Text(verbatim: "\(found.count) found").foregroundStyle(.secondary)
-                        Spacer()
-                        if marked == nil { Button("Mark") { viewer.markObjects(found, of: model) }.help("Mark them over the image") }
+                    if model.isDetecting { ProgressView().controlSize(.small) }
+                    Spacer()
+                    if !model.isDetecting, let found {
+                        Button("Mark") { viewer.markObjects(found, of: model) }.disabled(marked != nil).help("Mark them over the image")
                         Button("Clear") { viewer.clearObjects(of: model) }.help("Remove the marks and the table of the objects")
                     }
                 }
-                if !model.isDetecting, model.detectionProblem == nil, let found {
-                    Text("Median FWHM \(model.text(length: found.width))\nAperture radius \(model.text(length: found.radius))").font(.caption).foregroundStyle(.secondary)
+                if !model.isDetecting {
+                    if let problem = model.detectionProblem {
+                        Label(problem, systemImage: "exclamationmark.triangle").foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                    } else if let found {
+                        Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 8, verticalSpacing: 3) {
+                            InspectorValue(title: "Found", value: "\(found.count)")
+                            InspectorValue(title: "Median FWHM", value: model.text(length: found.width))
+                            InspectorValue(title: "Aperture", value: model.text(length: found.radius)).help("Radius of the circles that the fluxes are measured in")
+                        }
+                        .inspectorValues()
+                    }
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.top, 4)
+            .inspectorControls()
         } label: {
             Text("Objects").font(.headline)
         }

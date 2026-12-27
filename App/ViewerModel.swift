@@ -84,6 +84,8 @@ final class ViewerModel: Identifiable {
     }
     /// Of the plots.
     var showsPlotGrid = AppSettings.shared.showsPlotGrid
+    /// Off to measure in circles without the plot, until the circle is removed.
+    private(set) var showsCirclePlot = true
     /// Of the coordinates on the sky.
     var showsGrid = AppSettings.shared.showsGrid
     /// Where north and east are.
@@ -639,11 +641,26 @@ final class ViewerModel: Identifiable {
         guard image.cut != nil else { return }
         image.isPlotDetached = true
         image.onPlotRemoved = { [weak self] in self?.closePlotWindow(of) }
-        openPlotWindow(of, ProfilePane(viewer: self, model: image), image: image) { [weak image] in
+        openPlotWindow(of, ProfilePane(viewer: self, model: image), image: image) { [weak self, weak image] in
             guard let image, image.isPlotDetached else { return }
             image.isPlotDetached = false
-            image.cut = nil
+            self?.removeCut(of: image)
         }
+    }
+
+    func showsProfile(of image: ImageModel) -> Bool { image.cut != nil && (showsCirclePlot || image.cut?.aperture == nil) }
+
+    /// Shows the plot of the circle, or closes it wherever it is. The circle stays.
+    func showCirclePlot(_ shows: Bool, of image: ImageModel) {
+        if !shows, image.isPlotDetached { togglePlotWindow(of: image) }
+        image.marked = nil
+        showsCirclePlot = shows
+    }
+
+    /// With its plot. The next one is plotted again.
+    func removeCut(of image: ImageModel) {
+        image.cut = nil
+        showsCirclePlot = true
     }
 
     func toggleCalibrationWindow(of image: ImageModel) {

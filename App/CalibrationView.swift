@@ -22,7 +22,7 @@ struct CalibrationView: View {
                         .help("Finds the objects, if they are not found yet, and the stars of the catalogue among them")
                     if model.isWorking {
                         ProgressView().controlSize(.small)
-                        Text(verbatim: model.status).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                        Text(verbatim: model.status).foregroundStyle(.secondary).lineLimit(2)
                         Spacer()
                         Button("Cancel") { model.cancel() }
                     }
@@ -30,8 +30,7 @@ struct CalibrationView: View {
                 if !model.isWorking, let problem = model.problem { warning(problem) }
                 if let result = model.result, let basis = model.basis { summary(result, basis) }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.top, 4)
+            .inspectorControls()
         } label: {
             Text("Calibration").font(.headline)
         }
@@ -41,7 +40,7 @@ struct CalibrationView: View {
     // MARK: What to calibrate by
 
     private var band: some View {
-        HStack {
+        InspectorRow("Band") {
             Picker("Band", selection: Binding(get: { model.band }, set: { new in
                 model.band = new
                 if case .online(let catalogue) = model.source, let new, !catalogue.bands.contains(new) { model.source = .automatic }
@@ -52,8 +51,10 @@ struct CalibrationView: View {
                     Section(system) { ForEach(bands) { Text($0.rawValue).tag(Optional($0)) } }
                 }
             }
-            .fixedSize()
-            Text(verbatim: model.filter.map { "Filter “\($0)”" } ?? "No filter in the header").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            .labelsHidden()
+            .frame(width: 78)
+            Text(verbatim: model.filter.map { "Filter “\($0)”" } ?? "not in header").foregroundStyle(.secondary).lineLimit(1)
+                .help(model.filter == nil ? "There is no filter in the header" : "As it is in the header")
         }
     }
 
@@ -68,7 +69,9 @@ struct CalibrationView: View {
         }
     }
 
-    private var source: some View {
+    private var source: some View { InspectorRow("Catalogue") { sources.labelsHidden() } }
+
+    private var sources: some View {
         Picker("Catalogue", selection: Binding(get: { model.source }, set: { new in
             model.source = new
             guessColumns()
@@ -84,8 +87,8 @@ struct CalibrationView: View {
     }
 
     private var automatic: String {
-        guard let band = model.band, let region = image.sky?.region(width: image.width, height: image.height) else { return "Automatic" }
-        return "Automatic (\(PhotometricCatalogue.choices(for: band, dec: region.dec)[0].name))"
+        guard let band = model.band, let region = image.sky?.region(width: image.width, height: image.height) else { return "Auto" }
+        return "Auto – \(PhotometricCatalogue.choices(for: band, dec: region.dec)[0].name)"
     }
 
     /// Of the table chosen.
@@ -134,8 +137,7 @@ struct CalibrationView: View {
                 row("Aperture", image.text(length: basis.aperture)).help("Radius of the circles that the fluxes are measured in, as chosen in Objects")
                 row("By", basis.catalogue)
             }
-            .font(.callout.monospacedDigit())
-            .textSelection(.enabled)
+            .inspectorValues()
         }
         .opacity(isOutdated ? 0.5 : 1)
         if isOutdated { warning("Something has changed since then: calibrate again") }
@@ -148,6 +150,7 @@ struct CalibrationView: View {
                 Button("All Objects, with Magnitudes") { viewer.markCalibration(of: image, allObjects: true) }
             }
             .fixedSize()
+            Spacer()
             Button("Clear") { viewer.clearCalibration(of: image) }.disabled(model.isWorking).help("Forget the calibration, and remove its marks, table and plot")
         }
     }
@@ -161,15 +164,10 @@ struct CalibrationView: View {
 
     private static func measured(_ name: String, _ colour: String, _ term: Double) -> String { "\(name) \(term > 0 ? "−" : "+") \(String(format: "%.3f", abs(term))) (\(colour))" }
 
-    private func row(_ title: String, _ value: String) -> some View {
-        GridRow {
-            Text(title).foregroundStyle(.secondary)
-            Text(verbatim: value)
-        }
-    }
+    private func row(_ title: String, _ value: String) -> some View { InspectorValue(title: title, value: value) }
 
     private func warning(_ text: String) -> some View {
-        Label(text, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+        Label(text, systemImage: "exclamationmark.triangle").foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
     }
 }
 
@@ -179,12 +177,12 @@ private struct TableColumns: View {
     @Binding var chosen: CalibrationModel.Columns
 
     var body: some View {
-        picker("Magnitude", $chosen.magnitude)
-        picker("Error", $chosen.error)
-        HStack {
+        InspectorRow("Magnitude") { picker("Magnitude", $chosen.magnitude) }
+        InspectorRow("Error") { picker("Error", $chosen.error) }
+        InspectorRow("Colour") {
             picker("Colour", $chosen.first)
             Text(verbatim: "−")
-            picker("Minus", $chosen.second).labelsHidden()
+            picker("Minus", $chosen.second)
         }
         .help("The difference of two magnitudes, or a single column that has the colour itself")
     }
@@ -194,6 +192,7 @@ private struct TableColumns: View {
             Text("None").tag(Int?.none)
             ForEach(columns.indices.filter { columns[$0].isScalarNumber }, id: \.self) { Text(columns[$0].name).tag(Optional($0)) }
         }
+        .labelsHidden()
     }
 }
 
@@ -202,34 +201,46 @@ private struct CalibrationOptionsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Toggle("Colour term", isOn: $options.usesColour).help("For the filter not to be quite the same as that of the catalogue")
-                field("Found", $options.fixedColour).disabled(!options.usesColour)
+            InspectorRow {
+                field("Auto", $options.fixedColour).disabled(!options.usesColour)
                     .help("A value to be used instead of finding it, as known for the filter")
+            } title: {
+                Toggle("Colour term", isOn: $options.usesColour).help("For the filter not to be quite the same as that of the catalogue")
             }
-            Picker("Zero point", selection: $options.order) {
-                Text("The same everywhere").tag(0)
-                Text("Linear over the image").tag(1)
-                Text("Quadratic").tag(2)
-                Text("Cubic").tag(3)
+            InspectorRow("Zero point") {
+                Picker("Zero point", selection: $options.order) {
+                    Text("The same everywhere").tag(0)
+                    Text("Linear over the image").tag(1)
+                    Text("Quadratic").tag(2)
+                    Text("Cubic").tag(3)
+                }
+                .labelsHidden()
             }
-            Toggle("Added flux", isOn: $options.addsFlux).help("Look for a flux to be added to all, as when the background is not subtracted quite right: the faintest stars are then all too bright, or too faint. It is taken to be small next to the fluxes of the stars, and is only approximate otherwise")
-            Toggle("Non-linearity", isOn: $options.isNonlinear).help("Look for a slope of the residuals along the magnitudes, as of a detector that is not quite linear")
-            HStack {
-                Text("Magnitudes")
+            InspectorRow("Also find") {
+                ViewThatFits(in: .horizontal) {
+                    HStack { terms }
+                    VStack(alignment: .leading, spacing: 4) { terms }
+                }
+            }
+            InspectorRow("Magnitudes") {
                 field("Any", $options.brightest)
                 Text(verbatim: "–")
                 field("Any", $options.faintest)
             }
             .help("Of the stars of the catalogue to use. Leave out the brightest ones if they are saturated")
-            HStack {
-                Text("Match within")
+            InspectorRow("Match within") {
                 field("Auto", Binding(get: { options.radius }, set: { options.radius = $0.flatMap { $0 > 0 ? $0 : nil } }))
                 Text("arcsec")
             }
             .help("Half of the median FWHM unless given")
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder
+    private var terms: some View {
+        Toggle("Added flux", isOn: $options.addsFlux).fixedSize().help("Look for a flux to be added to all, as when the background is not subtracted quite right: the faintest stars are then all too bright, or too faint. It is taken to be small next to the fluxes of the stars, and is only approximate otherwise")
+        Toggle("Non-linearity", isOn: $options.isNonlinear).fixedSize().help("Look for a slope of the residuals along the magnitudes, as of a detector that is not quite linear")
     }
 
     private func field(_ prompt: String, _ value: Binding<Double?>) -> some View {

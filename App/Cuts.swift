@@ -134,9 +134,9 @@ struct ProfilePane: View {
                 Toggle("Log", isOn: $options.isProfileLogarithmic)
                 Toggle("Grid", isOn: $viewer.showsPlotGrid)
                 PlotWindowButton(isDetached: model.isPlotDetached) { viewer.togglePlotWindow(of: model) }
-                Button { model.cut = nil } label: { Image(systemName: "xmark") }
+                Button { viewer.removeCut(of: model) } label: { Image(systemName: "xmark") }
                     .buttonStyle(.borderless)
-                    .help("Close the plot")
+                    .help(model.cut?.aperture == nil ? "Remove the line and its plot" : "Remove the circle and its plot. To hide only the plot, use Plot in the inspector")
             }
             .font(.callout.monospacedDigit())
             .lineLimit(1)
@@ -145,7 +145,8 @@ struct ProfilePane: View {
             .frame(height: 24)
             PlotPane(data: data, zoom: model.plotZoom, isLogarithmic: options.isProfileLogarithmic, showsGrid: viewer.showsPlotGrid) { model.marked = $0?.index }
         }
-        .task(id: model.measured) { await model.measure() }
+        // The one shown is measured by its pane, and this may be the window of another
+        .task(id: viewer.image === model ? nil : model.measured) { if viewer.image !== model { await model.measure() } }
     }
 
     private var data: PlotData {
@@ -286,6 +287,7 @@ extension ImageModel {
 
 /// What is in the circle over the image, in the inspector.
 struct CircleView: View {
+    let viewer: ViewerModel
     let model: ImageModel
     @AppStorage("showsCircle") private var isExpanded = true
 
@@ -294,18 +296,19 @@ struct CircleView: View {
     var body: some View {
         let rows = model.circleRows
         DisclosureGroup(isExpanded: $isExpanded) {
-            Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 12, verticalSpacing: 3) {
-                ForEach(rows, id: \.title) { row in
-                    GridRow {
-                        Text(row.title).foregroundStyle(.secondary).fixedSize()
-                        Text(verbatim: row.value).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                    }
-                    .help(row.help)
+            VStack(alignment: .leading, spacing: 6) {
+                Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 8, verticalSpacing: 3) {
+                    ForEach(rows, id: \.title) { InspectorValue(title: $0.title, value: $0.value).help($0.help) }
+                }
+                .inspectorValues()
+                HStack {
+                    Toggle("Plot", isOn: Binding(get: { viewer.showsCirclePlot }, set: { viewer.showCirclePlot($0, of: model) })).toggleStyle(.button)
+                        .help("Show the radial profile. The circle and what is measured in it stay without it")
+                    Spacer()
+                    Button("Clear") { viewer.removeCut(of: model) }.help("Remove the circle and its plot")
                 }
             }
-            .font(.callout.monospacedDigit())
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.top, 4)
+            .inspectorControls()
         } label: {
             HStack {
                 Text("Circle").font(.headline)
