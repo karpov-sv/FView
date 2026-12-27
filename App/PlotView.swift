@@ -31,6 +31,8 @@ struct PlotData {
 
     struct Marker {
         let x: Double
+        /// Of a band, shaded from `x` to it.
+        var end: Double?
         let label: String
         var isDimmed = false
     }
@@ -506,6 +508,10 @@ final class PlotView: NSView {
 
         context.saveGState()
         context.clip(to: area)
+        for band in bands(area) {
+            context.setFillColor(NSColor.secondaryLabelColor.withAlphaComponent(0.15).cgColor)
+            context.fill(CGRect(x: band.low, y: area.minY, width: band.high - band.low, height: area.height))
+        }
         let colours: [NSColor] = [.controlAccentColor, .systemOrange, .systemGreen, .systemPurple]
         for series in data.series where series.isFlagged { draw(series, .tertiaryLabelColor, area, context) }
         let trusted = Array(data.series.filter { !$0.isFlagged }.enumerated())
@@ -714,17 +720,31 @@ final class PlotView: NSView {
         finish()
     }
 
+    /// The parts in sight of the markers that are bands.
+    private func bands(_ area: CGRect) -> [(low: CGFloat, high: CGFloat, marker: PlotData.Marker)] {
+        data.markers.compactMap { marker in
+            guard let end = marker.end else { return nil }
+            let ends = [marker.x, end].map { area.minX + across($0) * area.width }
+            let low = max(min(ends[0], ends[1]), area.minX), high = min(max(ends[0], ends[1]), area.maxX)
+            return low < high ? (low, high, marker) : nil
+        }
+    }
+
     private func drawMarkers(_ area: CGRect, _ context: CGContext) {
         var last = -CGFloat.infinity
-        for marker in data.markers.sorted(by: { $0.x < $1.x }) {
-            let x = area.minX + across(marker.x) * area.width
+        let lines = data.markers.filter { $0.end == nil }.map { (x: area.minX + across($0.x) * area.width, marker: $0) }
+        // Names of the bands are inside, at the left
+        let names = bands(area).map { (x: min($0.low + 14, ($0.low + $0.high) / 2 + 7), marker: $0.marker) }
+        for (x, marker) in (lines + names).sorted(by: { $0.x < $1.x }) {
             guard x >= area.minX, x <= area.maxX else { continue }
             let colour = marker.isDimmed ? NSColor.secondaryLabelColor : NSColor.systemRed
-            context.setStrokeColor(colour.withAlphaComponent(0.6).cgColor)
-            context.setLineWidth(0.75)
-            context.setLineDash(phase: 0, lengths: [4, 3])
-            context.strokeLineSegments(between: [CGPoint(x: x, y: area.minY), CGPoint(x: x, y: area.maxY)])
-            context.setLineDash(phase: 0, lengths: [])
+            if marker.end == nil {
+                context.setStrokeColor(colour.withAlphaComponent(0.6).cgColor)
+                context.setLineWidth(0.75)
+                context.setLineDash(phase: 0, lengths: [4, 3])
+                context.strokeLineSegments(between: [CGPoint(x: x, y: area.minY), CGPoint(x: x, y: area.maxY)])
+                context.setLineDash(phase: 0, lengths: [])
+            }
             // Labels that would overlap wait for a closer look
             guard x - last >= 12 else { continue }
             last = x

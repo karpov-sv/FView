@@ -111,7 +111,7 @@ final class ImageCanvas: MTKView {
     /// The box to zoom into, in the view.
     private var zoomDrag: (start: CGPoint, end: CGPoint)?
     /// Spectral ones, by the pixel along the spectrum.
-    private var spectralLines: [(pixel: CGFloat, marker: PlotData.Marker)] = []
+    private var spectralLines: [(pixel: CGFloat, end: CGFloat?, marker: PlotData.Marker)] = []
     private let lineOverlay = LineOverlay()
     private let skyOverlay = SkyOverlay()
     private var showsGrid = false, showsCompass = false
@@ -287,16 +287,19 @@ final class ImageCanvas: MTKView {
 
     func update(lines: [PlotData.Marker]) {
         guard let axis = model.spectral?.axis else { return }
-        spectralLines = lines.map { (axis.pixel(value: $0.x) - 0.5, $0) }.filter { $0.0.isFinite }
+        spectralLines = lines.map { (axis.pixel(value: $0.x) - 0.5, $0.end.map { axis.pixel(value: $0) - 0.5 }, $0) }.filter { $0.0.isFinite && ($0.1 ?? 0).isFinite }
         placeLines()
     }
 
     private func placeLines() {
         guard let isHorizontal = model.spectral?.isHorizontal else { return }
         let low = viewPoint(.zero), high = viewPoint(CGPoint(x: model.width, y: model.height))
-        lineOverlay.update(spectralLines.map { pixel, marker in
+        func place(_ pixel: CGFloat) -> CGFloat {
             let at = viewPoint(CGPoint(x: pixel, y: pixel))
-            return .init(position: isHorizontal ? at.x : at.y, label: marker.label, isDimmed: marker.isDimmed)
+            return isHorizontal ? at.x : at.y
+        }
+        lineOverlay.update(spectralLines.map { pixel, end, marker in
+            .init(position: place(pixel), end: end.map(place), label: marker.label, isDimmed: marker.isDimmed)
         }, over: CGRect(x: low.x, y: low.y, width: high.x - low.x, height: high.y - low.y), isHorizontal: isHorizontal)
     }
 

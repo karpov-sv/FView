@@ -3,10 +3,13 @@ public struct SpectralLines: Sendable {
     public let name: String
     /// Wavelengths in Angstroms: in air, or in vacuum below 2000.
     let lines: [(label: String, wavelength: Double)]
+    /// Absorption of the atmosphere, in the same wavelengths.
+    let bands: [(label: String, range: ClosedRange<Double>)]
 
-    public init(name: String, lines: [(label: String, wavelength: Double)]) {
+    public init(name: String, lines: [(label: String, wavelength: Double)], bands: [(label: String, range: ClosedRange<Double>)] = []) {
         self.name = name
         self.lines = lines
+        self.bands = bands
     }
 
     /// Those of the sky do not move with the object.
@@ -18,11 +21,21 @@ public struct SpectralLines: Sendable {
     /// The lines in a given unit, at a redshift. Nil if the unit is not one of wavelength.
     public func positions(unit: String, isVacuum: Bool, redshift: Double) -> [(label: String, position: Double)]? {
         guard let scale = Self.units[unit] else { return nil }
-        return lines.map { line in
-            // Light is redshifted in vacuum, wherever it is measured then
-            let position = isSky || redshift == 0 ? nil : Self.vacuum(line.wavelength) * (1 + redshift)
-            return (line.label, (position.map { isVacuum ? $0 : Self.air($0) } ?? (isVacuum ? Self.vacuum(line.wavelength) : line.wavelength)) * scale)
-        }
+        return lines.map { ($0.label, place($0.wavelength, isVacuum: isVacuum, redshift: redshift) * scale) }
+    }
+
+    /// The same for the bands.
+    public func ranges(unit: String, isVacuum: Bool, redshift: Double) -> [(label: String, range: ClosedRange<Double>)]? {
+        guard let scale = Self.units[unit] else { return nil }
+        func place(_ wavelength: Double) -> Double { self.place(wavelength, isVacuum: isVacuum, redshift: redshift) * scale }
+        return bands.map { ($0.label, place($0.range.lowerBound)...place($0.range.upperBound)) }
+    }
+
+    private func place(_ wavelength: Double, isVacuum: Bool, redshift: Double) -> Double {
+        guard !isSky, redshift != 0 else { return isVacuum ? Self.vacuum(wavelength) : wavelength }
+        // Light is redshifted in vacuum, wherever it is measured then
+        let position = Self.vacuum(wavelength) * (1 + redshift)
+        return isVacuum ? position : Self.air(position)
     }
 
     /// One of them.
@@ -96,7 +109,10 @@ public struct SpectralLines: Sendable {
         ]),
         SpectralLines(name: "Sky", lines: [
             ("Hg", 4358.34), ("Hg", 5460.74), ("O I", 5577.34), ("Na", 5889.95), ("O I", 6300.30), ("O I", 6363.78),
-            ("O₂ B", 6869), ("H₂O", 7186), ("O₂ A", 7605), ("H₂O", 8227), ("H₂O", 9350),
+        ], bands: [
+            // Table 1 of Buton et al. (2013), for a resolution of 3 Å
+            ("O₂ γ", 6270.2...6331.7), ("O₂ B", 6862.1...6964.6), ("H₂O", 7143.3...7398.2), ("O₂ A", 7585.8...7703.0),
+            ("H₂O", 8083.9...8420.8), ("H₂O", 8916.0...9929.8),
         ]),
     ]
 }

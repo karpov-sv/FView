@@ -41,6 +41,8 @@ final class LineMarks {
         AppSettings.shared.lineGroups.filter { lines.contains($0.name) }.flatMap { group in
             (group.positions(unit: unit, isVacuum: isVacuum, redshift: redshift) ?? []).map {
                 PlotData.Marker(x: $0.position, label: $0.label, isDimmed: group.isSky)
+            } + (group.ranges(unit: unit, isVacuum: isVacuum, redshift: redshift) ?? []).map {
+                PlotData.Marker(x: $0.range.lowerBound, end: $0.range.upperBound, label: $0.label, isDimmed: group.isSky)
             }
         }
     }

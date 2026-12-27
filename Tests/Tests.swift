@@ -1545,7 +1545,17 @@ final class Tests: XCTestCase {
         XCTAssertEqual(sky.positions(unit: "Å", isVacuum: false, redshift: 1)?.first?.position, 4358.34)
         let own = SpectralLines(name: "Custom", lines: [("a", 5000), ("a", 1500)])
         XCTAssertEqual(own.positions(unit: "nm", isVacuum: false, redshift: 0.1)?.map { ($0.position * 1e5).rounded() / 1e5 }, [550.00062, 165])
-        XCTAssertEqual(SpectralLines.all.map(\.lines.count), [19, 17, 27, 19, 11])
+        XCTAssertEqual(SpectralLines.all.map(\.lines.count), [19, 17, 27, 19, 6])
+        // Bands of the atmosphere stay too, and are ranges
+        let bands = try XCTUnwrap(sky.ranges(unit: "nm", isVacuum: false, redshift: 1)), inVacuum = try XCTUnwrap(sky.ranges(unit: "Å", isVacuum: true, redshift: 0))
+        XCTAssertEqual(bands.map(\.label), ["O₂ γ", "O₂ B", "H₂O", "O₂ A", "H₂O", "H₂O"])
+        XCTAssertEqual(bands[3].range.lowerBound, 758.58, accuracy: 1e-9)
+        XCTAssertEqual(bands[3].range.upperBound, 770.3, accuracy: 1e-9)
+        XCTAssertEqual(inVacuum[3].range.lowerBound, 7587.89, accuracy: 0.02)
+        XCTAssertTrue(hydrogen.ranges(unit: "Å", isVacuum: false, redshift: 0)?.isEmpty == true)
+        XCTAssertNil(sky.ranges(unit: "keV", isVacuum: false, redshift: 0))
+        // A line is never taken for a band
+        XCTAssertNil(SpectralLines.closest(to: 7605, in: 7580...7700, of: [sky], unit: "Å", isVacuum: false, redshift: 0))
     }
 
     // MARK: Tables
