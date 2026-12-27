@@ -66,6 +66,21 @@ targets:
           PRODUCT_BUNDLE_IDENTIFIER: io.github.karpov-sv.FView.debug
     dependencies:
       - target: FITSKit
+    postBuildScripts:
+      # For the About window. Each time, as neither the time nor the commit is in the sources.
+      - name: Build info
+        basedOnDependencyAnalysis: false
+        outputFiles: [$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/BuildInfo.plist]
+        script: |
+          commit=$(git -C "$SRCROOT" rev-parse --short HEAD 2>/dev/null || true)
+          if [ -n "$commit" ] && [ -n "$(git --no-optional-locks -C "$SRCROOT" status --porcelain 2>/dev/null)" ]; then commit="$commit, with changes"; fi
+          file="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/BuildInfo.plist"
+          mkdir -p "$(dirname "$file")"
+          rm -f "$file"
+          plutil -create xml1 "$file"
+          plutil -insert Configuration -string "$CONFIGURATION" "$file"
+          plutil -insert Time -date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$file"
+          plutil -insert Commit -string "$commit" "$file"
   Tests:
     type: bundle.unit-test
     platform: macOS

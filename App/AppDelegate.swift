@@ -109,7 +109,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         }
 
         add("FView", [
-            item("About FView", #selector(NSApplication.orderFrontStandardAboutPanel(_:))),
+            item("About FView", #selector(showAbout(_:))),
             .separator(),
             item("Settings…", #selector(showSettings(_:)), ","),
             .separator(),
@@ -204,5 +204,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         if !menu.items.isEmpty { menu.addItem(.separator()) }
         _ = add("Other File…", #selector(DocumentWindowController.markCatalogueFromFile(_:)))
         _ = add("Remove", #selector(DocumentWindowController.removeCatalogue(_:)))
+    }
+
+    /// With what was built, when and from what, for one copy of the app to be told from another.
+    @objc func showAbout(_ sender: Any?) {
+        var lines: [String] = []
+        if let url = Bundle.main.url(forResource: "BuildInfo", withExtension: "plist"), let info = NSDictionary(contentsOf: url) {
+            let time = (info["Time"] as? Date)?.formatted(date: .abbreviated, time: .shortened)
+            lines.append((info["Configuration"] as? String ?? "Unknown") + " build" + (time.map { " of " + $0 } ?? ""))
+            if let commit = info["Commit"] as? String, !commit.isEmpty { lines.append("Commit " + commit) }
+        }
+        let style = NSMutableParagraphStyle()
+        style.alignment = .center
+        let text = NSAttributedString(string: lines.joined(separator: "\n"), attributes: [.font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize), .foregroundColor: NSColor.secondaryLabelColor, .paragraphStyle: style])
+        NSApp.orderFrontStandardAboutPanel(options: [.credits: text])
     }
 }

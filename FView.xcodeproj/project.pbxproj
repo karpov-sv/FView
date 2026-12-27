@@ -712,6 +712,7 @@
 				115D919A6D6E3B6DE58CB860 /* Sources */,
 				34FB551840D6A1077E358789 /* Resources */,
 				1636D6B895091DACE220BC03 /* Frameworks */,
+				DBEEF7D7489AFAE6E9F97F6D /* Build info */,
 			);
 			buildRules = (
 			);
@@ -851,6 +852,26 @@
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
 			shellScript = "ditto \"${SCRIPT_INPUT_FILE_0}\" \"${SCRIPT_OUTPUT_FILE_0}\"\n";
+		};
+		DBEEF7D7489AFAE6E9F97F6D /* Build info */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Build info";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/BuildInfo.plist",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "commit=$(git -C \"$SRCROOT\" rev-parse --short HEAD 2>/dev/null || true)\nif [ -n \"$commit\" ] && [ -n \"$(git --no-optional-locks -C \"$SRCROOT\" status --porcelain 2>/dev/null)\" ]; then commit=\"$commit, with changes\"; fi\nfile=\"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/BuildInfo.plist\"\nmkdir -p \"$(dirname \"$file\")\"\nrm -f \"$file\"\nplutil -create xml1 \"$file\"\nplutil -insert Configuration -string \"$CONFIGURATION\" \"$file\"\nplutil -insert Time -date \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$file\"\nplutil -insert Commit -string \"$commit\" \"$file\"\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 
