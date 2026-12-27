@@ -98,6 +98,13 @@ final class CalibrationModel {
     /// Those that the zero point was found with.
     var objects: DetectedObjects? { result == nil ? nil : input?.objects }
 
+    /// Keeps what is chosen.
+    func clear() {
+        task?.cancel()
+        refitting?.cancel()
+        (result, basis, closest, input, problem) = (nil, nil, nil, nil, nil)
+    }
+
     func cancel() { task?.cancel() }
 
     // MARK: Finding it
@@ -139,7 +146,7 @@ final class CalibrationModel {
                 self.input = input
                 basis = Basis(band: band, source: source, columns: columns, objects: its, name: name, colour: colour, catalogue: catalogue, aperture: objects.radius)
                 (result, self.closest, showsPlot) = (new, closest, true)
-                viewer.markCalibration(of: image)
+                viewer.publishCalibration(of: image, isNew: true)
             } catch {
                 // The last one is still there, to go back to what it was found with
                 problem = Task.isCancelled ? nil : error.localizedDescription
@@ -161,17 +168,13 @@ final class CalibrationModel {
     private func refit() {
         guard let input, let basis, !isWorking else { return }
         refitting?.cancel()
-        let options = options, old = result?.id
+        let options = options
         refitting = Task {
             do {
                 let (new, closest) = try await Self.fit(input, options, basis.band)
                 guard !Task.isCancelled else { return }
                 (result, self.closest, problem) = (new, closest, nil)
-                // Unless something else is marked by now
-                if let viewer = input.viewer, let image = input.image, let marked = viewer.catalogue?.made, viewer.image === image {
-                    if (marked as? Calibration)?.id == old { viewer.markCalibration(of: image) }
-                    if (marked as? CalibratedObjects)?.calibration.id == old { viewer.markCalibration(of: image, allObjects: true) }
-                }
+                if let viewer = input.viewer, let image = viewer.image.flatMap({ $0.options.calibration === self ? $0 : nil }) ?? input.image { viewer.publishCalibration(of: image, isNew: false) }
             } catch {
                 if !Task.isCancelled { problem = error.localizedDescription }
             }

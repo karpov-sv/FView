@@ -312,7 +312,7 @@ extension ViewerModel {
             document.viewer?.show(table: catalogue.hdu.index, of: file)
             return
         }
-        if let made = catalogue.made { return showTable(of: made, catalogue) }
+        if let made = catalogue.made, let image, let file = publish(made, of: image, marks: true) { return show(table: catalogue.hdu.index, of: file) }
         guard FileManager.default.fileExists(atPath: catalogue.url.path) else {
             NSApp.presentError(ClosedTable())
             return

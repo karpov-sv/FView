@@ -14,6 +14,8 @@ final class HDUOptions {
     @ObservationIgnored var detection = Detection()
     /// Those found last, and in what.
     var found: FoundObjects?
+    /// The tables made of it that are among the files.
+    @ObservationIgnored var tables: [MadeKind: MadeFile] = [:]
     @ObservationIgnored let calibration = CalibrationModel()
     /// Cuts set by hand, by the level that the corrections bring the values to.
     @ObservationIgnored var manualCuts: [Int: (low: Double, high: Double)] = [:]

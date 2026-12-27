@@ -124,6 +124,15 @@ final class Document: NSDocument {
         if !staysBehind || window == nil { document.showWindows() }
     }
 
+    /// That of an open file.
+    static func of(_ file: OpenFile) -> Document? { NSDocumentController.shared.documents.lazy.compactMap { $0 as? Document }.first { $0.file === file } }
+
+    /// Takes the file out of its window, and closes it.
+    func leave() {
+        window?.release(self)
+        close()
+    }
+
     override func makeWindowControllers() {
         guard file == nil, let opened else { return }
         let file = OpenFile(opened, name: displayName)

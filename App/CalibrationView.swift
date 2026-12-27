@@ -141,13 +141,8 @@ struct CalibrationView: View {
                 Button("All Objects, with Magnitudes") { viewer.markCalibration(of: image, allObjects: true) }
             }
             .fixedSize()
-            if isMarked(result) { Button("Show Table") { viewer.showCatalogueTable() } }
+            Button("Clear") { viewer.clearCalibration(of: image) }.disabled(model.isWorking).help("Forget the calibration, and remove its marks, table and plot")
         }
-    }
-
-    private func isMarked(_ result: Calibration) -> Bool {
-        let made = viewer.catalogue?.made
-        return (made as? Calibration)?.id == result.id || (made as? CalibratedObjects)?.calibration.id == result.id
     }
 
     /// Not known for the tables.
@@ -315,7 +310,7 @@ struct CalibrationPane: View {
     }
 
     private func select(_ point: PlotPoint, _ view: CalibrationModel.View, _ parts: [[Int]]) {
-        guard let result = model.result, viewer.image === image else { return }
+        guard let result = model.result, viewer.image?.options === image.options else { return }
         let isOfObjects = view == .depth
         guard let row = isOfObjects ? (point.series == 0 ? point.index : nil) : star(point, parts) else { return }
         let made = viewer.catalogue?.made

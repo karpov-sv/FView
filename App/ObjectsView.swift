@@ -2,22 +2,40 @@ import AppKit
 import FITSKit
 import SwiftUI
 
+/// The raw value is for the names of the tables.
+enum MadeKind: String {
+    case objects, stars = "calibration"
+
+    var title: String { rawValue.capitalized }
+}
+
+/// A table that was made, as it is among the files.
+struct MadeFile {
+    weak var file: OpenFile?
+    let made: any MadeTable
+}
+
 /// What was found in an image, and can be a table of its own.
 protocol MadeTable: Sendable {
+    var kind: MadeKind { get }
     /// A new one each time, a file being for one thread.
     func table(name: String) throws -> FITSFile
 }
 
 /// With their magnitudes in the system of the catalogue.
 struct CalibratedObjects: MadeTable {
+    var kind: MadeKind { .objects }
     let objects: DetectedObjects
     let calibration: Calibration
 
     func table(name: String) throws -> FITSFile { try objects.table(name: name, calibration: calibration) }
 }
 
-extension DetectedObjects: MadeTable { func table(name: String) throws -> FITSFile { try table(name: name, calibration: nil) } }
-extension Calibration: MadeTable {}
+extension DetectedObjects: MadeTable {
+    var kind: MadeKind { .objects }
+    func table(name: String) throws -> FITSFile { try table(name: name, calibration: nil) }
+}
+extension Calibration: MadeTable { var kind: MadeKind { .stars } }
 
 struct FoundObjects {
     /// What they depend on.
@@ -91,11 +109,8 @@ struct ObjectsView: View {
                     } else if let found {
                         Text(verbatim: "\(found.count) found").foregroundStyle(.secondary)
                         Spacer()
-                        if marked != nil {
-                            Button("Show Table") { viewer.showCatalogueTable() }
-                        } else {
-                            Button("Mark") { viewer.markObjects(found, of: model) }.help("Mark them over the image")
-                        }
+                        if marked == nil { Button("Mark") { viewer.markObjects(found, of: model) }.help("Mark them over the image") }
+                        Button("Clear") { viewer.clearObjects(of: model) }.help("Remove the marks and the table of the objects")
                     }
                 }
                 if !model.isDetecting, model.detectionProblem == nil, let found {
@@ -115,60 +130,99 @@ extension ViewerModel {
     /// Finds objects in the image shown, and marks them.
     func detectObjects() {
         guard let image, !image.isDetecting else { return }
-        Task { if let objects = await image.detect() { markObjects(objects, of: image) } }
+        Task { if let objects = await image.detect() { publish(made(of: objects, in: image), of: image, marks: true) } }
     }
 
     /// With their magnitudes, if these are known.
-    func markObjects(_ objects: DetectedObjects, of image: ImageModel) {
+    private func made(of objects: DetectedObjects, in image: ImageModel) -> any MadeTable {
         let calibration = image.options.calibration
-        if let result = calibration.result, calibration.isValid(for: image) {
-            mark(CalibratedObjects(objects: objects, calibration: result), "Objects", as: nameOfObjects, on: image)
-        } else {
-            mark(objects, "Objects", as: nameOfObjects, on: image)
-        }
+        if let result = calibration.result, calibration.isValid(for: image) { return CalibratedObjects(objects: objects, calibration: result) }
+        return objects
     }
 
-    private var nameOfObjects: String { "\((current.name as NSString).deletingPathExtension) objects" }
+    func markObjects(_ objects: DetectedObjects, of image: ImageModel) { mark(made(of: objects, in: image), of: image) }
 
     /// Marks the stars that the image is calibrated by, or everything found in it.
     func markCalibration(of image: ImageModel, allObjects: Bool = false) {
         let model = image.options.calibration
         guard let result = model.result else { return }
-        if allObjects, let objects = model.objects {
-            mark(CalibratedObjects(objects: objects, calibration: result), "Objects", as: nameOfObjects, on: image)
-        } else {
-            mark(result, "Calibration", as: "\((current.name as NSString).deletingPathExtension) calibration", on: image)
-        }
+        if allObjects, let objects = model.objects { mark(CalibratedObjects(objects: objects, calibration: result), of: image) } else { mark(result, of: image) }
     }
 
-    /// Marks what was made from an image, if it is still shown.
-    func mark(_ made: any MadeTable, _ title: String, as name: String, on image: ImageModel) {
-        do {
-            let file = try made.table(name: name)
-            guard self.image === image, let hdu = file.hdus.last,
-                  let marks = CatalogueModel(name: title, hdu: hdu, url: file.url, reader: FileReader(file), selection: RowSelection(), image: image) else { return }
-            (marks.made, marks.detectedIn) = (made, image.options)
-            catalogue = marks
-        } catch {
-            NSApp.presentError(error)
-        }
+    /// From the table that is there already, being always of the last ones, or from a new one.
+    private func mark(_ made: any MadeTable, of image: ImageModel) {
+        if let known = image.options.tables[made.kind], let file = known.file, Document.of(file) != nil { return mark(known.made, in: file, of: image) }
+        publish(made, of: image, marks: true)
     }
 
-    /// Adds the table of what is marked to the files of the window, and takes the marks from it.
-    func showTable(of made: any MadeTable, _ marked: CatalogueModel) {
+    /// Brings the tables of a calibration to what it is now.
+    /// - Parameter isNew: Whether it was asked for, and not only changed by its options.
+    func publishCalibration(of image: ImageModel, isNew: Bool) {
+        let model = image.options.calibration
+        guard let result = model.result else { return }
+        func isThere(_ kind: MadeKind) -> Bool { isMarking(kind, of: image) || image.options.tables[kind]?.file.flatMap(Document.of) != nil }
+        if isThere(.objects), let objects = model.objects { publish(CalibratedObjects(objects: objects, calibration: result), of: image, marks: !isNew && isMarking(.objects, of: image)) }
+        // One closed by hand is not wanted
+        if isNew || isThere(.stars) { publish(result, of: image, marks: isNew || isMarking(.stars, of: image)) }
+    }
+
+    private func isMarking(_ kind: MadeKind, of image: ImageModel) -> Bool { catalogue?.detectedIn === image.options && catalogue?.made?.kind == kind }
+
+    /// Puts a table of what was made of an image among the files, instead of the one before, without going to it.
+    @discardableResult
+    func publish(_ made: any MadeTable, of image: ImageModel, marks: Bool) -> OpenFile? {
+        // The image may be closed by now
+        guard let source = files.first(where: { $0.reader === image.reader }) else { return nil }
+        let images = source.hdus.filter(\.isImage).count, name = (source.name as NSString).deletingPathExtension + (images > 1 ? " \(source.name(of: image.hdu))" : "") + " " + made.kind.rawValue
+        let old = image.options.tables[made.kind]?.file.flatMap(Document.of), window = old?.window ?? DocumentWindowController.all.first { $0.viewer === self }
         do {
-            let file = try made.table(name: marked.url.lastPathComponent)
-            Document.show(file, name: marked.url.lastPathComponent, in: DocumentWindowController.all.first { $0.viewer === self }) { [weak self] file in
-                guard let self, let image, let hdu = file.hdus.last else { return }
-                let selection = file.rowSelection(of: hdu)
-                selection.rows = marked.selection.rows
-                guard let marks = CatalogueModel(name: marked.name, hdu: hdu, url: file.url, reader: file.reader, selection: selection, image: image) else { return }
-                (marks.made, marks.detectedIn) = (made, marked.detectedIn)
-                if !marked.filter.isEmpty { marks.filter(marked.filter) }
-                catalogue = marks
+            let table = try made.table(name: name), isShown = old != nil && old?.viewer?.current === old?.file
+            var result: OpenFile?
+            Document.show(table, name: name, in: window, staysBehind: true) { file in
+                image.options.tables[made.kind] = MadeFile(file: file, made: made)
+                result = file
+                if marks { self.mark(made, in: file, of: image) }
             }
+            if isShown, let result { window?.viewer.select(result) }
+            old?.leave()
+            return result
         } catch {
             NSApp.presentError(error)
+            return nil
         }
+    }
+
+    private func mark(_ made: any MadeTable, in file: OpenFile, of image: ImageModel) {
+        let before = isMarking(made.kind, of: image) ? catalogue : nil
+        // Another image may be shown by now. The model of this one may be another too, but not what is chosen for it
+        guard before != nil || self.image == nil || self.image?.options === image.options, let hdu = file.hdus.last,
+              let marks = CatalogueModel(name: made.kind.title, hdu: hdu, url: file.url, reader: file.reader, selection: file.rowSelection(of: hdu), image: image) else { return }
+        (marks.made, marks.detectedIn) = (made, image.options)
+        if let filter = before?.filter, !filter.isEmpty { marks.filter(filter) }
+        if let shown = self.image, shown !== image { marks.show(on: shown) }
+        catalogue = marks
+    }
+
+    // MARK: Clearing
+
+    /// Forgets what was found, with its table and its marks.
+    func clearObjects(of image: ImageModel) {
+        image.options.found = nil
+        clear(.objects, of: image)
+    }
+
+    func clearCalibration(of image: ImageModel) {
+        showCalibrationPlot(false, of: image)
+        image.options.calibration.clear()
+        clear(.stars, of: image)
+        // Those of the objects stay, without the magnitudes
+        let isMarked = isMarking(.objects, of: image), known = image.options.tables[.objects]
+        if let made = known?.made as? CalibratedObjects, isMarked || known?.file.flatMap(Document.of) != nil { publish(made.objects, of: image, marks: isMarked) }
+    }
+
+    private func clear(_ kind: MadeKind, of image: ImageModel) {
+        if isMarking(kind, of: image) { catalogue = nil }
+        let table = image.options.tables.removeValue(forKey: kind)
+        table?.file.flatMap(Document.of)?.leave()
     }
 }
