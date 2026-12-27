@@ -60,10 +60,15 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.github.karpov-sv.FView
         INFOPLIST_FILE: App/Info.plist
+        # Of the types of files in Info.plist
+        HANDLER_RANK: Default
+        OTHER_HANDLER_RANK: Alternate
       configs:
         # Or macOS may open files with one of these, and with nothing once it is deleted
         Debug:
           PRODUCT_BUNDLE_IDENTIFIER: io.github.karpov-sv.FView.debug
+          HANDLER_RANK: None
+          OTHER_HANDLER_RANK: None
     dependencies:
       - target: FITSKit
     postBuildScripts:

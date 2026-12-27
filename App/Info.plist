@@ -183,7 +183,7 @@
 			<key>CFBundleTypeRole</key>
 			<string>Viewer</string>
 			<key>LSHandlerRank</key>
-			<string>Default</string>
+			<string>$(HANDLER_RANK)</string>
 			<key>NSDocumentClass</key>
 			<string>Document</string>
 			<key>LSItemContentTypes</key>
@@ -222,7 +222,7 @@
 			<key>CFBundleTypeRole</key>
 			<string>Viewer</string>
 			<key>LSHandlerRank</key>
-			<string>Default</string>
+			<string>$(HANDLER_RANK)</string>
 			<key>NSDocumentClass</key>
 			<string>Document</string>
 			<key>LSItemContentTypes</key>
@@ -238,7 +238,7 @@
 			<key>CFBundleTypeRole</key>
 			<string>Viewer</string>
 			<key>LSHandlerRank</key>
-			<string>Alternate</string>
+			<string>$(OTHER_HANDLER_RANK)</string>
 			<key>NSDocumentClass</key>
 			<string>Document</string>
 			<key>LSItemContentTypes</key>
