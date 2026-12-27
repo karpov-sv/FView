@@ -67,6 +67,13 @@ public struct DateAxis: Sendable, Equatable {
         return moment.date + String(format: " %02d:%02d:%02.0f", moment.hour, moment.minute, moment.second)
     }
 
+    /// The days that a range is of, or its times if it is within one.
+    func text(_ low: Double, _ high: Double) -> String {
+        let first = text(low), last = text(high)
+        if first.prefix(10) != last.prefix(10) { return first.prefix(10) + " – " + last.prefix(10) }
+        return first == last ? first : first + " – " + last.dropFirst(11)
+    }
+
     // MARK: Ticks
 
     /// Ticks at round dates or times of the day, with the day that these are of. Nil if the range is too long or too narrow for them.

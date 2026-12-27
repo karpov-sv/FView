@@ -1546,6 +1546,9 @@ final class Tests: XCTestCase {
         XCTAssertEqual(try labels(60000.5...60000.5 + 60.0 / 86400), ["12:00:00", "12:00:10", "12:00:20", "12:00:30", "12:00:40", "12:00:50", "12:01:00"])
         XCTAssertEqual(try labels(60000.5...60000.5 + 1.0 / 86400, 5).prefix(2), ["12:00:00.0", "12:00:00.2"])
         XCTAssertNil(axis.ticks(60000...60000 + 1e-9, count: 5))
+        XCTAssertEqual(axis.text(60000.5, 60010.5), "2023-02-25 – 2023-03-07")
+        XCTAssertEqual(axis.text(60000.5, 60000.75), "2023-02-25 12:00:00 – 18:00:00")
+        XCTAssertEqual(axis.text(60000.5, 60000.5), "2023-02-25 12:00:00")
         // The day is told once the ticks are of the time
         XCTAssertNil(try XCTUnwrap(axis.ticks(60000...60300, count: 6)).day)
         XCTAssertEqual(try XCTUnwrap(axis.ticks(60000.1...60000.2, count: 6)).day, "2023-02-25")
@@ -1602,6 +1605,7 @@ final class Tests: XCTestCase {
         XCTAssertEqual([applause.yLabel, applause.xLabel], ["natmag", "mjd"])
         XCTAssertEqual(applause.series[0].error?.first, 0.1)
         XCTAssertTrue(applause.invertedY && applause.isLightCurve)
+        XCTAssertEqual(Overview.rows(of: applause).map { "\($0.title): \($0.value)" }, ["Points: 20", "mjd: 26000.5 – 26019.5", "Dates: 1930-01-24 – 1930-02-12"])
         let dasch = try XCTUnwrap(plot("magcal_magdep,magcal_local_rms,mjd,magerr,mag_g") { "10.\($0),0.3,\(11000 + $0).5,0.15,9.9" })
         XCTAssertEqual(dasch.yLabel, "magcal_magdep")
         XCTAssertEqual(dasch.series[0].error?.first, 0.15)

@@ -42,7 +42,10 @@ public enum Overview {
         let values = plot.series.lazy.flatMap(\.x).filter(\.isFinite)
         var rows = [Row("Points", "\(plot.pointCount)", note: plot.series.count > 1 ? "in \(plot.series.count) series" : "")]
         if let title = parts.first, let low = values.min(), let high = values.max() {
-            rows.append(Row(title, range(low, high) + (parts.count > 1 ? " " + parts[1] : ""), note: plot.isVacuum ? "in vacuum" : ""))
+            // The units of times may also tell what they are counted from, which is too long here
+            let unit = plot.isLightCurve && parts.count > 1 ? plot.timeUnit ?? parts[1] : parts.dropFirst().first
+            rows.append(Row(title, range(low, high) + (unit.map { " " + $0 } ?? ""), note: plot.isVacuum ? "in vacuum" : ""))
+            if let dates = plot.dates { rows.append(Row("Dates", dates.text(low, high))) }
         }
         return rows
     }
