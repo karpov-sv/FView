@@ -1452,6 +1452,15 @@ final class Tests: XCTestCase {
         XCTAssertEqual(RowPlot(x: x, y: y, error: nil, bands: nil, order: [3], xLabel: "", yLabel: "", time: nil).row(series: 0, index: 0), 0)
     }
 
+    func testPointsInRange() {
+        let curves: [(x: [Double], y: [Double])] = [([1, 2, 3], [5, .nan, 7]), ([10, .nan], [1, 1])]
+        XCTAssertTrue(PlotAxis.hasPoints(curves, over: 0...1))
+        XCTAssertTrue(PlotAxis.hasPoints(curves, over: 9...11))
+        XCTAssertFalse(PlotAxis.hasPoints(curves, over: 1.5...2.5))
+        XCTAssertFalse(PlotAxis.hasPoints(curves, over: 4...9))
+        XCTAssertFalse(PlotAxis.hasPoints([], over: 0...1))
+    }
+
     func testDates() throws {
         let axis = DateAxis(julianZero: 2_400_000.5, daysInUnit: 1)
         XCTAssertEqual(axis.text(60000), "2023-02-25 00:00:00")

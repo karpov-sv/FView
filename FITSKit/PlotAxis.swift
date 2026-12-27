@@ -38,6 +38,14 @@ public struct PlotAxis {
         self.init(extent, isLogarithmic: false)
     }
 
+    /// Whether anything is to be seen in a horizontal range.
+    public static func hasPoints(_ curves: [(x: [Double], y: [Double])], over range: ClosedRange<Double>) -> Bool {
+        for (x, y) in curves {
+            for i in 0..<min(x.count, y.count) where x[i] >= range.lowerBound && x[i] <= range.upperBound && y[i].isFinite { return true }
+        }
+        return false
+    }
+
     /// Of the finite values, only the positive ones having a place on a logarithmic axis. Nil if there are none.
     public static func range(of values: [[Double]], isLogarithmic: Bool) -> ClosedRange<Double>? {
         var extent = Extent()

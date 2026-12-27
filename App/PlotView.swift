@@ -243,7 +243,9 @@ final class PlotView: NSView {
     /// The vertical one, for the points in a horizontal range.
     private func automaticAxis(over x: ClosedRange<Double>, usual: ClosedRange<Double>?) -> PlotAxis {
         if !isLogarithmic, let usual { return PlotAxis(usual) }
-        let trusted = data.series.filter { !$0.isFlagged }
+        var trusted = data.series.filter { !$0.isFlagged }
+        // Bad points are better than none
+        if !PlotAxis.hasPoints(trusted.map { ($0.x, $0.y) }, over: x) { trusted = data.series }
         if isLogarithmic {
             let visible = trusted.map { zip($0.x, $0.y).filter { x.contains($0.0) }.map(\.1) }
             if let range = PlotAxis.logarithmicRange(covering: visible, top: usual?.upperBound) { return PlotAxis(range, isLogarithmic: true) }
