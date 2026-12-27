@@ -2460,6 +2460,29 @@ final class Tests: XCTestCase {
         let grey = try Calibration(found, by: .init(ra: ra, dec: dec, magnitudes: magnitudes, first: magnitudes, second: magnitudes.map { $0 - 1 }), scale: 1 / 3600, options: options)
         XCTAssertNil(grey.colourTerm)
         XCTAssertEqual(grey.notes.count, 1)
+        // A flux to be added to all, small next to those of the stars as the fit takes it to be, and a slope along the magnitudes
+        func changed(_ change: (Double) -> Double) -> DetectedObjects {
+            DetectedObjects(objects: found.objects.map { object in
+                let flux = DetectedObjects.Flux(flux: change(object.circle.flux), error: object.circle.error)
+                return .init(x: object.x, y: object.y, sky: object.sky, circle: flux, whole: flux, flux: flux.flux, peak: 1, fwhm: 3, a: 1, b: 1, theta: 0, kron: 1, count: 9, flags: object.flags)
+            }, width: 3, radius: 4.5)
+        }
+        options.order = 1
+        options.addsFlux = true
+        let lacking = try Calibration(changed { $0 - 10 }, by: reference, scale: 1 / 3600, options: options)
+        XCTAssertEqual(try XCTUnwrap(lacking.addedFlux).value, 10, accuracy: 1)
+        XCTAssertNil(lacking.nonlinearity)
+        XCTAssertEqual(lacking.zeroPoint(x: 1000, y: 1000).value, 25, accuracy: 0.004)
+        (options.addsFlux, options.isNonlinear) = (false, true)
+        let sloped = try Calibration(changed { pow($0 / 1000, 1.02) * 1000 }, by: reference, scale: 1 / 3600, options: options), whole = lacking.stars.count
+        XCTAssertEqual(try XCTUnwrap(sloped.nonlinearity).value, 1 / 1.02 - 1, accuracy: 0.001)
+        XCTAssertLessThan(sloped.scatter, 0.005)
+        XCTAssertEqual(sloped.stars.count, whole)
+        // What is measured comes to the magnitude without the colour term, wherever it is
+        for i in [0, 100, 199] {
+            let measured = -2.5 * log10(pow(found.objects[i].circle.flux / 1000, 1.02) * 1000), at = found.objects[i]
+            XCTAssertEqual(measured + sloped.zeroPoint(x: at.x, y: at.y, magnitude: measured).value, magnitudes[i] - 0.15 * colours[i], accuracy: 0.01)
+        }
         // Elsewhere, and with the magnitudes of other stars
         XCTAssertThrowsError(try Calibration(found, by: .init(ra: ra, dec: dec.map { $0 + 1 }, magnitudes: magnitudes), scale: 1 / 3600))
         let wrong = try Calibration(found, by: .init(ra: ra, dec: dec, magnitudes: (0..<count).map { magnitudes[($0 * 71 + 13) % count] }), scale: 1 / 3600)

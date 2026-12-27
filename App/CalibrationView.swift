@@ -121,6 +121,13 @@ struct CalibrationView: View {
                 } else {
                     row("Measures", basis.name)
                 }
+                if let added = result.addedFlux {
+                    row("Added flux", String(format: "%+.4g ± %.2g", added.value, added.error))
+                        .help("What the flux in the aperture lacks" + String(format: ", which is %+.3g for a pixel of it: the background that was subtracted is off by that", added.value / (.pi * basis.aperture * basis.aperture)))
+                }
+                if let slope = result.nonlinearity {
+                    row("Non-linearity", String(format: "%+.4f ± %.4f", slope.value, slope.error)).help("Magnitudes for each magnitude, from the middle of those of the stars, which the zero point is for")
+                }
                 row("Scatter", String(format: "%.3f", result.scatter)).help("Deviation of the stars used from the fit")
                 row("Stars", "\(result.count(.used)) of \(result.stars.count)" + (result.count(.clipped) > 0 ? ", \(result.count(.clipped)) thrown out" : ""))
                 if let depth = result.depth { row("Depth", String(format: "%.2f", depth) + " at S/N = 5").help("In the same aperture, for a star without the colour term") }
@@ -206,6 +213,8 @@ private struct CalibrationOptionsView: View {
                 Text("Quadratic").tag(2)
                 Text("Cubic").tag(3)
             }
+            Toggle("Added flux", isOn: $options.addsFlux).help("Look for a flux to be added to all, as when the background is not subtracted quite right: the faintest stars are then all too bright, or too faint. It is taken to be small next to the fluxes of the stars, and is only approximate otherwise")
+            Toggle("Non-linearity", isOn: $options.isNonlinear).help("Look for a slope of the residuals along the magnitudes, as of a detector that is not quite linear")
             HStack {
                 Text("Magnitudes")
                 field("Any", $options.brightest)
@@ -329,7 +338,7 @@ struct CalibrationPane: View {
                 return calibration.depth.map { String(format: "\(name) = %.2f at S/N = 5", $0) } ?? "\(objects.count) objects"
             }
             let its = objects.measurements[i]
-            return String(format: "\(name) = %.3f   S/N %.3g   x %.1f  y %.1f", its.magnitude + calibration.zeroPoint(x: its.x, y: its.y).value, its.ratio, its.x, its.y)
+            return String(format: "\(name) = %.3f   S/N %.3g   x %.1f  y %.1f", its.magnitude + calibration.zeroPoint(x: its.x, y: its.y, magnitude: its.magnitude).value, its.ratio, its.x, its.y)
         }
         guard let i = star(hovered, parts) ?? rows(calibration, ofObjects: false).first, calibration.stars.indices.contains(i) else { return view == .map ? "Medians of the stars used" : "Measured − catalogue" }
         let star = calibration.stars[i]
@@ -379,16 +388,21 @@ struct CalibrationPane: View {
     private func depth(_ calibration: Calibration) -> PlotData {
         var data = PlotData(series: [], xLabel: "\(name), mag", yLabel: "S/N")
         guard let objects = model.objects else { return data }
-        let all = objects.measurements, magnitudes = all.map { $0.magnitude + calibration.zeroPoint(x: $0.x, y: $0.y).value }
+        let all = objects.measurements, magnitudes = all.map { $0.magnitude + calibration.zeroPoint(x: $0.x, y: $0.y, magnitude: $0.magnitude).value }
         data.series = [.init(x: magnitudes, y: all.map(\.ratio), style: .points)]
         data.pointSize = all.count < 1000 ? 5 : 3
         guard let noise = objects.noise else { return data }
-        func limit(_ ratio: Double) -> Double { calibration.zeroPoint - 2.5 * log10(noise.flux(ratio: ratio)) }
+        func limit(_ ratio: Double) -> Double { calibration.calibrated(-2.5 * log10(noise.flux(ratio: ratio))) }
         data.markers = [10, 5, 3].map { .init(x: limit($0), label: String(format: "S/N %.0f: %.2f", $0, limit($0)), isDimmed: $0 != 5) }
         if let range = Self.range(magnitudes + [limit(3)]) {
             data.xRange = range
-            let line = (0...200).map { range.lowerBound + Double($0) / 200 * (range.upperBound - range.lowerBound) }
-            data.series.append(.init(x: line, y: line.map { noise.ratio(flux: pow(10, -0.4 * ($0 - calibration.zeroPoint))) }, colour: .secondaryLabelColor, isReadable: false))
+            // By the magnitudes as measured, which the noise is of
+            var line: [(x: Double, y: Double)] = []
+            for i in 0...240 {
+                let magnitude = range.lowerBound - calibration.zeroPoint + Double(i - 20) / 200 * (range.upperBound - range.lowerBound), x = calibration.calibrated(magnitude)
+                if range.contains(x), x > line.last?.x ?? -.infinity { line.append((x, noise.ratio(flux: pow(10, -0.4 * magnitude)))) }
+            }
+            data.series.append(.init(x: line.map(\.x), y: line.map(\.y), colour: .secondaryLabelColor, isReadable: false))
         }
         let rows = rows(calibration, ofObjects: true).filter { all.indices.contains($0) }
         if !rows.isEmpty { data.series.append(ring(rows.map { magnitudes[$0] }, rows.map { all[$0].ratio })) }

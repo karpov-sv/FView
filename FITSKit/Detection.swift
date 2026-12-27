@@ -225,7 +225,7 @@ public struct DetectedObjects: Sendable {
             column("MAGERR_APER", "mag", "Error of MAG_APER", \.circle.magnitudeError),
         ]
         if let calibration {
-            func zero(_ object: Object) -> (value: Double, error: Double) { calibration.zeroPoint(x: object.x, y: object.y) }
+            func zero(_ object: Object) -> (value: Double, error: Double) { calibration.zeroPoint(x: object.x, y: object.y, magnitude: object.circle.magnitude) }
             columns.append(column("MAG_CAL", "mag", calibration.colourTerm == nil ? "MAG_APER with the zero point" : "MAG_APER with the zero point, and no colour term") { $0.circle.magnitude + zero($0).value })
             columns.append(column("MAGERR_CAL", "mag", "Error of MAG_CAL") { hypot($0.circle.magnitudeError, zero($0).error) })
         }

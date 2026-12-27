@@ -7,6 +7,8 @@ public struct CalibrationOptions: Equatable, Sendable {
     public var fixedColour: Double?
     /// Of the polynomial that the zero point follows over the image.
     public var order = 0
+    /// Whether to look for a flux that has to be added to all, as with a background not quite subtracted, and for a slope along the magnitudes.
+    public var addsFlux = false, isNonlinear = false
     /// Magnitudes of the stars to use.
     public var brightest, faintest: Double?
     /// To match by, in arcseconds. Half of the FWHM unless given.
@@ -60,12 +62,14 @@ public struct Calibration: Sendable {
     public let id = UUID()
     /// Those matched, in the order of the objects.
     public let stars: [Star]
-    /// Mean over the objects.
+    /// Mean over the objects. Without the flux added, and in the middle of the magnitudes if there is a slope along them.
     public let zeroPoint, zeroPointError: Double
     /// The least and the largest one for the objects, if it is not the same over the image.
     public let range: ClosedRange<Double>?
     /// Nil if it is not used, and with no error if it was given.
     public let colourTerm, colourError: Double?
+    /// What to add to the fluxes, and magnitudes for each magnitude. Nil if they were not looked for.
+    public let addedFlux, nonlinearity: (value: Double, error: Double)?
     /// Deviation of the residuals of the stars used, and what is there besides the errors.
     public let scatter, intrinsicScatter: Double
     /// Of the polynomial, which may be lower than asked for.
@@ -81,7 +85,11 @@ public struct Calibration: Sendable {
     public func count(_ state: Star.State) -> Int { stars.count { $0.state == state } }
 
     /// Without the colour term.
-    public func zeroPoint(x: Double, y: Double) -> (value: Double, error: Double) { fit.zeroPoint(x: x, y: y) }
+    /// - Parameter magnitude: As measured, to have what depends on it too: what is to be added to it then.
+    public func zeroPoint(x: Double, y: Double, magnitude: Double? = nil) -> (value: Double, error: Double) { fit.zeroPoint(x: x, y: y, magnitude: magnitude) }
+
+    /// A magnitude as measured, brought to the system of the catalogue with the mean zero point.
+    public func calibrated(_ magnitude: Double) -> Double { magnitude + zeroPoint + fit.shift(magnitude) }
 
     // MARK: Objects and stars
 
@@ -119,11 +127,15 @@ public struct Calibration: Sendable {
         zeroPointError = all.reduce(0) { $0 + $1.error } / Double(all.count)
         range = fit.order > 0 ? values.min()!...values.max()! : nil
         (colourTerm, colourError, intrinsicScatter, order) = (fit.colour, fit.colourError, fit.intrinsic, fit.order)
+        (addedFlux, nonlinearity) = (fit.addedFlux, fit.nonlinearity)
         let used = fit.residuals.indices.filter { fit.isUsed[$0] }.map { fit.residuals[$0] }, mean = used.reduce(0, +) / Double(used.count)
         scatter = (used.reduce(0) { $0 + ($1 - mean) * ($1 - mean) } / Double(used.count)).squareRoot()
         separation = median(pairs.map(\.2)) * 3600
         self.radius = radius * 3600
-        depth = found.noise.map { [zeroPoint] in zeroPoint - 2.5 * log10($0.flux(ratio: 5)) }
+        depth = found.noise.map { [zeroPoint] in
+            let limit = -2.5 * log10($0.flux(ratio: 5))
+            return limit + zeroPoint + fit.shift(limit)
+        }
 
         var notes = fit.notes
         // By chance, the closest ones would be at 0.7 of it
@@ -425,10 +437,11 @@ extension Calibration {
     /// The model of STDPipe, `photometry.match`: a polynomial over the image and a colour term, found by robust least squares with the outliers thrown out.
     struct Fit: Sendable {
         let order: Int
-        /// The polynomial, and then the colour term if it was looked for.
+        /// The polynomial, and then the flux added, the slope and the colour term, those that were looked for.
         let parameters: [Double]
         let covariance: [[Double]]
         let colour, colourError: Double?
+        let addedFlux, nonlinearity: (value: Double, error: Double)?
         /// Besides the errors, and what these were multiplied by.
         let intrinsic, errorScale: Double
         /// Magnitudes of the catalogue minus those of the model, and their errors as given.
@@ -440,6 +453,18 @@ extension Calibration {
         let notes: [String]
         private let middle: (x: Double, y: Double)
         private let size: Double
+        private let shape: Shape
+        /// The middle of the magnitudes as measured, that the slope is from.
+        private let middleMagnitude: Double
+
+        /// What the model consists of.
+        private struct Shape: Equatable {
+            var order: Int
+            var addsFlux, isNonlinear, hasColour: Bool
+            /// Of the polynomial, and of all.
+            var spatial: Int { (order + 1) * (order + 2) / 2 }
+            var count: Int { spatial + (addsFlux ? 1 : 0) + (isNonlinear ? 1 : 0) + (hasColour ? 1 : 0) }
+        }
 
         private static let threshold = 5.0, mostIterations = 10, mostIntrinsic = 0.01, leastPerParameter = 3
 
@@ -452,7 +477,6 @@ extension Calibration {
             let size = max(x.map { abs($0 - middle.x) }.max() ?? 1, y.map { abs($0 - middle.y) }.max() ?? 1, 1)
             var notes: [String] = []
             let fixed = options.usesColour ? options.fixedColour : nil
-            var hasColour = options.usesColour && fixed == nil && colours != nil
             let needsColour = options.usesColour && colours != nil
 
             let zero = rows.map { i in
@@ -465,41 +489,61 @@ extension Calibration {
                 zero[i].isFinite && zeroErrors[i].isFinite && zeroErrors[i] > 0 && flags[i] & ~Self.acceptedFlags == 0 && (!needsColour || colours![i].isFinite)
             }
             let sound = isSound.count { $0 }
-            func parameterCount(_ order: Int) -> Int { (order + 1) * (order + 2) / 2 + (hasColour ? 1 : 0) }
+            let middleMagnitude = median(rows.filter { isSound[$0] }.map { magnitudes[$0] })
             // Few stars would be followed instead of the image
-            var order = max(options.order, 0)
-            while order > 0, sound < Self.leastPerParameter * parameterCount(order) { order -= 1 }
-            if hasColour, order == 0, sound < Self.leastPerParameter * parameterCount(0) {
-                hasColour = false
+            var shape = Shape(order: max(options.order, 0), addsFlux: options.addsFlux, isNonlinear: options.isNonlinear, hasColour: options.usesColour && fixed == nil && colours != nil)
+            func isTooMuch() -> Bool { sound < Self.leastPerParameter * shape.count }
+            while shape.order > 0, isTooMuch() { shape.order -= 1 }
+            if shape.order < options.order { notes.append("Too few stars for the zero point to change over the image as asked") }
+            if shape.addsFlux || shape.isNonlinear, isTooMuch() {
+                (shape.addsFlux, shape.isNonlinear) = (false, false)
+                notes.append("Too few stars for the flux to add or the non-linearity")
+            }
+            if shape.hasColour, isTooMuch() {
+                shape.hasColour = false
                 notes.append("Too few stars for the colour term")
             }
-            if order < options.order { notes.append("Too few stars for the zero point to change over the image as asked") }
 
             var terms: [[Double]] = [], parameters: [Double] = [], covariance: [[Double]] = [], model: [Double] = []
             var isUsed = isSound, scale = 1.0, intrinsic = 0.0, noise = zeroErrors, fitScale = 1.0
 
+            func attempt(_ shape: Shape) -> Bool {
+                let used = rows.filter { isUsed[$0] }
+                let its = rows.map { i in
+                    Self.terms((x[i] - middle.x) / size, (y[i] - middle.y) / size, order: shape.order) + Self.terms(of: magnitudes[i], from: middleMagnitude, shape) + (shape.hasColour ? [colours![i]] : [])
+                }
+                guard let fit = RobustFit(used.map { i in its[i].map { $0 / noise[i] } }, used.map { zero[$0] / noise[$0] }) else { return false }
+                (terms, parameters, covariance, fitScale) = (its, fit.parameters, fit.covariance, fit.scale)
+                model = terms.map { zip($0, parameters).reduce(0) { $0 + $1.0 * $1.1 } }
+                return true
+            }
+
             func run() throws {
-                while true {
-                    let used = rows.filter { isUsed[$0] }
-                    terms = rows.map { i in Self.terms((x[i] - middle.x) / size, (y[i] - middle.y) / size, order: order) + (hasColour ? [colours![i]] : []) }
-                    let n = parameterCount(order)
-                    guard used.count > n else { throw FITSError("Only \(used.count) star\(used.count == 1 ? " is" : "s are") good enough, which is too few to calibrate by") }
-                    if let fit = RobustFit(used.map { i in terms[i].map { $0 / noise[i] } }, used.map { zero[$0] / noise[$0] }) {
-                        (parameters, covariance, fitScale) = (fit.parameters, fit.covariance, fit.scale)
-                        model = terms.map { zip($0, parameters).reduce(0) { $0 + $1.0 * $1.1 } }
+                let used = isUsed.count { $0 }
+                guard used > shape.count else { throw FITSError("Only \(used) star\(used == 1 ? " is" : "s are") good enough, which is too few to calibrate by") }
+                if attempt(shape) { return }
+                // Some of it cannot be told from the rest, as with stars of the same colour, or on a line
+                let parts: [(String, Bool, (inout Shape) -> Void)] = [
+                    ("The stars are not spread enough for the zero point to change over the image", shape.order > 0, { $0.order = 0 }),
+                    ("The colours of the stars are too similar for the colour term", shape.hasColour, { $0.hasColour = false }),
+                    ("The magnitudes of the stars are too similar for the flux to add or the non-linearity", shape.addsFlux || shape.isNonlinear, { ($0.addsFlux, $0.isNonlinear) = (false, false) }),
+                ].filter(\.1)
+                // Without one of these, or else without several
+                for (note, _, change) in parts {
+                    var other = shape
+                    change(&other)
+                    if attempt(other) {
+                        shape = other
+                        notes.append(note)
                         return
                     }
-                    // The stars are all of the same colour, or on a line
-                    if order > 0 {
-                        order = 0
-                        notes.append("The stars are not spread enough for the zero point to change over the image")
-                    } else if hasColour {
-                        hasColour = false
-                        notes.append("The colours of the stars are too similar for the colour term")
-                    } else {
-                        throw FITSError("The zero point cannot be found")
-                    }
                 }
+                for (note, _, change) in parts {
+                    change(&shape)
+                    notes.append(note)
+                    if attempt(shape) { return }
+                }
+                throw FITSError("The zero point cannot be found")
             }
 
             var isSettled = false
@@ -524,9 +568,13 @@ extension Calibration {
                 intrinsic = Self.intrinsicScatter(used.map { zero[$0] - model[$0] }, used.map { zeroErrors[$0] * scale }, most: Self.mostIntrinsic)
             }
 
-            (self.order, self.parameters, self.covariance, self.intrinsic, errorScale) = (order, parameters, covariance, intrinsic, scale * fitScale)
-            colour = hasColour ? parameters.last! : colours == nil ? nil : fixed
-            colourError = hasColour ? covariance.last!.last!.squareRoot() : nil
+            (self.order, self.parameters, self.covariance, self.intrinsic, errorScale) = (shape.order, parameters, covariance, intrinsic, scale * fitScale)
+            (self.shape, self.middleMagnitude) = (shape, middleMagnitude)
+            func found(_ i: Int) -> (value: Double, error: Double) { (parameters[i], covariance[i][i].squareRoot()) }
+            addedFlux = shape.addsFlux ? found(shape.spatial) : nil
+            nonlinearity = shape.isNonlinear ? found(shape.spatial + (shape.addsFlux ? 1 : 0)) : nil
+            colour = shape.hasColour ? parameters.last! : colours == nil ? nil : fixed
+            colourError = shape.hasColour ? covariance.last!.last!.squareRoot() : nil
             residuals = rows.map { zero[$0] - model[$0] }
             (self.errors, self.isSound, self.isUsed, self.notes, self.middle, self.size) = (zeroErrors, isSound, isUsed, notes, middle, size)
             isCorrelated = Self.isCorrelated(rows.filter { isSound[$0] }.map { (magnitudes[$0] + model[$0], catalogue[$0]) })
@@ -538,8 +586,16 @@ extension Calibration {
             return terms
         }
 
-        func zeroPoint(x: Double, y: Double) -> (value: Double, error: Double) {
-            let terms = Self.terms((x - middle.x) / size, (y - middle.y) / size, order: order)
+        /// Of what depends on the magnitude: how the flux added changes it, for a small one, and how far it is from the middle.
+        private static func terms(of magnitude: Double, from middle: Double, _ shape: Shape) -> [Double] {
+            (shape.addsFlux ? [-2.5 / log(10) * pow(10, 0.4 * magnitude)] : []) + (shape.isNonlinear ? [magnitude - middle] : [])
+        }
+
+        /// What depends on the magnitude only.
+        func shift(_ magnitude: Double) -> Double { zip(Self.terms(of: magnitude, from: middleMagnitude, shape), parameters[shape.spatial...]).reduce(0) { $0 + $1.0 * $1.1 } }
+
+        func zeroPoint(x: Double, y: Double, magnitude: Double? = nil) -> (value: Double, error: Double) {
+            let terms = Self.terms((x - middle.x) / size, (y - middle.y) / size, order: order) + (magnitude.map { Self.terms(of: $0, from: middleMagnitude, shape) } ?? [])
             var value = 0.0, variance = 0.0
             for (i, a) in terms.enumerated() {
                 value += a * parameters[i]

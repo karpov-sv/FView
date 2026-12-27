@@ -400,11 +400,12 @@ final class ImageModel {
             return
         }
         light = (found, basis.aperture)
-        let zero = result.zeroPoint(x: measured.center.x + 0.5, y: measured.center.y + 0.5)
-        if found.flux > 0, found.flux >= 3 * found.error {
-            magnitude = String(format: "\(basis.name) = %.3f ± %.3f", zero.value - 2.5 * log10(found.flux), hypot(2.5 / log(10) * found.error / found.flux, zero.error))
+        let isSeen = found.flux > 0 && found.flux >= 3 * found.error, instrumental = -2.5 * log10(isSeen ? found.flux : 3 * found.error)
+        let zero = result.zeroPoint(x: measured.center.x + 0.5, y: measured.center.y + 0.5, magnitude: instrumental)
+        if isSeen {
+            magnitude = String(format: "\(basis.name) = %.3f ± %.3f", zero.value + instrumental, hypot(2.5 / log(10) * found.error / found.flux, zero.error))
         } else {
-            magnitude = found.error > 0 ? String(format: "\(basis.name) > %.2f (3σ)", zero.value - 2.5 * log10(3 * found.error)) : nil
+            magnitude = found.error > 0 ? String(format: "\(basis.name) > %.2f (3σ)", zero.value + instrumental) : nil
         }
     }
 
