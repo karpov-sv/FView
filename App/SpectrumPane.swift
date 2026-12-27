@@ -417,13 +417,13 @@ final class SpectrumModel {
         return data
     }
 
-    var readout: String {
+    func readout(showsDates: Bool) -> String {
         // The same ones for both scales
         let added = (compositions.values.first ?? composition(isLogarithmic: false)).added
         if let hovered, hovered.series >= plot.series.count, hovered.series - plot.series.count < added.count {
             let (member, i) = added[hovered.series - plot.series.count]
             guard let series = member.plot?.series[i], hovered.index < series.x.count * (isFolded ? 2 : 1) else { return "" }
-            return value(of: series, at: hovered.index % series.x.count) + "   " + member.name
+            return value(of: series, at: hovered.index % series.x.count, showsDates) + "   " + member.name
         }
         guard var hovered, hovered.series < plot.series.count, hovered.index < plot.series[hovered.series].x.count * (isFolded ? 2 : 1) else {
             return ([plot.kind] + plot.notes + (plot.typicalRange == nil ? [] : ["far values are out of the range"])).joined(separator: "   ")
@@ -431,7 +431,7 @@ final class SpectrumModel {
         let series = plot.series[hovered.series]
         // Each of them is there twice when folded
         hovered = PlotPoint(series: hovered.series, index: hovered.index % series.x.count)
-        var text = value(of: series, at: hovered.index)
+        var text = value(of: series, at: hovered.index, showsDates)
         if let band = series.band { text += "   " + (band.isEmpty ? "no band" : band) }
         if isFolded, let curve, let phase = period.phase(of: series.x[hovered.index], in: curve) { text += String(format: "   phase %.4f", phase) }
         if series.isFlagged { text += "   flagged" }
@@ -441,9 +441,10 @@ final class SpectrumModel {
     }
 
     /// As it is in the file, even if plotted normalised.
-    private func value(of series: Plot.Series, at i: Int) -> String {
+    private func value(of series: Plot.Series, at i: Int, _ showsDates: Bool) -> String {
         let y = series.y[i]
-        let text = String(format: "%.10g", series.x[i]) + (plot.wavelengthUnit.map { " " + $0 } ?? "") + "   = " + (y.isFinite ? String(format: "%.7g", y) : "undefined")
+        let date = showsDates ? plot.dates.map { $0.text(series.x[i]) + "   " } : nil
+        let text = (date ?? "") + String(format: "%.10g", series.x[i]) + (plot.wavelengthUnit.map { " " + $0 } ?? "") + "   = " + (y.isFinite ? String(format: "%.7g", y) : "undefined")
         guard let error = series.error?[i], error.isFinite else { return text }
         return text + String(format: " ± %.3g", error)
     }
@@ -478,6 +479,7 @@ struct SpectrumPane: View {
                     }
                     Toggle("Overplot", isOn: $viewer.isOverplotting).disabled(viewer.group.isEmpty)
                         .help("Plot the others of the group too. They have filled circles in the list on the left: click them to change that")
+                    if model.plot.dates != nil { DatesToggle(viewer: viewer).disabled(isFolded) }
                     Toggle("Grid", isOn: $viewer.showsPlotGrid)
                     Toggle("Log", isOn: $options.isLogarithmic)
                 }
@@ -488,12 +490,12 @@ struct SpectrumPane: View {
             .controlSize(.small)
             .padding(8)
             Divider()
-            PlotPane(data: model.markedData(isLogarithmic: isLogarithmic), zoom: isFolded ? period.foldedZoom : model.overplot == nil ? model.plotZoom : viewer.overplotZoom, isLogarithmic: isLogarithmic, showsGrid: viewer.showsPlotGrid,
+            PlotPane(data: model.markedData(isLogarithmic: isLogarithmic).with(viewer.showsDates && !isFolded ? model.plot.dates : nil), zoom: isFolded ? period.foldedZoom : model.overplot == nil ? model.plotZoom : viewer.overplotZoom, isLogarithmic: isLogarithmic, showsGrid: viewer.showsPlotGrid,
                      tool: isFolded && viewer.plotTool == .fit ? .zoom : viewer.plotTool,
                      onSelect: { model.fit($0) }, onHover: { model.hovered = $0 }, onRange: model.overplot == nil || isFolded ? nil : { viewer.spread(over: $0) })
             Divider()
             HStack {
-                SpectrumReadout(model: model)
+                SpectrumReadout(model: model, showsDates: viewer.showsDates)
                 BandLegend(bands: model.bands)
             }
             .padding(.trailing, model.bands.isEmpty ? 0 : 8)
@@ -509,9 +511,10 @@ struct SpectrumPane: View {
 /// By itself, for moving the pointer not to update the plot.
 private struct SpectrumReadout: View {
     let model: SpectrumModel
+    let showsDates: Bool
 
     var body: some View {
-        Text(model.readout)
+        Text(model.readout(showsDates: showsDates))
             .textSelection(.enabled)
             .font(.callout.monospacedDigit())
             .lineLimit(1)

@@ -1452,6 +1452,56 @@ final class Tests: XCTestCase {
         XCTAssertEqual(RowPlot(x: x, y: y, error: nil, bands: nil, order: [3], xLabel: "", yLabel: "", time: nil).row(series: 0, index: 0), 0)
     }
 
+    func testDates() throws {
+        let axis = DateAxis(julianZero: 2_400_000.5, daysInUnit: 1)
+        XCTAssertEqual(axis.text(60000), "2023-02-25 00:00:00")
+        XCTAssertEqual(axis.text(51544.5), "2000-01-01 12:00:00")
+        XCTAssertEqual(axis.text(60000 - 0.4 / 86400), "2023-02-25 00:00:00")
+        XCTAssertEqual(DateAxis(julianZero: 0, daysInUnit: 1).text(2_411_508.5), "1890-05-21 00:00:00")
+        // In seconds from 1998, as those of Chandra
+        XCTAssertEqual(DateAxis(julianZero: 50814 + 2_400_000.5, daysInUnit: 1 / 86400).text(86400 * 365), "1999-01-01 00:00:00")
+        func labels(_ range: ClosedRange<Double>, _ count: Int = 6) throws -> [String] { try XCTUnwrap(axis.ticks(range, count: count)).ticks.map(\.label) }
+        XCTAssertEqual(try labels(11508...61000), ["1900", "1950", "2000"])
+        XCTAssertEqual(try labels(60000...60300), ["2023-03", "2023-05", "2023-07", "2023-09", "2023-11"])
+        XCTAssertEqual(try labels(60000...60040), ["2023-03-01", "2023-03-11", "2023-03-21", "2023-04-01"])
+        XCTAssertEqual(try labels(60000...60001), ["2023-02-25", "06:00", "12:00", "18:00", "2023-02-26"])
+        XCTAssertEqual(try labels(60000.5...60000.5 + 60.0 / 86400), ["12:00:00", "12:00:10", "12:00:20", "12:00:30", "12:00:40", "12:00:50", "12:01:00"])
+        XCTAssertEqual(try labels(60000.5...60000.5 + 1.0 / 86400, 5).prefix(2), ["12:00:00.0", "12:00:00.2"])
+        XCTAssertNil(axis.ticks(60000...60000 + 1e-9, count: 5))
+        // The day is told once the ticks are of the time
+        XCTAssertNil(try XCTUnwrap(axis.ticks(60000...60300, count: 6)).day)
+        XCTAssertEqual(try XCTUnwrap(axis.ticks(60000.1...60000.2, count: 6)).day, "2023-02-25")
+        XCTAssertEqual(try XCTUnwrap(axis.ticks(60000.9...60001.2, count: 6)).day, "2023-02-25 – 2023-02-26")
+        // Everywhere inside, in order, at the right places, and neither too many nor none
+        var length = 60000.0
+        while length > 1e-4 {
+            for start in [15000.123, 51543.9, 59999.77] {
+                let range = start...(start + length), ticks = try XCTUnwrap(axis.ticks(range, count: 8)).ticks
+                XCTAssertTrue((2...13).contains(ticks.count), "\(ticks.count) in \(length) from \(start)")
+                XCTAssertTrue(ticks.allSatisfy { range.contains($0.value) } && zip(ticks, ticks.dropFirst()).allSatisfy { $0.value < $1.value })
+                XCTAssertTrue(ticks.allSatisfy { tick in axis.text(tick.value).contains(tick.label.prefix(8)) }, "\(ticks.map(\.label))")
+            }
+            length /= 1.37
+        }
+    }
+
+    func testDatesOfFiles() throws {
+        func text(_ name: String, unit: String? = nil, _ first: Double, _ cards: [String] = []) throws -> String? {
+            let column = FITSColumn(index: 1, name: name, format: "D", unit: unit, typeCode: 82, repeatCount: 1)
+            return DateAxis(column, FITSHeader(cards: cards.map { FITSCard($0) }), times: [.nan, first])?.text(first)
+        }
+        XCTAssertEqual(try text("mjd", 60000), "2023-02-25 00:00:00")
+        XCTAssertEqual(try text("diaSource.midpointMjdTai", 60000), "2023-02-25 00:00:00")
+        XCTAssertEqual(try text("hjd", 2_460_000.5), "2023-02-25 00:00:00")
+        XCTAssertEqual(try text("btjd", 3000.5), "2023-02-25 00:00:00")
+        // By the header: TESS, Kepler in two parts, and X-rays in seconds
+        XCTAssertEqual(try text("TIME", unit: "BJD - 2457000, days", 3000.5, ["BJDREFI =              2457000", "BJDREFF =                  0.0", "TIMEUNIT= 'd       '"]), "2023-02-25 00:00:00")
+        XCTAssertEqual(try text("TIME", unit: "s", 86400, ["MJDREF  =              59999.0"]), "2023-02-25 00:00:00")
+        XCTAssertNil(try text("jd", 8000))
+        XCTAssertNil(try text("time", 100))
+        XCTAssertNil(try text("mjd", -500_000))
+    }
+
     func testNamesOfLightCurves() throws {
         func plot(_ names: String, _ row: (Int) -> String) throws -> Plot? {
             let url = FileManager.default.temporaryDirectory.appendingPathComponent("names-\(UUID().uuidString).csv")

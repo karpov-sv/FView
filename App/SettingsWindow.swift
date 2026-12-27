@@ -98,7 +98,10 @@ private struct PlotSettings: View {
 
     var body: some View {
         Form {
-            Section { Toggle("Grid", isOn: $settings.showsPlotGrid) }
+            Section {
+                Toggle("Grid", isOn: $settings.showsPlotGrid)
+                Toggle("Dates in light curves", isOn: $settings.showsDates)
+            }
             Section("Light curves of alerts") {
                 Toggle("Forced photometry", isOn: $settings.showsForced)
                 Toggle("Upper limits", isOn: $settings.showsLimits)

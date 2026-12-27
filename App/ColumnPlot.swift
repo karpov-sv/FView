@@ -50,6 +50,8 @@ final class ColumnPlotModel {
 
     /// The points to look for a period in. Nil unless they are plotted against the time.
     private(set) var curve: LightCurve?
+    /// The times as dates, if it is known what they are counted from.
+    private(set) var dates: DateAxis?
     /// The column with the bands of the rows, by its number in the table. Nil if they are not told apart.
     var bandColumn: Int? { didSet { if bandColumn != oldValue { load() } } }
     let bandColumns: [FITSColumn]
@@ -172,6 +174,7 @@ final class ColumnPlotModel {
                 current = new.current.map { PlotPoint(series: $0.series, index: $0.index) }
                 shownRow = row
                 curve = x.isTimeOfPoints && x.index != y.index ? new.curve(timeUnit: timeUnit, areMagnitudes: y.isMagnitude) : nil
+                dates = curve.flatMap { DateAxis(x, hdu.header, times: $0.times) }
                 typicalRange = new.plot.typicalRange
                 pointCount = zip(new.plot.series, new.parts).filter { $1.kind == .detection }.map(\.0).reduce(0) { $0 + zip($1.x, $1.y).reduce(0) { $0 + ($1.0.isFinite && $1.1.isFinite ? 1 : 0) } }
                 hasNonPositive = (new.plot.series.contains { $0.x.contains { $0 <= 0 } }, new.plot.series.contains { $0.y.contains { $0 <= 0 } })
@@ -207,6 +210,7 @@ final class ColumnPlotModel {
             guard asked == generation else { return }
             hovered = nil
             (plot, rows, bands, curve) = (new.plot, new, new.bands, new.curve)
+            dates = curve != nil ? DateAxis(columns[x], hdu.header, times: xs) : nil
             typicalRange = range
             pointCount = count
             hasNonPositive = nonPositive
@@ -275,12 +279,14 @@ final class ColumnPlotModel {
         if !isOfLists, let point = original(point), let row = rows?.row(series: point.series, index: point.index) { table?.onSelect?(row) }
     }
 
+    private func date(_ time: Double, _ isShown: Bool) -> String { isShown && curve != nil ? dates.map { $0.text(time) + "   " } ?? "" : "" }
+
     private func phase(of time: Double) -> String {
         guard isFolded, let curve, let phase = period.phase(of: time, in: curve) else { return "" }
         return String(format: "   phase %.4f", phase)
     }
 
-    var readout: String {
+    func readout(showsDates: Bool) -> String {
         if let problem { return problem }
         guard let plot, let table else { return "" }
         let hovered = hovered.flatMap(original)
@@ -295,7 +301,7 @@ final class ColumnPlotModel {
             }
             let series = plot.series[hovered.series], i = hovered.index, part = hovered.series < parts.count ? parts[hovered.series] : nil
             let error = series.error.flatMap { $0[i].isFinite ? String(format: " ± %.3g", $0[i]) : nil } ?? ""
-            return row + String(format: "%@ = %.10g   %@ %@ %.8g", columns[x].name, series.x[i], columns[y].name, part?.kind == .limit ? ">" : "=", series.y[i]) + error + phase(of: series.x[i])
+            return row + date(series.x[i], showsDates) + String(format: "%@ = %.10g   %@ %@ %.8g", columns[x].name, series.x[i], columns[y].name, part?.kind == .limit ? ">" : "=", series.y[i]) + error + phase(of: series.x[i])
                 + (part.map { $0.band.isEmpty ? "" : "   " + $0.band } ?? "")
                 + (part?.kind == .forced ? "   forced" : part?.kind == .limit ? "   not detected" : hovered == current ? "   this alert" : "")
         }
@@ -304,7 +310,7 @@ final class ColumnPlotModel {
                 + (isLogarithmicX && hasNonPositive.x || isLogarithmicY && hasNonPositive.y ? "   values not above zero are not shown" : "")
         }
         let series = plot.series[hovered.series], time = series.x[hovered.index]
-        return String(format: curve == nil ? "%@ = %.8g   %@ = %.8g" : "%@ = %.10g   %@ = %.8g", columns[x].name, time, columns[y].name, series.y[hovered.index])
+        return date(time, showsDates) + String(format: curve == nil ? "%@ = %.8g   %@ = %.8g" : "%@ = %.10g   %@ = %.8g", columns[x].name, time, columns[y].name, series.y[hovered.index])
             + phase(of: time) + (series.band.map { "   " + ($0.isEmpty ? "no band" : $0) } ?? "") + "   row \(table.fileRow(row) + 1)"
     }
 }
@@ -351,15 +357,16 @@ struct ColumnPlotPane: View {
                 if model.hasLimits { Toggle("Limits", isOn: $model.showsLimits).toggleStyle(.button).help("Limiting magnitudes where there was no detection, as arrows") }
                 Spacer(minLength: 0)
                 if model.curve != nil { FoldToggle(model: model.period) }
+                if model.curve != nil, model.dates != nil { DatesToggle(viewer: viewer).disabled(model.isFolded) }
                 Toggle("Grid", isOn: $viewer.showsPlotGrid)
                 PlotWindowButton(isDetached: isDetached, action: toggleWindow)
             }
             .controlSize(.small)
             .padding(8)
-            PlotPane(data: model.data, zoom: model.isFolded ? model.period.foldedZoom : model.zoom, isLogarithmic: model.isLogarithmicY, showsGrid: viewer.showsPlotGrid, tool: model.tool,
+            PlotPane(data: model.data.with(viewer.showsDates && !model.isFolded && model.curve != nil ? model.dates : nil), zoom: model.isFolded ? model.period.foldedZoom : model.zoom, isLogarithmic: model.isLogarithmicY, showsGrid: viewer.showsPlotGrid, tool: model.tool,
                      onClick: { model.select($0) }, onHover: { model.hovered = $0 })
             HStack {
-                ColumnReadout(model: model)
+                ColumnReadout(model: model, showsDates: viewer.showsDates)
                 BandLegend(bands: model.bands)
             }
             .padding(.trailing, 8)
@@ -390,9 +397,10 @@ struct ColumnPlotPane: View {
 /// By itself, for moving the pointer not to update the plot.
 private struct ColumnReadout: View {
     let model: ColumnPlotModel
+    let showsDates: Bool
 
     var body: some View {
-        Text(model.readout)
+        Text(model.readout(showsDates: showsDates))
             .textSelection(.enabled)
             .font(.callout.monospacedDigit())
             .lineLimit(1)

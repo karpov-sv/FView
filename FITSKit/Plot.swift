@@ -36,6 +36,8 @@ public struct Plot: Sendable {
     public var timeUnit: String?
     /// The Julian date when the times are 0, if known.
     var timeZero: Double?
+    /// The times as dates, if it is known what they are counted from.
+    public var dates: DateAxis?
     /// Remarks on how the data were understood, shown under the graph.
     public var notes: [String] = []
 
@@ -56,7 +58,7 @@ public struct Plot: Sendable {
         if let shift = timeShift(to: other) {
             var result = self
             for i in series.indices where shift != 0 { result.series[i].x = series[i].x.map { $0 + shift } }
-            (result.timeZero, result.xLabel) = (other.timeZero, other.xLabel)
+            (result.timeZero, result.dates, result.xLabel) = (other.timeZero, other.dates, other.xLabel)
             return result
         }
         guard let unit = wavelengthUnit, let wanted = other.wavelengthUnit else { return xLabel == other.xLabel ? self : nil }
@@ -555,6 +557,7 @@ extension FITSFile {
                             invertedY: flux.isMagnitude)
             plot.isLightCurve = true
             plot.timeUnit = Self.timeUnit(time, hdu.header)
+            plot.dates = DateAxis(time, hdu.header, times: series.flatMap(\.x))
             if plot.timeUnit == "d" { plot.timeZero = Self.timeZero(time.normalizedName, series.flatMap(\.x)) }
             if let all = series.first {
                 let flags = try Self.find(["quality", "sap_quality"], in: scalars).map { try readColumn($0, of: hdu, count: all.y.count) }

@@ -99,7 +99,7 @@ These are recognised by the axes of an image or the names of the columns, and ca
 
 - 1D images with linear or logarithmic wavelengths, IRAF multispec, and tables with wavelengths and fluxes
 - X-ray spectra
-- light curves: tables with times and magnitudes, fluxes or counts. Magnitudes are preferred where there are both, but for those of Kepler and TESS
+- light curves: tables with times and magnitudes, fluxes or counts. Magnitudes are preferred where there are both, but for those of Kepler and TESS. **Dates** shows the times as dates of the calendar, if it is known what they are counted from
 
 Spectra have markers of common lines, shifted by a velocity or a redshift, and of the absorption bands of the atmosphere.
 

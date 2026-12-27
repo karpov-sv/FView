@@ -83,6 +83,8 @@ final class ViewerModel: Identifiable {
     }
     /// Of the plots.
     var showsPlotGrid = AppSettings.shared.showsPlotGrid
+    /// Whether the times of light curves are shown as dates, where it is known what they are counted from.
+    var showsDates = AppSettings.shared.showsDates
     /// Off to measure in circles without the plot, until the circle is removed.
     private(set) var showsCirclePlot = true
     /// Which plot of an image is seen when it has both.

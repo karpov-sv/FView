@@ -206,6 +206,20 @@ struct BandLegend: View {
     }
 }
 
+struct DatesToggle: View {
+    @Bindable var viewer: ViewerModel
+
+    var body: some View { Toggle("Dates", isOn: $viewer.showsDates).help("Show the times as dates") }
+}
+
+extension PlotData {
+    func with(_ dates: DateAxis?) -> PlotData {
+        var data = self
+        data.dates = dates
+        return data
+    }
+}
+
 struct FoldToggle: View {
     @Bindable var model: PeriodModel
 

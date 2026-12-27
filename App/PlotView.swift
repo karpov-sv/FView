@@ -64,6 +64,8 @@ struct PlotData {
     /// The same for the horizontal axis, and whether it is logarithmic.
     var isFlippedX = false
     var isLogarithmicX = false
+    /// To have dates at the ticks of the horizontal axis instead of the values.
+    var dates: DateAxis?
     /// Whether to colour the points of the first series by their density, once there are too many to tell apart.
     var showsDensity = false
     var pointSize: CGFloat = 3
@@ -821,7 +823,8 @@ final class PlotView: NSView {
         let attributes: [NSAttributedString.Key: Any] = [.font: Self.font, .foregroundColor: NSColor.secondaryLabelColor]
         context.setLineWidth(0.5)
         context.setStrokeColor(NSColor.labelColor.withAlphaComponent(showsGrid ? 0.12 : 0.5).cgColor)
-        for tick in xAxis.ticks(count: max(2, Int(area.width / 90))) {
+        let count = max(2, Int(area.width / 90)), dates = data.isLogarithmicX ? nil : data.dates?.ticks(xAxis.range, count: count)
+        for tick in dates?.ticks ?? xAxis.ticks(count: count) {
             let x = area.minX + across(tick.value) * area.width
             context.strokeLineSegments(between: [CGPoint(x: x, y: area.minY), CGPoint(x: x, y: showsGrid ? area.maxY : area.minY + 5)])
             let size = (tick.label as NSString).size(withAttributes: attributes)
@@ -840,7 +843,7 @@ final class PlotView: NSView {
         func title(_ text: String, _ axis: PlotAxis) -> NSAttributedString {
             NSAttributedString(string: axis.exponent == 0 ? text : "\(text) × 1e\(axis.exponent)", attributes: attributes)
         }
-        let x = title(data.xLabel, xAxis), y = title(data.yLabel, yAxis)
+        let x = dates.map { NSAttributedString(string: "\($0.day ?? "Date") (\(data.xLabel))", attributes: attributes) } ?? title(data.xLabel, xAxis), y = title(data.yLabel, yAxis)
         x.draw(at: CGPoint(x: area.midX - x.size().width / 2, y: 2))
         context.saveGState()
         context.translateBy(x: 4, y: area.midY - y.size().width / 2)

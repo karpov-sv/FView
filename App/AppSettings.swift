@@ -87,6 +87,9 @@ final class AppSettings {
         didSet { defaults.set(showsPlotGrid, forKey: "defaultPlotGrid") }
     }
     /// What is added to the light curves of alerts.
+    var showsDates: Bool {
+        didSet { defaults.set(showsDates, forKey: "defaultDates") }
+    }
     var showsForced: Bool {
         didSet { defaults.set(showsForced, forKey: "defaultForced") }
     }
@@ -139,6 +142,7 @@ final class AppSettings {
         let interval = defaults.double(forKey: "defaultBlinkInterval")
         blinkInterval = ViewerModel.blinkIntervals.contains(interval) ? interval : 0.5
         showsPlotGrid = flag("defaultPlotGrid", true)
+        showsDates = flag("defaultDates", false)
         showsForced = flag("defaultForced", true)
         showsLimits = flag("defaultLimits", true)
         overplots = flag("defaultOverplot")
