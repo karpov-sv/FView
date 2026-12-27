@@ -69,7 +69,7 @@ These are recognised by the axes of an image or the names of the columns, and ca
 - X-ray spectra
 - light curves
 
-Spectra have markers of common lines, shifted by a velocity or a redshift, and fits of a line by a Gaussian or a Lorentzian: position, width, flux and equivalent width, with their errors. They are in the inspector too, with the height and the continuum, to be copied all at once. The line is identified as the closest one marked, or by hand, which gives its redshift and velocity; **Shift Marks** moves all the markers by it.
+Spectra have markers of common lines, shifted by a velocity or a redshift, and fits of a line by a Gaussian or a Lorentzian: position, width, flux and equivalent width, with their errors. They are in the inspector too, with the height and the continuum, to be copied all at once. Lines fitted one after another are kept in a list there, with their mean velocity, and **Table** makes them a table, to be saved as any other; fitting the same line again replaces it. The line is identified as the closest one marked, or by hand, which gives its redshift and velocity; **Shift Marks** moves all the markers by it.
 
 ## Tables
 
@@ -95,7 +95,7 @@ Any plot can be moved to a window of its own.
 
 **FView → Settings…** (⌘,) has what images and plots are first shown with: cuts, stretch and colours, the coordinate grid, the arrows and the panner, how fast to blink, the grid of plots, forced photometry and upper limits, and how spectra and profiles are plotted together. It also has a list of your own spectral lines, and whether to open files in the same window and to reopen the last windows when starting.
 
-What is changed in a window later is for that window only, and cuts, colours, logarithmic scales, and the sizes of lines and circles for that HDU only, for as long as its file is open. So are the plots, the filter and the order of a table, the line or the circle over an image, and the line fitted in a spectrum: they are there when coming back to it. The size of the window and its panes are remembered for the next one.
+What is changed in a window later is for that window only, and cuts, colours, logarithmic scales, and the sizes of lines and circles for that HDU only, for as long as its file is open. So are the plots, the filter and the order of a table, the line or the circle over an image, and the lines fitted in a spectrum: they are there when coming back to it. The size of the window and its panes are remembered for the next one.
 
 ## Limitations
 

@@ -1,7 +1,7 @@
 import Foundation
 
 /// A spectral line, in emission or in absorption, over a sloping continuum.
-public struct LineFit: Sendable {
+public struct LineFit: Sendable, Equatable {
     public enum Shape: String, CaseIterable, Sendable {
         case gaussian, lorentzian
 
@@ -30,7 +30,7 @@ public struct LineFit: Sendable {
         }
     }
 
-    public struct Value: Sendable {
+    public struct Value: Sendable, Equatable {
         public let value, error: Double
 
         public init(value: Double, error: Double) { (self.value, self.error) = (value, error) }

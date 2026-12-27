@@ -179,14 +179,24 @@ extension ViewerModel {
         // The image may be closed by now
         guard let source = files.first(where: { $0.reader === image.reader }) else { return nil }
         let images = source.hdus.filter(\.isImage).count, name = (source.name as NSString).deletingPathExtension + (images > 1 ? " \(source.name(of: image.hdu))" : "") + " " + made.kind.rawValue
-        let old = image.options.tables[made.kind]?.file.flatMap(Document.of), window = old?.window ?? DocumentWindowController.all.first { $0.viewer === self }
+        return replace(image.options.tables[made.kind]?.file, name: name, by: { try made.table(name: name) }) { file in
+            image.options.tables[made.kind] = MadeFile(file: file, made: made)
+            if marks { self.mark(made, in: file, of: image) }
+        }
+    }
+
+    /// Puts a table that was made among the files, instead of the one before if it is still open, without going to it.
+    @discardableResult
+    func replace(_ before: OpenFile?, name: String, by make: () throws -> FITSFile, ready: (OpenFile) -> Void) -> OpenFile? {
+        let old = before.flatMap(Document.of), window = old?.window ?? DocumentWindowController.all.first { $0.viewer === self }
         do {
-            let table = try made.table(name: name), isShown = old != nil && old?.viewer?.current === old?.file
+            let table = try make(), isShown = old != nil && old?.viewer?.current === old?.file
             var result: OpenFile?
-            Document.show(table, name: name, in: window, staysBehind: true) { file in
-                image.options.tables[made.kind] = MadeFile(file: file, made: made)
-                result = file
-                if marks { self.mark(made, in: file, of: image) }
+            withoutActuallyEscaping(ready) { ready in
+                Document.show(table, name: name, in: window, staysBehind: true) { file in
+                    result = file
+                    ready(file)
+                }
             }
             if isShown, let result { window?.viewer.select(result) }
             old?.leave()

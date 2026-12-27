@@ -465,7 +465,7 @@ struct InspectorView: View {
                     OverviewView(model: model)
                     Divider()
                     if let spectrum = model.spectrum, spectrum.hasFit, !model.showsData {
-                        LineFitView(model: spectrum)
+                        LineFitView(viewer: model, model: spectrum)
                         Divider()
                     }
                     if let image = model.image {
@@ -550,20 +550,24 @@ struct MeasuredRow {
 }
 
 /// A section of the inspector with what was measured, which can be copied.
-struct MeasuredSection<Controls: View>: View {
+struct MeasuredSection<Top: View, Controls: View>: View {
     let title: String
     let rows: [MeasuredRow]
+    /// Of the rows, unless there is more to copy.
+    let copied: String
     @AppStorage var isExpanded: Bool
-    @ViewBuilder let controls: Controls
+    let top: Top
+    let controls: Controls
 
-    init(title: String, rows: [MeasuredRow], isExpanded: AppStorage<Bool>, @ViewBuilder controls: () -> Controls) {
-        (self.title, self.rows, self.controls) = (title, rows, controls())
+    init(title: String, rows: [MeasuredRow], copied: String? = nil, isExpanded: AppStorage<Bool>, @ViewBuilder top: () -> Top = { EmptyView() }, @ViewBuilder controls: () -> Controls) {
+        (self.title, self.rows, self.copied, self.top, self.controls) = (title, rows, copied ?? MeasuredRow.text(rows), top(), controls())
         _isExpanded = isExpanded
     }
 
     var body: some View {
         DisclosureGroup(isExpanded: $isExpanded) {
             VStack(alignment: .leading, spacing: 6) {
+                top
                 Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 8, verticalSpacing: 3) {
                     ForEach(rows, id: \.title) { InspectorValue(title: $0.title, value: $0.value).help($0.help) }
                 }
@@ -577,7 +581,7 @@ struct MeasuredSection<Controls: View>: View {
                 Spacer()
                 Button {
                     NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(MeasuredRow.text(rows), forType: .string)
+                    NSPasteboard.general.setString(copied, forType: .string)
                 } label: { Image(systemName: "doc.on.doc") }
                     .buttonStyle(.borderless)
                     .help("Copy all of it")

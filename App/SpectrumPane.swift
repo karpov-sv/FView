@@ -2,6 +2,18 @@ import FITSKit
 import Observation
 import SwiftUI
 
+/// A line fitted, or where there was none to fit.
+struct FittedLine: Identifiable {
+    let id = UUID()
+    /// Number of its series in the plot.
+    let series: Int
+    let range: ClosedRange<Double>
+    var shape: LineFit.Shape
+    /// What it is, if told by hand. Otherwise it is the closest of those marked.
+    var identified: SpectralLines.Line?
+    var fit: LineFit?
+}
+
 /// A spectrum or a light curve, and what is marked on it.
 @MainActor @Observable
 final class SpectrumModel {
@@ -22,15 +34,29 @@ final class SpectrumModel {
     var hovered: PlotPoint?
     let marks: LineMarks
     let options: HDUOptions
-    /// Of the line to fit, with the number of its series.
-    private var fitted: (series: Int, range: ClosedRange<Double>)? {
-        didSet { options.fitted = fitted }
+    /// The lines fitted, in the order of their positions.
+    private(set) var lines: [FittedLine] {
+        didSet { options.fittedLines = lines }
     }
-    private(set) var fit: LineFit?
-    var shape = LineFit.Shape.gaussian {
-        didSet {
-            options.lineShape = shape
-            refit()
+    private(set) var selectedLine: UUID? {
+        didSet { options.selectedLine = selectedLine }
+    }
+    private var nextShape: LineFit.Shape {
+        didSet { options.lineShape = nextShape }
+    }
+    private var selectedIndex: Int? { lines.firstIndex { $0.id == selectedLine } }
+    private var selected: FittedLine? { selectedIndex.map { lines[$0] } }
+    var fit: LineFit? { selected?.fit }
+
+    /// Of the line selected, and of the next one.
+    var shape: LineFit.Shape {
+        get { selected?.shape ?? nextShape }
+        set {
+            nextShape = newValue
+            guard let i = selectedIndex else { return }
+            var line = lines[i]
+            (line.shape, line.fit) = (newValue, fitted(line.series, line.range, newValue))
+            lines[i] = line
         }
     }
 
@@ -39,29 +65,43 @@ final class SpectrumModel {
         self.options = options
         self.marks = marks
         // It may have been shown before
-        let known = (options.fitted, options.lineShape, options.identified)
-        (fitted, shape, identified) = known
-        refit()
+        (lines, selectedLine, nextShape) = (options.fittedLines, options.selectedLine, options.lineShape)
     }
 
-    /// What the line fitted is, if told by hand. Otherwise it is the closest of those marked.
+    /// What the selected line is, if told by hand.
     var identified: SpectralLines.Line? {
-        didSet { options.identified = identified }
+        get { selected?.identified }
+        set { if let i = selectedIndex { lines[i].identified = newValue } }
     }
 
-    var closest: SpectralLines.Line? {
-        guard let fit, let unit = plot.wavelengthUnit else { return nil }
+    var closest: SpectralLines.Line? { selected.flatMap(closest) }
+
+    private func closest(to line: FittedLine) -> SpectralLines.Line? {
+        guard let fit = line.fit, let unit = plot.wavelengthUnit else { return nil }
         return marks.closest(to: fit.center.value, in: fit.range, unit: unit, isVacuum: plot.isVacuum)
     }
 
     /// With the redshift that it has.
-    var identity: (line: SpectralLines.Line, redshift: LineFit.Value)? {
-        guard let fit, let unit = plot.wavelengthUnit, let line = identified ?? closest else { return nil }
+    var identity: (line: SpectralLines.Line, redshift: LineFit.Value)? { selected.flatMap(identity) }
+
+    func identity(of fitted: FittedLine) -> (line: SpectralLines.Line, redshift: LineFit.Value)? {
+        guard let fit = fitted.fit, let unit = plot.wavelengthUnit, let line = fitted.identified ?? closest(to: fitted) else { return nil }
         return line.redshift(at: fit.center, unit: unit, isVacuum: plot.isVacuum).map { (line, $0) }
     }
 
+    /// All of them, to be copied or made into a table.
+    var measured: FittedLines {
+        FittedLines(items: lines.compactMap { line in
+            let identity = identity(of: line)
+            return line.fit.map { .init(fit: $0, line: identity?.line, redshift: identity?.redshift, series: line.series) }
+        }, unit: plot.wavelengthUnit, isVacuum: plot.isVacuum, isSpectrum: plot.style == .line)
+    }
+
+    /// Of the lines in the same spectrum as the selected one.
+    var mean: (redshift: LineFit.Value, count: Int)? { selected.flatMap { measured.redshift(series: $0.series) }.map { ($0.mean, $0.count) } }
+
     /// In km/s, as that of the marks.
-    private static func velocity(_ redshift: LineFit.Value) -> LineFit.Value { LineFit.Value(value: redshift.value * LineMarks.lightSpeed, error: redshift.error * LineMarks.lightSpeed) }
+    static func velocity(_ redshift: LineFit.Value) -> LineFit.Value { LineFit.Value(value: redshift.value * LineMarks.lightSpeed, error: redshift.error * LineMarks.lightSpeed) }
 
     /// Nil for the spectrum to be alone.
     func show(_ new: Overplot?) {
@@ -162,29 +202,46 @@ final class SpectrumModel {
         // Of several spectra it is the one under the pointer, if it is there at all
         let series = hovered.map(\.series).flatMap { $0 < plot.series.count && count($0) > 0 ? $0 : nil }
             ?? plot.series.indices.max { count($0) < count($1) }
-        fitted = series.map { ($0, range) }
-        // It is another line
-        identified = nil
-        refit()
+        guard let series else { return }
+        var new = FittedLine(series: series, range: range, shape: shape)
+        new.fit = fitted(series, range, new.shape)
+        var others = lines.filter { $0.fit != nil }
+        // The same line once more is instead of the one before, and is what that was
+        if let fit = new.fit, let i = others.firstIndex(where: { $0.series == series && Self.isSame($0.fit, fit) }) { new.identified = others.remove(at: i).identified }
+        func place(_ line: FittedLine) -> Double { line.fit?.center.value ?? line.range.lowerBound }
+        lines = (others + [new]).sorted { place($0) < place($1) }
+        selectedLine = new.id
     }
 
+    private static func isSame(_ a: LineFit?, _ b: LineFit) -> Bool { a.map { abs($0.center.value - b.center.value) < min($0.fwhm.value, b.fwhm.value) / 2 } ?? false }
+
+    private func fitted(_ series: Int, _ range: ClosedRange<Double>, _ shape: LineFit.Shape) -> LineFit? {
+        let series = plot.series[series]
+        return LineFit(x: series.x, y: series.y, error: series.error, range: range, shape: shape)
+    }
+
+    func select(_ line: FittedLine) {
+        // Where nothing was found is of no use any more
+        lines.removeAll { $0.fit == nil && $0.id != line.id }
+        selectedLine = line.id
+    }
+
+    /// Removes the selected one, and goes to that next to it.
     func removeFit() {
-        fitted = nil
-        identified = nil
-        fit = nil
+        guard let i = selectedIndex else { return }
+        lines.remove(at: i)
+        selectedLine = lines.isEmpty ? nil : lines[min(i, lines.count - 1)].id
     }
 
-    private func refit() {
-        fit = fitted.flatMap { series, range in
-            let series = plot.series[series]
-            return LineFit(x: series.x, y: series.y, error: series.error, range: range, shape: shape)
-        }
+    func removeAllFits() {
+        lines = []
+        selectedLine = nil
     }
 
-    var hasFit: Bool { fitted != nil }
+    var hasFit: Bool { !lines.isEmpty }
 
     var fitDescription: String {
-        guard fitted != nil else { return "Drag over a line to fit it" }
+        guard selected != nil else { return "Drag over a line to fit it" }
         guard let fit else { return "No line found there" }
         let unit = plot.wavelengthUnit
         var parts = [Self.text(fit.center, unit), "FWHM " + Self.text(fit.fwhm, unit)]
@@ -195,7 +252,7 @@ final class SpectrumModel {
         return parts.joined(separator: "   ")
     }
 
-    private static func text(_ value: LineFit.Value, _ unit: String? = nil) -> String {
+    static func text(_ value: LineFit.Value, _ unit: String? = nil) -> String {
         // Two digits of the uncertainty
         let digits = value.error > 0 ? Int(floor(log10(value.error))) - 1 : -6
         let isPlain = (-8...0).contains(digits) && abs(value.value) < 1e7
@@ -207,7 +264,7 @@ final class SpectrumModel {
 
     /// The same in the inspector, with what there is no place for over the plot.
     var fitRows: [MeasuredRow] {
-        guard let fitted else { return [] }
+        guard let fitted = selected else { return [] }
         let unit = plot.wavelengthUnit
         func text(_ x: Double) -> String { String(format: "%.7g", x) }
         let range = MeasuredRow(title: "Range", value: "\(text(fitted.range.lowerBound)) – \(text(fitted.range.upperBound))" + (unit.map { " " + $0 } ?? ""), help: "As selected to fit in")
@@ -238,20 +295,31 @@ final class SpectrumModel {
     /// How the spectra are moved apart.
     func shifts(isLogarithmic: Bool) -> [HDUReference: String] { composition(isLogarithmic: isLogarithmic).shifts }
 
+    private static func points(of fit: LineFit) -> [Double] {
+        let low = fit.range.lowerBound, high = fit.range.upperBound
+        // The line itself may take a small part of the range
+        let coarse = (0...300).map { (i: Int) -> Double in low + (high - low) * Double(i) / 300 }
+        let fine = (-100...100).map { (i: Int) -> Double in fit.center.value + fit.fwhm.value * Double(i) / 40 }
+        return (coarse + fine).filter(fit.range.contains).sorted()
+    }
+
     func markedData(isLogarithmic: Bool) -> PlotData {
         let composition = composition(isLogarithmic: isLogarithmic)
         var data = composition.data
         if let fit {
             let low = fit.range.lowerBound, high = fit.range.upperBound
-            // The line itself may take a small part of the range
-            let coarse = (0...300).map { (i: Int) -> Double in low + (high - low) * Double(i) / 300 }
-            let fine = (-100...100).map { (i: Int) -> Double in fit.center.value + fit.fwhm.value * Double(i) / 40 }
-            let xs = (coarse + fine).filter(fit.range.contains).sorted()
+            let xs = Self.points(of: fit)
             let change = composition.change, first = data.series.count
             data.series.append(.init(x: xs, y: xs.map { fit.value(at: $0) * change.scale + change.shift }, isReadable: false))
             data.series.append(.init(x: [low, high], y: [low, high].map { fit.continuum(at: $0) * change.scale + change.shift }, isReadable: false))
             // Not to be taken for one of the others
             if !composition.added.isEmpty { (data.series[first].colour, data.series[first + 1].colour) = (.labelColor, .secondaryLabelColor) }
+        }
+        // After it, for the colours of the selected one to be the same with them and without
+        for line in lines where line.id != selectedLine {
+            guard let fit = line.fit else { continue }
+            let xs = Self.points(of: fit), change = composition.change
+            data.series.append(.init(x: xs, y: xs.map { fit.value(at: $0) * change.scale + change.shift }, colour: .secondaryLabelColor, isReadable: false))
         }
         if let unit = plot.wavelengthUnit { data.markers = marks.markers(unit: unit, isVacuum: plot.isVacuum) }
         return data
@@ -324,6 +392,7 @@ struct SpectrumPane: View {
             Divider()
             SpectrumReadout(model: model)
         }
+        .onChange(of: model.measured) { viewer.updateLinesTable(of: model) }
     }
 }
 
@@ -363,18 +432,81 @@ private struct FitControls: View {
             if model.hasFit {
                 Button { model.removeFit() } label: { Image(systemName: "xmark") }
                     .buttonStyle(.borderless)
-                    .help("Remove the fit")
+                    .help(model.lines.count > 1 ? "Remove the line selected" : "Remove the fit")
             }
         }
     }
 }
 
-/// The line fitted, in the inspector.
+extension ViewerModel {
+    /// Goes to the table of the lines fitted in the spectrum shown, which is made if there is none.
+    func showLinesTable(of model: SpectrumModel) {
+        if let file = model.options.linesTable, let document = Document.of(file) { return document.showWindows() }
+        if let file = makeLinesTable(of: model) { select(file) }
+    }
+
+    /// Keeps it the same as the lines are, if it is open.
+    func updateLinesTable(of model: SpectrumModel) {
+        guard let document = model.options.linesTable.flatMap(Document.of) else { return }
+        if model.measured.items.isEmpty { document.leave() } else { makeLinesTable(of: model) }
+    }
+
+    @discardableResult
+    private func makeLinesTable(of model: SpectrumModel) -> OpenFile? {
+        guard spectrum === model, let hdu = selected else { return nil }
+        let measured = model.measured, isOne = current.hdus.filter(\.hasData).count < 2
+        let name = (current.name as NSString).deletingPathExtension + (isOne ? "" : " \(current.name(of: hdu))") + " lines"
+        return replace(model.options.linesTable, name: name, by: { try measured.table(name: name) }) { model.options.linesTable = $0 }
+    }
+}
+
+/// The lines fitted, to choose one of them, and their mean velocity.
+private struct FittedLineList: View {
+    let model: SpectrumModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(model.lines) { line in
+                let identity = model.identity(of: line), isSelected = line.id == model.selectedLine
+                Button { model.select(line) } label: {
+                    HStack(spacing: 6) {
+                        Text(identity?.line.label ?? "–").frame(width: 52, alignment: .leading)
+                        Text(line.fit.map { SpectrumModel.text($0.center) } ?? "no line found")
+                        Spacer(minLength: 0)
+                        if let identity { Text(SpectrumModel.text(SpectrumModel.velocity(identity.redshift))).foregroundStyle(isSelected ? .primary : .secondary) }
+                    }
+                    .lineLimit(1)
+                    .font(.caption.monospacedDigit())
+                    .padding(.horizontal, 4)
+                    .padding(.vertical, 2)
+                    .background(isSelected ? Color.accentColor.opacity(0.25) : .clear, in: RoundedRectangle(cornerRadius: 4))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+            }
+        }
+        .help("The lines fitted: what they are, their centres, and velocities in km/s. Click one to see the rest of it")
+        if let mean = model.mean {
+            Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 8, verticalSpacing: 3) {
+                InspectorValue(title: "Mean, km/s", value: SpectrumModel.text(SpectrumModel.velocity(mean.redshift)))
+                InspectorValue(title: "Mean redshift", value: SpectrumModel.text(mean.redshift))
+            }
+            .inspectorValues()
+            .help("Of the \(mean.count) lines identified in this spectrum, but for those of the sky, weighted by their errors. If they differ by more than these, the error is larger accordingly")
+        }
+        Divider()
+    }
+}
+
+/// The lines fitted, in the inspector.
 struct LineFitView: View {
+    let viewer: ViewerModel
     @Bindable var model: SpectrumModel
 
     var body: some View {
-        MeasuredSection(title: "Line Fit", rows: model.fitRows, isExpanded: AppStorage(wrappedValue: true, "showsLineFit")) {
+        MeasuredSection(title: model.lines.count > 1 ? "Line Fits" : "Line Fit", rows: model.fitRows, copied: model.lines.count > 1 ? model.measured.text : nil,
+                        isExpanded: AppStorage(wrappedValue: true, "showsLineFit"), top: { if model.lines.count > 1 { FittedLineList(model: model) } }) {
             if model.fit != nil, model.hasLines { InspectorRow("Identify as") { lines } }
             HStack {
                 if model.fit != nil, model.hasLines {
@@ -383,8 +515,11 @@ struct LineFitView: View {
                         .disabled(identity.map { $0.line.isSky || $0.redshift.value == model.marks.redshift } ?? true)
                         .help("Move all the lines marked by the redshift of this one")
                 }
+                Button("Table") { viewer.showLinesTable(of: model) }.disabled(model.measured.items.isEmpty)
+                    .help("Show all the lines fitted as a table, which can be saved. It follows them while it is open")
                 Spacer()
-                Button("Clear") { model.removeFit() }.help("Remove the fit")
+                Button("Clear") { model.removeFit() }.help(model.lines.count > 1 ? "Remove the line selected" : "Remove the fit")
+                if model.lines.count > 1 { Button("Clear All") { model.removeAllFits() }.help("Remove all the lines fitted") }
             }
         }
     }

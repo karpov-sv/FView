@@ -132,6 +132,7 @@
 		CDB5C3B36C1AE21A9AF191FB /* pliocomp.c in Sources */ = {isa = PBXBuildFile; fileRef = 8CE8F117EE9924C929655AB8 /* pliocomp.c */; };
 		CE2F0AB3B847BC2FE43B8316 /* Catalogue.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD1AC68BA7B749709364FE88 /* Catalogue.swift */; };
 		CECBEAB8BA54CFCA41D33B5E /* convolve.c in Sources */ = {isa = PBXBuildFile; fileRef = C5CE287B43C3287CF838D60D /* convolve.c */; };
+		CF641F71AC8BCC42AFEAEF67 /* FittedLines.swift in Sources */ = {isa = PBXBuildFile; fileRef = 489A8537A637E3C9E23B210B /* FittedLines.swift */; };
 		CF908D8155256387B6B8538D /* Overplot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 320640A0FC981A5CF71BAF53 /* Overplot.swift */; };
 		D0FA335FFFA582CDD6356491 /* OnlineImages.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B7E240371794BE1E9EB1F07 /* OnlineImages.swift */; };
 		D193B491000B9760E0DD61BC /* OnlineData.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6D60C40EFECE164843E6AAB /* OnlineData.swift */; };
@@ -255,6 +256,7 @@
 		44CD5540EA9EBE62471D5755 /* deblend.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = deblend.c; sourceTree = "<group>"; };
 		44E9A0277BAAADC403F357B6 /* scalnull.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = scalnull.c; sourceTree = "<group>"; };
 		455C728B8FF309AA68493BE9 /* libFITSKit.a */ = {isa = PBXFileReference; explicitFileType = archive.ar; includeInIndex = 0; path = libFITSKit.a; sourceTree = BUILT_PRODUCTS_DIR; };
+		489A8537A637E3C9E23B210B /* FittedLines.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FittedLines.swift; sourceTree = "<group>"; };
 		4D82DF6B688BD0AD2D8F21ED /* getcoluj.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = getcoluj.c; sourceTree = "<group>"; };
 		4DB1590ED3CE4CD2B8EB1DCD /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
 		5043712D3295C8BCAD01BFE4 /* ImageRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImageRenderer.swift; sourceTree = "<group>"; };
@@ -431,6 +433,7 @@
 				44C80C374DCF7CC3EC54EED5 /* ExportImage.swift */,
 				A2DD126ADB4E1A13D167A112 /* FITSFile.swift */,
 				BA87779F4B898C80268D650C /* FITSHeader.swift */,
+				489A8537A637E3C9E23B210B /* FittedLines.swift */,
 				F91687BA9817DF2CDCD1A867 /* Folder.swift */,
 				78F621A5987153A5FE783379 /* HDUGroups.swift */,
 				5F75A233614917A2F4F7975D /* HeaderSyntax.swift */,
@@ -979,6 +982,7 @@
 				6A73D3CE8512774791773C9C /* ExportImage.swift in Sources */,
 				D6E9F6FD95E00E052E2459A4 /* FITSFile.swift in Sources */,
 				BA1C36A4BA85FE5DDDECCE3D /* FITSHeader.swift in Sources */,
+				CF641F71AC8BCC42AFEAEF67 /* FittedLines.swift in Sources */,
 				ED9C15401C46D76CA1B700B7 /* Folder.swift in Sources */,
 				B4BF7860A6AEC88B84A07DA0 /* HDUGroups.swift in Sources */,
 				C67127158706AED6C3CC4FEA /* HeaderSyntax.swift in Sources */,

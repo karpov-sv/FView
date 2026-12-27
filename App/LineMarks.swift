@@ -7,7 +7,7 @@ import SwiftUI
 final class LineMarks {
     enum Shift: String, CaseIterable { case velocity, redshift }
 
-    static let lightSpeed = 299_792.458
+    static let lightSpeed = SpectralLines.lightSpeed
 
     /// Names of the groups shown.
     var lines: Set<String> = []

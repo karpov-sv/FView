@@ -1697,6 +1697,40 @@ final class Tests: XCTestCase {
         }
     }
 
+    func testFittedLines() throws {
+        let groups = SpectralLines.all, z = 0.01, x = (0..<4000).map { 4800 + Double($0) * 0.5 }
+        func line(_ group: String, _ label: String) throws -> SpectralLines.Line { try XCTUnwrap(groups.first { $0.name == group }?.all.last { $0.label == label }) }
+        let known = [try line("H", "Hβ"), try line("Nebular", "[O III]"), try line("H", "Hα")]
+        func item(_ line: SpectralLines.Line, at center: Double, series: Int = 0, isKnown: Bool = true) throws -> FittedLines.Item {
+            let y = spectrum(x, .gaussian, height: 3, center: center, fwhm: 9, noise: 0.05) { _ in 2 }
+            let fit = try XCTUnwrap(LineFit(x: x, y: y, error: nil, range: center - 60...center + 60, shape: .gaussian))
+            return .init(fit: fit, line: isKnown ? line : nil, redshift: isKnown ? line.redshift(at: fit.center, unit: "Å", isVacuum: false) : nil, series: series)
+        }
+        func place(_ line: SpectralLines.Line) throws -> Double { SpectralLines.air(try XCTUnwrap(line.position(unit: "Å", isVacuum: true)) * (1 + z)) }
+        // Neither those of the sky, nor of another spectrum, nor unknown ones are in the mean
+        let items = try known.map { try item($0, at: place($0)) } + [item(line("Sky", "O I"), at: 6363.78), item(known[0], at: 5000, series: 1), item(known[0], at: 5300, isKnown: false)]
+        let lines = FittedLines(items: items, unit: "Å", isVacuum: false, isSpectrum: true), mean = try XCTUnwrap(lines.redshift(series: 0))
+        XCTAssertEqual(mean.count, 3)
+        XCTAssertLessThan(abs(mean.mean.value - z), 4 * mean.mean.error)
+        XCTAssertNil(lines.redshift(series: 1))
+        // Equal weights, and then values that differ by more than their errors
+        let even = try XCTUnwrap(LineFit.Value.mean([.init(value: 1, error: 1), .init(value: 2, error: 1)])), far = try XCTUnwrap(LineFit.Value.mean([.init(value: 0, error: 1), .init(value: 10, error: 1)]))
+        XCTAssertEqual(even.value, 1.5); XCTAssertEqual(even.error, 0.5.squareRoot(), accuracy: 1e-12)
+        XCTAssertEqual(far.value, 5); XCTAssertEqual(far.error, 5, accuracy: 1e-12)
+
+        let table = try lines.table(name: "lines"), hdu = try XCTUnwrap(table.hdus.last)
+        // Not to be taken for a spectrum, having a flux
+        XCTAssertNil(table.graphKind(of: hdu)); XCTAssertNil(table.plot(for: hdu))
+        guard case .table(let rows, let columns) = hdu.content else { return XCTFail() }
+        XCTAssertEqual(rows, 6); XCTAssertEqual(columns.count, 24)
+        let text = lines.text.components(separatedBy: "\n").map { $0.components(separatedBy: "\t") }
+        XCTAssertEqual(text.count, 7); XCTAssertEqual(Set(text.map(\.count)), [24])
+        XCTAssertEqual(text[1][0], "Hβ"); XCTAssertEqual(text[6][0], ""); XCTAssertEqual(text[6][1], "")
+        // A light curve has none of what is for wavelengths
+        let curve = try FittedLines(items: [items[5]], unit: nil, isVacuum: false, isSpectrum: false).table(name: "peaks")
+        XCTAssertNil(curve.plot(for: try XCTUnwrap(curve.hdus.last)))
+    }
+
     func testLineFitUsesErrorsAndRange() throws {
         let x = (0..<400).map(Double.init)
         var y = spectrum(x, .gaussian, height: 3, center: 150, fwhm: 12, noise: 0.03) { _ in 1 }

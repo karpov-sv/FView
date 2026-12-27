@@ -15,6 +15,9 @@ public struct SpectralLines: Sendable {
     /// Those of the sky do not move with the object.
     public var isSky: Bool { name == "Sky" }
 
+    /// In km/s.
+    public static let lightSpeed = 299_792.458
+
     /// Units of wavelength, for one Angstrom.
     static let units = ["Å": 1, "nm": 0.1, "µm": 1e-4, "m": 1e-10]
 
