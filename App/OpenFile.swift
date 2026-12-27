@@ -38,6 +38,8 @@ final class HDUOptions {
     @ObservationIgnored var fittedLines: [FittedLine] = []
     @ObservationIgnored var selectedLine: UUID?
     @ObservationIgnored var lineModel = LineFit.Model()
+    /// Whether their velocities are corrected for the motion of the Earth.
+    var correctsMotion = false
     /// The table of them, if it was made.
     @ObservationIgnored weak var linesTable: OpenFile?
     /// Of the next line and of the next circle: the last ones used.

@@ -18,11 +18,13 @@ public struct FittedLines: Sendable, Equatable {
     /// Of wavelength. Nil if it is not known, or for light curves.
     let unit: String?
     let isVacuum: Bool
+    /// Of the Earth, in km/s, if the redshifts have it added.
+    let motion: Double?
     /// Otherwise it is a light curve, where there is no equivalent width.
     let isSpectrum: Bool
 
-    public init(items: [Item], unit: String?, isVacuum: Bool, isSpectrum: Bool) {
-        (self.items, self.unit, self.isVacuum, self.isSpectrum) = (items, unit, isVacuum, isSpectrum)
+    public init(items: [Item], unit: String?, isVacuum: Bool, isSpectrum: Bool, motion: Double? = nil) {
+        (self.items, self.unit, self.isVacuum, self.isSpectrum, self.motion) = (items, unit, isVacuum, isSpectrum, motion)
     }
 
     /// The mean redshift of the lines of a spectrum that move with the object, weighted by their errors. Nil for less than two of them.
@@ -48,6 +50,9 @@ public struct FittedLines: Sendable, Equatable {
             let vacuum = isVacuum
             columns.insert(Column(name: "REST", comment: "Of the line at rest", unit: unit) { $0.line?.position(unit: unit, isVacuum: vacuum) ?? .nan }, at: 0)
             columns += pair("REDSHIFT", nil, "From the wavelengths in vacuum", \.redshift) + pair("VELOCITY", "km/s", "REDSHIFT times the speed of light") { scaled($0.redshift, speed) }
+            if let motion {
+                columns.append(Column(name: "BARYCORR", comment: "Motion of the Earth, added to VELOCITY and REDSHIFT", unit: "km/s") { $0.redshift == nil || $0.line?.isSky != false ? .nan : motion })
+            }
         }
         columns += pair("FWHM", unit, "Full width at half maximum", \.fit.fwhm)
         if unit != nil { columns += pair("FWHM_VEL", "km/s", "FWHM as a difference of velocities") { scaled($0.fit.fwhm, speed / $0.fit.center.value) } }

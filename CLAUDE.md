@@ -71,6 +71,8 @@ Spectra and light curves are grouped as images are, by `FITSFile.graphKind`, whi
 
 The lines fitted (`FittedLine`) are kept in `HDUOptions`, with one of them selected; those fitted together have the same `blend`, and are fitted anew and removed all at once; `FittedLines` (`FITSKit/FittedLines.swift`) has them all measured, and makes their table, which is replaced as they change, as those of the objects are (`ViewerModel.replace`).
 
+`EarthMotion` (`FITSKit/EarthMotion.swift`) has the velocity of the observer by the header, always computed, as the values in headers differ in their signs. When it is added (`HDUOptions.correctsMotion`), redshifts of the lines and of the marks are barycentric, and the marks are drawn where they are seen (`LineMarks.markers(motion:)`).
+
 `LineMarks` has the spectral lines marked and their shift. It belongs to `ViewerModel`, for one-dimensional spectra, images of two-dimensional ones (`ImageModel.spectral`) and cuts through these to have the same.
 
 `AppSettings` has what is chosen in the Settings window: the defaults that a `ViewerModel` copies when made, so that changes in a window are for it only. What depends on the data (cuts and colours, logarithmic scales, sizes of lines and circles) is in `HDUOptions`, which `OpenFile` keeps for each HDU, with what is to be there when coming back to it (the plane, the cut, the line fitted), as models of images and spectra do not stay (those of tables do, in `OpenFile.table`), and is not shared even in a group, unless asked for by `ViewerModel.shareDisplay`. By itself only the layout of the windows is remembered. AppKit always saves the windows when quitting (`NSQuitAlwaysKeepsWindows`), and `DocumentController` reopens their documents only if that is chosen there.

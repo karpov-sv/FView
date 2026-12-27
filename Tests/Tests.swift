@@ -1705,6 +1705,57 @@ final class Tests: XCTestCase {
         }
     }
 
+    func testMotionOfTheEarth() throws {
+        // Time, position, longitude, latitude, and the barycentric correction of astropy
+        let known: [(Double, Double, Double, Double, Double, Double)] = [
+            (53956.878432, 342.16693, -45.37183, 161.5138, -19.4619, 2.51702),
+            (52408.212857, 297.97293, -10.46307, 17.8537, -56.4173, 26.27554),
+            (58186.479402, 193.73159, -19.90957, 103.8343, -20.5847, 16.20024),
+            (52936.213066, 48.25501, -11.17311, -106.7561, -25.8993, 5.39452),
+            (58131.381771, 100.94715, -1.69724, 173.0654, 65.0154, -4.95007),
+            (57683.823964, 194.84167, -26.50127, -122.1653, 66.0903, 3.11051),
+            (54031.200247, 41.71162, 14.29885, 99.6059, 19.6904, 6.68765),
+            (61052.709834, 14.25344, 3.27788, -14.6391, -51.8946, -29.86609),
+            (56223.242960, 306.94782, 10.71256, -86.3649, 49.1846, -25.98181),
+            (53916.177927, 183.92000, 30.40177, -126.7481, 46.5515, -24.48321),
+            (56957.520855, 283.35490, -38.08046, 108.8511, -35.1279, -26.69045),
+            (46427.170804, 307.88171, 46.26682, 135.5534, 1.3483, -11.93242),
+        ]
+        for (mjd, ra, dec, longitude, latitude, velocity) in known {
+            XCTAssertEqual(EarthMotion.velocity(mjd: mjd, ra: ra, dec: dec, place: (latitude, longitude)), velocity, accuracy: 0.015)
+        }
+        func motion(_ cards: String...) -> EarthMotion? { EarthMotion([FITSHeader(cards: cards.map { FITSCard($0) })]) }
+        // As at Ondrejov, with the middle after midnight; what is given there is heliocentric
+        let place = ["LATITUDE=             49.91056", "LONGITUD=             14.78361"], position = ["RA      = '09:52:21.307'", "DEC     = '+02:40:05.20'"], time = ["DATE-OBS= '2026-03-07'", "UT      = '23:07:52'", "EXPTIME =                 8001"]
+        func made(_ cards: [String]) -> EarthMotion? { EarthMotion([FITSHeader(cards: cards.map { FITSCard($0) })]) }
+        let plain = try XCTUnwrap(made(place + position + time + ["UTMIDDLE= '00:14:32'", "VHELIO  =    -8.76158405018993"]))
+        XCTAssertEqual(try XCTUnwrap(plain.velocity), -8.7657, accuracy: 0.015)
+        XCTAssertEqual(plain.state, .unknown); XCTAssertEqual(plain.given, "VHELIO = -8.76158"); XCTAssertTrue(plain.isMiddle && plain.hasPlace)
+        // The same from the exposure, and when the middle is told wrong
+        XCTAssertEqual(try XCTUnwrap(made(place + position + time)?.velocity), plain.velocity!, accuracy: 0.002)
+        XCTAssertEqual(try XCTUnwrap(made(place + position + time + ["UTMIDDLE= '10:15:13'"])?.velocity), plain.velocity!, accuracy: 0.002)
+        // LAMOST: corrected already, the time being of the middle, and what is given of the other sign
+        let lamost = try XCTUnwrap(motion("DATE-OBS= '2015-10-13T16:06:35.97' / The observation median UTC", "EXPTIME =               5400.0", "RA      =            20.764236", "DEC     =             45.67636",
+                                          "LONGITUD=               117.58", "LATITUDE=                40.39", "HELIO   =                    T", "HELIO_RV=             -7.38704"))
+        XCTAssertEqual(lamost.state, .applied); XCTAssertEqual(try XCTUnwrap(lamost.velocity), 7.3848, accuracy: 0.025)
+        // BTA: the time is local too, the coordinates are of the date, and the place is only a name
+        let bta = try XCTUnwrap(motion("DATE-OBS= '2026/11/11'", "TIME-OBS= '18:39:10.791'", "UT      = '15:38:49.90'", "EXPTIME =            1800.0096", "RA      = '20:58:22.76'", "DEC     = '+49:39:26.2'",
+                                       "EPOCH   =              2026.86", "OBSERVAT= 'SAO RAS'"))
+        XCTAssertEqual(try XCTUnwrap(bta.velocity), -12.8528, accuracy: 0.015); XCTAssertTrue(bta.hasPlace)
+        // SAAO: hours without a word, so the other ones are taken
+        let saao = try XCTUnwrap(motion("DATE-OBS= '2017-05-16'", "UTC-OBS = '01:45:43.705'", "EXPTIME =               1600.0", "RA      =       15.81168611111", "DEC     =      -55.12838888889",
+                                        "TELRA   = '15:48:43.39'", "TELDEC  = '-55:08:01.95'", "SITELAT =             -32.3795", "SITELONG=               20.812"))
+        XCTAssertEqual(try XCTUnwrap(saao.velocity), 5.555, accuracy: 0.025)
+        // Without the place, the time of the day, or anything
+        let geocentric = try XCTUnwrap(made(position + time))
+        XCTAssertFalse(geocentric.hasPlace); XCTAssertEqual(geocentric.velocity!, plain.velocity!, accuracy: 0.5)
+        XCTAssertNil(made(place + position + ["DATE-OBS= '2026-03-07'", "MJD     =                61106"]))
+        XCTAssertNil(motion("OBJECT  = 'M31'"))
+        XCTAssertNil(try XCTUnwrap(made(place + position + time + ["TELESCOP= 'HST'", "SPECSYS = 'BARYCENT'"])).velocity)
+        XCTAssertEqual(made(place + position + time + ["SPECSYS = 'TOPOCENT'"])?.state, .absent)
+        XCTAssertEqual(made(place + position + time + ["DOPCOR01= '7.3 all'"])?.state, .applied)
+    }
+
     func testFittedLines() throws {
         let groups = SpectralLines.all, z = 0.01, x = (0..<4000).map { 4800 + Double($0) * 0.5 }
         func line(_ group: String, _ label: String) throws -> SpectralLines.Line { try XCTUnwrap(groups.first { $0.name == group }?.all.last { $0.label == label }) }

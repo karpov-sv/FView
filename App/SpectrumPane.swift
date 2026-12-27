@@ -63,8 +63,15 @@ final class SpectrumModel {
     /// All those fitted together with a line, and itself.
     private func blend(_ line: FittedLine) -> [FittedLine] { lines.filter { $0.blend == line.blend } }
 
-    init(_ plot: Plot, marks: LineMarks, options: HDUOptions) {
+    /// Nil if the header tells nothing about it.
+    let earth: EarthMotion?
+    var canCorrectMotion: Bool { earth?.velocity != nil && earth?.state != .applied }
+    /// To be added to the velocities, in km/s.
+    private var motion: Double { options.correctsMotion && canCorrectMotion ? earth?.velocity ?? 0 : 0 }
+
+    init(_ plot: Plot, marks: LineMarks, options: HDUOptions, earth: EarthMotion?) {
         self.plot = plot
+        self.earth = earth
         self.options = options
         self.marks = marks
         // It may have been shown before
@@ -83,7 +90,7 @@ final class SpectrumModel {
         let together = blend(line).filter { $0.fit != nil }
         guard let i = together.firstIndex(where: { $0.id == line.id }), let unit = plot.wavelengthUnit else { return nil }
         // By itself, whatever was told about it
-        return marks.identify(together.compactMap(\.fit), known: together.map { $0.id == line.id ? nil : $0.identified }, unit: unit, isVacuum: plot.isVacuum)[i]
+        return marks.identify(together.compactMap(\.fit), known: together.map { $0.id == line.id ? nil : $0.identified }, unit: unit, isVacuum: plot.isVacuum, motion: motion)[i]
     }
 
     /// With the redshift that it has.
@@ -91,7 +98,9 @@ final class SpectrumModel {
 
     func identity(of fitted: FittedLine) -> (line: SpectralLines.Line, redshift: LineFit.Value)? {
         guard let fit = fitted.fit, let unit = plot.wavelengthUnit, let line = fitted.identified ?? closest(to: fitted) else { return nil }
-        return line.redshift(at: fit.center, unit: unit, isVacuum: plot.isVacuum).map { (line, $0) }
+        // The sky moves with the observer
+        let factor = line.isSky ? 1 : 1 + motion / LineMarks.lightSpeed
+        return line.redshift(at: fit.center, unit: unit, isVacuum: plot.isVacuum).map { (line, factor == 1 ? $0 : LineFit.Value(value: (1 + $0.value) * factor - 1, error: $0.error * factor)) }
     }
 
     /// All of them, to be copied or made into a table.
@@ -99,7 +108,7 @@ final class SpectrumModel {
         FittedLines(items: lines.compactMap { line in
             let identity = identity(of: line)
             return line.fit.map { .init(fit: $0, line: identity?.line, redshift: identity?.redshift, series: line.series) }
-        }, unit: plot.wavelengthUnit, isVacuum: plot.isVacuum, isSpectrum: plot.style == .line)
+        }, unit: plot.wavelengthUnit, isVacuum: plot.isVacuum, isSpectrum: plot.style == .line, motion: motion == 0 ? nil : motion)
     }
 
     /// Of the lines in the same spectrum as the selected one.
@@ -292,8 +301,10 @@ final class SpectrumModel {
         if let unit, let (line, redshift) = identity {
             rows.insert(MeasuredRow(title: "Line", value: line.label, help: identified == nil ? "The closest one marked in the range" : "As chosen"), at: 0)
             if let rest = line.position(unit: unit, isVacuum: plot.isVacuum) { rows.insert(MeasuredRow(title: "At rest", value: text(rest) + " " + unit, help: plot.isVacuum || line.wavelength < 2000 ? "In vacuum" : "In air"), at: 1) }
-            rows.append(MeasuredRow(title: "Redshift", value: Self.text(redshift), help: "From the wavelengths in vacuum. The motion of the Earth is not corrected for"))
-            rows.append(MeasuredRow(title: "Velocity, km/s", value: Self.text(Self.velocity(redshift)), help: "The redshift times the speed of light. The motion of the Earth is not corrected for"))
+            let note = line.isSky ? "" : motion != 0 ? ". With the motion of the Earth added" : earth?.state == .applied ? ". The header says that the motion of the Earth is corrected for" : ". The motion of the Earth is not corrected for"
+            rows.append(MeasuredRow(title: "Redshift", value: Self.text(redshift), help: "From the wavelengths in vacuum" + note))
+            rows.append(MeasuredRow(title: "Velocity, km/s", value: Self.text(Self.velocity(redshift)), help: "The redshift times the speed of light" + note))
+            if let text = motionText { rows.append(MeasuredRow(title: "Earth", value: text, help: motionHelp)) }
         }
         rows.append(MeasuredRow(title: "FWHM", value: Self.text(fit.fwhm, unit)))
         if unit != nil {
@@ -313,6 +324,31 @@ final class SpectrumModel {
         // Of a file with several of them
         if plot.series.filter({ !$0.isFlagged }).count > 1 { rows.append(MeasuredRow(title: "Spectrum", value: "\(fitted.series + 1)")) }
         return rows
+    }
+
+    /// The motion of the Earth, and what is done about it.
+    private var motionText: String? {
+        guard let earth else { return nil }
+        if earth.state == .applied { return "corrected in the file" }
+        guard let velocity = earth.velocity else { return earth.given.map { "\($0) in the header" } }
+        return String(format: earth.hasPlace ? "%+.2f km/s" : "%+.1f km/s", velocity) + (motion == 0 ? ", not added" : ", added")
+    }
+
+    var motionHelp: String {
+        guard let earth else { return "" }
+        var parts: [String] = []
+        if earth.velocity != nil {
+            parts.append("Of the observer towards the object, around the barycentre of the Solar System, by the time and the position in the header")
+            if !earth.isMiddle { parts.append("The time may not be of the middle of the exposure") }
+            if !earth.hasPlace { parts.append("The place of the observatory is not known, so it is for the centre of the Earth, to half a km/s") }
+        }
+        if let given = earth.given { parts.append("The header has \(given)") }
+        switch earth.state {
+        case .applied: parts.append("The header says that the wavelengths are corrected already")
+        case .absent: parts.append("The header says that the wavelengths are not corrected")
+        case .unknown: parts.append("The header does not say whether the wavelengths are corrected already: check it before adding this")
+        }
+        return parts.joined(separator: ".\n")
     }
 
     /// How the spectra are moved apart.
@@ -353,7 +389,7 @@ final class SpectrumModel {
             let xs = Self.points(of: fits), change = composition.change
             data.series.append(.init(x: xs, y: xs.map { LineFit.value(of: fits, at: $0) * change.scale + change.shift }, colour: .secondaryLabelColor, isReadable: false))
         }
-        if let unit = plot.wavelengthUnit { data.markers = marks.markers(unit: unit, isVacuum: plot.isVacuum) }
+        if let unit = plot.wavelengthUnit { data.markers = marks.markers(unit: unit, isVacuum: plot.isVacuum, motion: motion) }
         return data
     }
 
@@ -548,7 +584,13 @@ struct LineFitView: View {
     var body: some View {
         MeasuredSection(title: model.lines.count > 1 ? "Line Fits" : "Line Fit", rows: model.fitRows, copied: model.lines.count > 1 ? model.measured.text : nil,
                         isExpanded: AppStorage(wrappedValue: true, "showsLineFit"), top: { if model.lines.count > 1 { FittedLineList(model: model) } }) {
-            if model.fit != nil, model.hasLines { InspectorRow("Identify as") { lines } }
+            if model.fit != nil, model.hasLines {
+                InspectorRow("Identify as") { lines }
+                if model.canCorrectMotion {
+                    @Bindable var options = model.options
+                    Toggle("Correct for the Earth’s motion", isOn: $options.correctsMotion).help(model.motionHelp)
+                }
+            }
             HStack {
                 if model.fit != nil, model.hasLines {
                     let identity = model.identity

@@ -38,6 +38,7 @@
 		348A9DC6F4A3E42A9B817152 /* getcolsb.c in Sources */ = {isa = PBXBuildFile; fileRef = 6E20E9DB369842B174BA8C9C /* getcolsb.c */; };
 		35ABF6F798265B677AE5EC5A /* putcolj.c in Sources */ = {isa = PBXBuildFile; fileRef = DCA0F17194BE2F51AFCD137D /* putcolj.c */; };
 		369F5B4820AB05E5A05156DD /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B35F85FAC944118152EC66B /* main.swift */; };
+		3AD4A9610C995CF68F569BD6 /* EarthMotion.swift in Sources */ = {isa = PBXBuildFile; fileRef = FCF3B14D03F26A39A3A6BB60 /* EarthMotion.swift */; };
 		3B972581AF4BB21B9B8C45D9 /* CalibrationModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2FA23D8517FB87054C635887 /* CalibrationModel.swift */; };
 		3DE4F9220DCD723118D5FD43 /* zcompress.c in Sources */ = {isa = PBXBuildFile; fileRef = 583173D1336DB05F6CE88D3A /* zcompress.c */; };
 		3F0A2F3EA1192B772524AB74 /* getcole.c in Sources */ = {isa = PBXBuildFile; fileRef = DC412803A25BE9EF2FA29C62 /* getcole.c */; };
@@ -371,6 +372,7 @@
 		F7DE063DD1B5534C3953D69F /* StatisticsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StatisticsView.swift; sourceTree = "<group>"; };
 		F91687BA9817DF2CDCD1A867 /* Folder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Folder.swift; sourceTree = "<group>"; };
 		FBBEEC63FCE9FE4034607C7F /* Views.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Views.swift; sourceTree = "<group>"; };
+		FCF3B14D03F26A39A3A6BB60 /* EarthMotion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EarthMotion.swift; sourceTree = "<group>"; };
 		FCFCE9295DB24087EBDF2C64 /* drvrsmem.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = drvrsmem.c; sourceTree = "<group>"; };
 		FE5A044F27C1A4DC7C623A25 /* ImageScaling.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImageScaling.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -429,6 +431,7 @@
 				F796B0E1E012E2A2ECF3EAEE /* DecimalStyle.swift */,
 				33CE0DC5A6BF1A28007EEB4D /* Decompression.swift */,
 				9BFBD2931956F727A0DEDED3 /* Detection.swift */,
+				FCF3B14D03F26A39A3A6BB60 /* EarthMotion.swift */,
 				310DF283810B1C5ACF286943 /* Export.swift */,
 				44C80C374DCF7CC3EC54EED5 /* ExportImage.swift */,
 				A2DD126ADB4E1A13D167A112 /* FITSFile.swift */,
@@ -978,6 +981,7 @@
 				69F233B7DF1E6A8C20AC7510 /* DecimalStyle.swift in Sources */,
 				115F73BDE6664B3707E6A3A0 /* Decompression.swift in Sources */,
 				E381ECAD850420A834C1A6EF /* Detection.swift in Sources */,
+				3AD4A9610C995CF68F569BD6 /* EarthMotion.swift in Sources */,
 				7538AF2BB3B06E83DC12F897 /* Export.swift in Sources */,
 				6A73D3CE8512774791773C9C /* ExportImage.swift in Sources */,
 				D6E9F6FD95E00E052E2459A4 /* FITSFile.swift in Sources */,

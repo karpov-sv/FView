@@ -24,9 +24,12 @@ final class LineMarks {
         set { lines = newValue ? Set(AppSettings.shared.lineGroups.map(\.name)) : [] }
     }
 
+    /// The redshift that is seen, if that of the marks has the motion of the Earth added, in km/s.
+    private func seen(_ motion: Double) -> Double { motion == 0 ? redshift : (1 + redshift) / (1 + motion / Self.lightSpeed) - 1 }
+
     /// What lines fitted together are, of those marked.
-    func identify(_ fits: [LineFit], known: [SpectralLines.Line?], unit: String, isVacuum: Bool) -> [SpectralLines.Line?] {
-        SpectralLines.identify(fits, known: known, of: AppSettings.shared.lineGroups.filter { lines.contains($0.name) }, unit: unit, isVacuum: isVacuum, redshift: redshift)
+    func identify(_ fits: [LineFit], known: [SpectralLines.Line?], unit: String, isVacuum: Bool, motion: Double) -> [SpectralLines.Line?] {
+        SpectralLines.identify(fits, known: known, of: AppSettings.shared.lineGroups.filter { lines.contains($0.name) }, unit: unit, isVacuum: isVacuum, redshift: seen(motion))
     }
 
     /// Moves all of them for a line to be where it was measured.
@@ -37,8 +40,10 @@ final class LineMarks {
         if abs(redshift * Self.lightSpeed) > 3000 { shift = .redshift }
     }
 
-    func markers(unit: String, isVacuum: Bool) -> [PlotData.Marker] {
-        AppSettings.shared.lineGroups.filter { lines.contains($0.name) }.flatMap { group in
+    /// - Parameter motion: Of the Earth, if the redshift has it added.
+    func markers(unit: String, isVacuum: Bool, motion: Double = 0) -> [PlotData.Marker] {
+        let redshift = seen(motion)
+        return AppSettings.shared.lineGroups.filter { lines.contains($0.name) }.flatMap { group in
             (group.positions(unit: unit, isVacuum: isVacuum, redshift: redshift) ?? []).map {
                 PlotData.Marker(x: $0.position, label: $0.label, isDimmed: group.isSky)
             } + (group.ranges(unit: unit, isVacuum: isVacuum, redshift: redshift) ?? []).map {

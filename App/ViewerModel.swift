@@ -564,7 +564,7 @@ final class ViewerModel: Identifiable {
         }
         // Plotted together, they have the same axes whichever is selected
         if isSameGroup, isOverplotting, let before { options.isLogarithmic = before.options.isLogarithmic }
-        let model = spectra[selection] ?? SpectrumModel(plot, marks: lineMarks, options: options)
+        let model = spectra[selection] ?? SpectrumModel(plot, marks: lineMarks, options: options, earth: EarthMotion([current.hdus[selection.index].header, current.hdus[0].header]))
         spectra[selection] = model
         overplot(model)
         spectrum = model
