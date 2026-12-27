@@ -366,6 +366,8 @@ final class SpectrumModel {
     func markedData(isLogarithmic: Bool) -> PlotData {
         let composition = composition(isLogarithmic: isLogarithmic)
         var data = composition.data
+        // The lines fitted are of the time
+        if isFolded { return folded(data) }
         let together = selected.map(blend) ?? []
         if let fit {
             let low = fit.range.lowerBound, high = fit.range.upperBound
@@ -398,14 +400,17 @@ final class SpectrumModel {
         let added = (compositions.values.first ?? composition(isLogarithmic: false)).added
         if let hovered, hovered.series >= plot.series.count, hovered.series - plot.series.count < added.count {
             let (member, i) = added[hovered.series - plot.series.count]
-            guard let series = member.plot?.series[i], hovered.index < series.x.count else { return "" }
-            return value(of: series, at: hovered.index) + "   " + member.name
+            guard let series = member.plot?.series[i], hovered.index < series.x.count * (isFolded ? 2 : 1) else { return "" }
+            return value(of: series, at: hovered.index % series.x.count) + "   " + member.name
         }
-        guard let hovered, hovered.series < plot.series.count, hovered.index < plot.series[hovered.series].x.count else {
+        guard var hovered, hovered.series < plot.series.count, hovered.index < plot.series[hovered.series].x.count * (isFolded ? 2 : 1) else {
             return ([plot.kind] + plot.notes + (plot.typicalRange == nil ? [] : ["far values are out of the range"])).joined(separator: "   ")
         }
         let series = plot.series[hovered.series]
+        // Each of them is there twice when folded
+        hovered = PlotPoint(series: hovered.series, index: hovered.index % series.x.count)
         var text = value(of: series, at: hovered.index)
+        if isFolded, let phase = phase(of: series.x[hovered.index]) { text += String(format: "   phase %.4f", phase) }
         if series.isFlagged { text += "   flagged" }
         if plot.series.count > 1, !plot.series.contains(where: \.isFlagged) { text += "   spectrum \(hovered.series + 1)" }
         if !added.isEmpty, let own = overplot?.own { text += "   " + own.name }
@@ -424,10 +429,12 @@ final class SpectrumModel {
 struct SpectrumPane: View {
     @Bindable var viewer: ViewerModel
     @Bindable var model: SpectrumModel
+    @AppStorage("periodogramHeight") private var periodogramHeight = 200.0
 
     var body: some View {
         @Bindable var options = model.options
-        let isLogarithmic = options.isLogarithmic
+        @Bindable var period = model.period
+        let isLogarithmic = options.isLogarithmic, isFolded = model.isFolded
         VStack(spacing: 0) {
             VStack(spacing: 6) {
                 HStack {
@@ -443,6 +450,10 @@ struct SpectrumPane: View {
                         LineButtons(marks: model.marks, isVacuum: model.plot.isVacuum)
                     }
                     Spacer(minLength: 0)
+                    if model.plot.isLightCurve {
+                        Toggle("Fold", isOn: $period.isFolded).disabled(period.period == nil)
+                            .help(period.period == nil ? "Find the period in the inspector first, or type it there" : "Plot the light curve against the phase, two cycles of it, with the medians")
+                    }
                     Toggle("Overplot", isOn: $viewer.isOverplotting).disabled(viewer.group.isEmpty)
                         .help("Plot the others of the group too. They have filled circles in the list on the left: click them to change that")
                     Toggle("Grid", isOn: $viewer.showsPlotGrid)
@@ -450,15 +461,20 @@ struct SpectrumPane: View {
                 }
                 if model.hasLines, model.marks.isShiftable { ShiftControls(marks: model.marks) }
                 if let overplot = model.overplot { OverplotBar(viewer: viewer, overplot: overplot, shifts: model.shifts(isLogarithmic: isLogarithmic)) }
-                if viewer.plotTool == .fit || model.hasFit { FitControls(model: model) }
+                if !isFolded, viewer.plotTool == .fit || model.hasFit { FitControls(model: model) }
             }
             .controlSize(.small)
             .padding(8)
             Divider()
-            PlotPane(data: model.markedData(isLogarithmic: isLogarithmic), zoom: model.overplot == nil ? model.plotZoom : viewer.overplotZoom, isLogarithmic: isLogarithmic, showsGrid: viewer.showsPlotGrid, tool: viewer.plotTool,
-                     onSelect: { model.fit($0) }, onHover: { model.hovered = $0 }, onRange: model.overplot == nil ? nil : { viewer.spread(over: $0) })
+            PlotPane(data: model.markedData(isLogarithmic: isLogarithmic), zoom: isFolded ? period.foldedZoom : model.overplot == nil ? model.plotZoom : viewer.overplotZoom, isLogarithmic: isLogarithmic, showsGrid: viewer.showsPlotGrid,
+                     tool: isFolded && viewer.plotTool == .fit ? .zoom : viewer.plotTool,
+                     onSelect: { model.fit($0) }, onHover: { model.hovered = $0 }, onRange: model.overplot == nil || isFolded ? nil : { viewer.spread(over: $0) })
             Divider()
             SpectrumReadout(model: model)
+            if model.plot.isLightCurve, period.showsPlot, period.periodogram != nil {
+                PaneDivider(height: $periodogramHeight, range: 120...600)
+                PeriodogramPane(viewer: viewer, model: period, unit: model.plot.timeUnit).frame(maxHeight: periodogramHeight)
+            }
         }
         .onChange(of: model.measured) { viewer.updateLinesTable(of: model) }
     }

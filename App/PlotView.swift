@@ -17,6 +17,8 @@ struct PlotData {
         /// Of points: filled, open, arrows down from a limit, whatever way the axis goes, or a large ring around one that is selected.
         enum Symbol { case disc, circle, limit, ring }
         var symbol = Symbol.disc
+        /// Of points. Nil for that of the plot.
+        var pointSize: CGFloat?
         /// Nil for one of those that series take in turn.
         var colour: NSColor?
         /// Dimmed, and not taken into account for the range.
@@ -446,7 +448,8 @@ final class PlotView: NSView {
         let point = location(event)
         if event.clickCount == 1, hypot(point.x - pressed.x, point.y - pressed.y) < 3, let onClick, let nearest = nearest(to: point) {
             let series = data.series[nearest.series], at = place(series.x[nearest.index], series.y[nearest.index])
-            if hypot(at.x - point.x, at.y - point.y) < 10 { onClick(nearest) }
+            // A curve is under the pointer at any height
+            if hypot(at.x - point.x, series.style == .points ? at.y - point.y : 0) < 10 { onClick(nearest) }
             return
         }
         guard let area = selectedArea, area.width > 4 else { return }
@@ -691,7 +694,7 @@ final class PlotView: NSView {
                 let place = Int((point.y - visible.minY) * 2) * columns + Int((point.x - visible.minX) * 2)
                 if isTaken[place] { continue }
                 isTaken[place] = true
-                let size = data.pointSize
+                let size = series.pointSize ?? data.pointSize
                 switch series.symbol {
                 case .disc: context.fillEllipse(in: CGRect(x: point.x - size / 2, y: point.y - size / 2, width: size, height: size))
                 case .circle: context.strokeEllipse(in: CGRect(x: point.x - size / 2 - 1, y: point.y - size / 2 - 1, width: size + 2, height: size + 2))
@@ -788,11 +791,12 @@ final class PlotView: NSView {
     }
 
     private func drawMarkers(_ area: CGRect, _ context: CGContext) {
-        var last = -CGFloat.infinity
+        var labelled: [CGFloat] = []
         let lines = data.markers.filter { $0.end == nil }.map { (x: area.minX + across($0.x) * area.width, marker: $0) }
         // Names of the bands are inside, at the left
         let names = bands(area).map { (x: min($0.low + 14, ($0.low + $0.high) / 2 + 7), marker: $0.marker) }
-        for (x, marker) in (lines + names).sorted(by: { $0.x < $1.x }) {
+        // Those dimmed have their labels where the others leave place
+        for (x, marker) in (lines + names).sorted(by: { ($0.marker.isDimmed ? 1 : 0, $0.x) < ($1.marker.isDimmed ? 1 : 0, $1.x) }) {
             guard x >= area.minX, x <= area.maxX else { continue }
             let colour = marker.isDimmed ? NSColor.secondaryLabelColor : NSColor.systemRed
             if marker.end == nil {
@@ -803,8 +807,8 @@ final class PlotView: NSView {
                 context.setLineDash(phase: 0, lengths: [])
             }
             // Labels that would overlap wait for a closer look
-            guard x - last >= 12 else { continue }
-            last = x
+            guard labelled.allSatisfy({ abs(x - $0) >= 12 }) else { continue }
+            labelled.append(x)
             let label = NSAttributedString(string: marker.label, attributes: [.font: Self.font, .foregroundColor: colour])
             context.saveGState()
             context.translateBy(x: x - 1, y: area.maxY - label.size().width - 3)

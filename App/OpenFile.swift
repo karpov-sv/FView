@@ -17,6 +17,8 @@ final class HDUOptions {
     /// The tables made of it that are among the files.
     @ObservationIgnored var tables: [MadeKind: MadeFile] = [:]
     @ObservationIgnored let calibration = CalibrationModel()
+    /// Of a light curve.
+    @ObservationIgnored let period = PeriodModel()
     /// Cuts set by hand, by the level that the corrections bring the values to.
     @ObservationIgnored var manualCuts: [Int: (low: Double, high: Double)] = [:]
     /// The scale of a spectrum, and of the profiles of an image.

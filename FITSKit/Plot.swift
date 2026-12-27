@@ -29,6 +29,9 @@ public struct Plot: Sendable {
     public var wavelengthUnit: String?
     /// Whether the wavelengths are known to be the vacuum ones, and not those in the air.
     public var isVacuum = false
+    /// Whether the horizontal axis is one of time, and the unit of it if known: d, h, min or s.
+    public var isLightCurve = false
+    public var timeUnit: String?
     /// Remarks on how the data were understood, shown under the graph.
     public var notes: [String] = []
 
@@ -525,11 +528,29 @@ extension FITSFile {
             var plot = Plot(kind: "Light curve", series: series, style: .points,
                             xLabel: Self.label(time.name, unit: time.unit), yLabel: Self.label(flux.name, unit: flux.unit),
                             invertedY: flux.normalizedName.hasPrefix("mag"))
+            plot.isLightCurve = true
+            plot.timeUnit = Self.timeUnit(time, hdu.header)
             if let quality = Self.find(["quality", "sap_quality"], in: scalars), let all = series.first {
                 separateFlagged(&plot, all, flags: try readColumn(quality, of: hdu, count: all.y.count))
             }
             return plot
         }
+    }
+
+    /// By the column, or its name, or the header. Kepler has the date that days are counted from in place of the unit.
+    static func timeUnit(_ column: FITSColumn, _ header: FITSHeader) -> String? {
+        func known(_ text: String) -> String? {
+            let text = text.trimmingCharacters(in: .whitespaces).lowercased()
+            switch text {
+            case "d", "day", "days": return "d"
+            case "h", "hr", "hour", "hours": return "h"
+            case "min", "minute", "minutes": return "min"
+            case "s", "sec", "secs", "second", "seconds": return "s"
+            default: return text.contains("jd") || text.contains("day") ? "d" : nil
+            }
+        }
+        if let unit = column.unit, !unit.isEmpty { return known(unit) }
+        return column.normalizedName.contains("jd") || column.normalizedName == "barytime" ? "d" : header.string("TIMEUNIT").flatMap(known)
     }
 
     /// Splits a light curve into good and bad points, by the flags of Kepler and TESS: zero is good.

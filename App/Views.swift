@@ -476,6 +476,10 @@ struct InspectorView: View {
                         LineFitView(viewer: model, model: spectrum)
                         Divider()
                     }
+                    if let spectrum = model.spectrum, spectrum.plot.isLightCurve, !model.showsData {
+                        PeriodView(plot: spectrum.plot, model: spectrum.period).id(ObjectIdentifier(spectrum))
+                        Divider()
+                    }
                     if let image = model.image {
                         if image.cut?.aperture != nil {
                             CircleView(viewer: model, model: image).id(ObjectIdentifier(image))

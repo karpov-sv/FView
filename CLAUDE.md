@@ -73,6 +73,8 @@ Spectra and light curves are grouped as images are, by `FITSFile.graphKind`, whi
 
 The lines fitted (`FittedLine`) are kept in `HDUOptions`, with one of them selected; those fitted together have the same `blend`, and are fitted anew and removed all at once; `FittedLines` (`FITSKit/FittedLines.swift`) has them all measured, and makes their table, which is replaced as they change, as those of the objects are (`ViewerModel.replace`).
 
+`Periodogram` (`FITSKit/Periodogram.swift`) is that of a light curve, on the grid of the period search of lcserver, the sums being made by FFT for times at any steps (`FrequencySums`); its `window` is that of the times alone, by which aliases are marked only where there are such. `PeriodModel` (`App/Period.swift`), one per HDU in `HDUOptions`, has what was found and the period chosen; `SpectrumModel.folded` puts the `PlotData` against the phase, with each point there twice, which the readout has to take into account.
+
 `EarthMotion` (`FITSKit/EarthMotion.swift`) has the velocity of the observer by the header, always computed, as the values in headers differ in their signs. When it is added (`HDUOptions.correctsMotion`), redshifts of the lines and of the marks are barycentric, and the marks are drawn where they are seen (`LineMarks.markers(motion:)`).
 
 `LineMarks` has the spectral lines marked and their shift. It belongs to `ViewerModel`, for one-dimensional spectra, images of two-dimensional ones (`ImageModel.spectral`) and cuts through these to have the same.

@@ -1291,6 +1291,127 @@ final class Tests: XCTestCase {
         XCTAssertEqual(SkyCoordinates.sexagesimal(23.999999999, digits: 2, wrap: 24), "00:00:00.00")
     }
 
+    // MARK: Periods
+
+    /// Points at uneven times, with gaps, of a sinusoid with a second harmonic.
+    private func variable(_ count: Int, period: Double, span: Double) -> (t: [Double], y: [Double], error: [Double]) {
+        var state: UInt64 = 12345
+        func random() -> Double {
+            state = state &* 6364136223846793005 &+ 1442695040888963407
+            return Double(state >> 11) / Double(1 << 53)
+        }
+        // By nights of a third of a day
+        let t = (0..<count).map { _ in 2_460_000 + (random() * span).rounded(.down) + random() * 0.33 }
+        let error = t.map { _ in 0.02 + 0.03 * random() }
+        let y = zip(t, error).map { t, e -> Double in
+            let phase = 2 * Double.pi * (t - 2_460_000) / period
+            return 15 + 0.3 * sin(phase) + 0.1 * cos(2 * phase) + e * (random() + random() + random() - 1.5) * 2
+        }
+        return (t, y, error)
+    }
+
+    func testPeriodogram() throws {
+        let (t, y, error) = variable(300, period: 0.567, span: 60)
+        for harmonics in 1...4 {
+            let found = try XCTUnwrap(Periodogram(times: t, values: y, errors: error, periods: 0.1...20, harmonics: harmonics))
+            XCTAssertFalse(found.isCoarse)
+            XCTAssertEqual(found.peaks[0].period, 0.567, accuracy: 0.0005)
+            XCTAssertEqual(found.peaks[0].falseAlarm == nil, harmonics > 1)
+            // The same as by least squares, with a constant
+            let start = t.min()!, w = error.map { 1 / ($0 * $0) }
+            for i in stride(from: 0, to: found.power.count, by: 97) {
+                let angle = t.map { 2 * Double.pi * found.frequency(i) * ($0 - start) }
+                let columns = [t.map { _ in 1.0 }] + (1...harmonics).flatMap { k in [angle.map { cos(Double(k) * $0) }, angle.map { sin(Double(k) * $0) }] }
+                XCTAssertEqual(found.power[i], explained(y, by: columns, weights: w), accuracy: 1e-5)
+            }
+        }
+        // Without errors, and with a few points that have none
+        XCTAssertEqual(try XCTUnwrap(Periodogram(times: t, values: y, errors: nil, periods: 0.1...20)).peaks[0].period, 0.567, accuracy: 0.0005)
+        var bad = error, wrong = y
+        for i in 0..<20 { (bad[i], wrong[i]) = (.nan, 1000) }
+        XCTAssertEqual(try XCTUnwrap(Periodogram(times: t, values: wrong, errors: bad, periods: 0.1...20)).peaks[0].period, 0.567, accuracy: 0.0005)
+
+        XCTAssertNil(Periodogram(times: [1, 2, 3], values: [1, 2, 1], errors: nil, periods: 1...2))
+        XCTAssertNil(Periodogram(times: t, values: t.map { _ in 5 }, errors: nil, periods: 1...2))
+        // Equal steps cannot tell a sine at half their frequency
+        let even = (0..<200).map(Double.init), wave = try XCTUnwrap(Periodogram(times: even, values: even.map { sin($0 / 3) }, errors: nil, periods: 2...199, harmonics: 3))
+        XCTAssertTrue(wave.power.allSatisfy { $0 >= 0 && $0 <= 1 })
+        // Between the steps of the grid
+        XCTAssertEqual(wave.peaks[0].power, 1, accuracy: 0.02)
+        XCTAssertEqual(wave.peaks[0].period, 6 * Double.pi, accuracy: 0.05)
+        // By astropy, with the method of Baluev
+        XCTAssertEqual(Periodogram.falseAlarm(0.02, points: 900, highest: 10, deviation: 514.430786714265), 0.9983520815364783, accuracy: 1e-9)
+        XCTAssertEqual(Periodogram.falseAlarm(0.05, points: 900, highest: 10, deviation: 514.430786714265), 9.048930548986359e-06, accuracy: 1e-12)
+    }
+
+    /// The part of the variance that the columns explain, the first of them being the constant.
+    private func explained(_ y: [Double], by columns: [[Double]], weights: [Double]) -> Double {
+        func dot(_ a: [Double], _ b: [Double]) -> Double { zip(zip(a, b), weights).reduce(0) { $0 + $1.0.0 * $1.0.1 * $1.1 } }
+        var basis: [[Double]] = [], rest = y, whole = 0.0
+        for column in columns {
+            var new = column
+            // Twice, for them to be orthogonal
+            for _ in 0..<2 { for one in basis { let k = dot(new, one); new = zip(new, one).map { $0 - k * $1 } } }
+            let length = dot(new, new).squareRoot()
+            new = new.map { $0 / length }
+            let k = dot(rest, new)
+            rest = zip(rest, new).map { $0 - k * $1 }
+            if basis.isEmpty { whole = dot(rest, rest) }
+            basis.append(new)
+        }
+        return 1 - dot(rest, rest) / whole
+    }
+
+    func testAliases() throws {
+        let (t, y, error) = variable(300, period: 0.567, span: 60)
+        let found = try XCTUnwrap(Periodogram(times: t, values: y, errors: error, periods: 0.1...20)), own = 1 / 0.567
+        let aliases = found.aliases(of: 0.567, day: 1)
+        XCTAssertEqual(aliases.map(\.shift), [-2, -1, 1, 2])
+        // The first one is of a negative frequency
+        for (alias, frequency) in zip(aliases, [2 - own, own - 1, own + 1, own + 2]) { XCTAssertEqual(alias.period, 1 / frequency, accuracy: 1e-9) }
+        XCTAssertEqual(found.sampling(day: 1).map(\.name), ["½ d", "1 d"])
+        XCTAssertEqual(found.alias(1 / (own + 1.002), of: 0.567, day: 1), "+1/d")
+        XCTAssertEqual(found.alias(1 / (2 - own), of: 0.567, day: 1), "−2/d")
+        XCTAssertNil(found.alias(0.9, of: 0.567, day: 1))
+        // Too short for those of the year, and then seen in a half of each of them
+        XCTAssertNil(found.alias(1 / (own + 1 / 365.25), of: 0.567, day: 1).flatMap { $0.hasSuffix("yr") ? $0 : nil })
+        let long = variable(2000, period: 0.567, span: 1800), seasons = long.t.indices.filter { (long.t[$0] - 2_460_000).truncatingRemainder(dividingBy: 365.25) < 180 }
+        let years = try XCTUnwrap(Periodogram(times: seasons.map { long.t[$0] }, values: seasons.map { long.y[$0] }, errors: nil, periods: 0.3...2))
+        XCTAssertEqual(years.alias(1 / (own - 1 / 365.25), of: 0.567, day: 1), "−1/yr")
+        XCTAssertNil(years.alias(1 / (own - 0.5 / 365.25), of: 0.567, day: 1))
+        // The window, directly
+        let expected = found.expected(for: 0.567), start = t.min()!, w = error.map { 1 / ($0 * $0) }, total = w.reduce(0, +)
+        for i in stride(from: 0, to: expected.count, by: 53) {
+            let seen = [found.frequency(i) - own, found.frequency(i) + own].map { f -> Double in
+                let angle = t.map { 2 * Double.pi * f * ($0 - start) }
+                return pow(zip(angle, w).reduce(0) { $0 + cos($1.0) * $1.1 } / total, 2) + pow(zip(angle, w).reduce(0) { $0 + sin($1.0) * $1.1 } / total, 2)
+            }
+            XCTAssertEqual(expected[i], found.peaks[0].power * seen.max()!, accuracy: 0.05)
+        }
+        // Without gaps there are none
+        let even = (0..<3000).map { Double($0) * 0.02 }, space = try XCTUnwrap(Periodogram(times: even, values: even.map { sin($0 * 5) }, errors: nil, periods: 0.1...20))
+        XCTAssertTrue(space.aliases(of: 1.2566, day: 1).isEmpty)
+        XCTAssertTrue(space.sampling(day: 1).isEmpty)
+        // Nor in less than a day
+        XCTAssertTrue(space.aliases(of: 1.2566, day: 86400).isEmpty)
+        XCTAssertTrue(space.expected(for: 1000).allSatisfy { $0 == 0 })
+    }
+
+    func testFolding() throws {
+        XCTAssertEqual(Periodogram.phases([10, 10.5, 12.25, 9.75, 8], period: 2, epoch: 10), [0, 0.25, 0.125, 0.875, 0])
+        // Just before the epoch, where the difference is lost in rounding
+        XCTAssertEqual(Periodogram.phases([-1e-20], period: 1, epoch: 0), [0])
+        let phases = (0..<1000).map { Double($0) / 1000 }
+        let medians = Periodogram.medians(phases: phases + [0.5, .nan], values: phases.map { $0 < 0.5 ? 1 : 2 } + [1e6, 3])
+        XCTAssertEqual(medians.phases.count, 50)
+        XCTAssertEqual(medians.values, (0..<50).map { $0 < 25 ? 1 : 2 })
+        // Of times at equal steps, and at random
+        XCTAssertEqual(try XCTUnwrap(Periodogram.usualRange(times: (0..<1000).map { Double($0) * 0.02 }, isDays: true)).lowerBound, 0.04, accuracy: 1e-6)
+        let nights = variable(300, period: 1, span: 200).t
+        XCTAssertLessThanOrEqual(try XCTUnwrap(Periodogram.usualRange(times: nights, isDays: true)).lowerBound, 0.1)
+        XCTAssertNil(Periodogram.usualRange(times: [1, 2, 3], isDays: true))
+    }
+
     // MARK: Spectra and light curves
 
     private func table(_ fptr: UnsafeMutablePointer<fitsfile>, _ columns: [(name: String, format: String, unit: String, values: [Double])],
