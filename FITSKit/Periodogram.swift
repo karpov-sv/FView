@@ -6,7 +6,15 @@ import Foundation
 /// The grid and the peaks are as in the period search of lcserver.
 public struct Periodogram: Sendable {
     public struct Peak: Sendable, Equatable {
-        public let period, power: Double
+        /// By the fit of the harmonics around the peak, with its error, if it could be found.
+        public let period: Double
+        public let error: Double?
+        /// The part of the variance that these harmonics explain.
+        public let explained: Double
+        /// Whether it is not the best one, but cannot be told from it.
+        public let isAmbiguous: Bool
+        /// In the periodogram.
+        public let power: Double
         /// Probability of a peak as high as this in noise (Baluev 2008). Nil with several harmonics, when it is not known.
         public let falseAlarm: Double?
     }
@@ -16,7 +24,7 @@ public struct Periodogram: Sendable {
     public let first, step: Double
     /// From 0 to 1.
     public let power: [Double]
-    /// The highest first.
+    /// That which fits best is the first. Not always the highest one.
     public let peaks: [Peak]
     /// Whether the steps are too long for all the peaks to be seen, as there would be too many of them.
     public let isCoarse: Bool
@@ -30,6 +38,9 @@ public struct Periodogram: Sendable {
     /// Across the width of a peak.
     private static let samplesPerPeak = 5.0
     private static let maxPeaks = 5
+    /// Fitted to the peaks, unless there were more in the periodogram.
+    private static let leastFitted = 3
+    public var fittedHarmonics: Int { max(harmonics, Self.leastFitted) }
     public static let maxHarmonics = 4
     public static let leastPoints = 10
     private static func maxFrequencies(_ harmonics: Int) -> Int { harmonics == 1 ? 1_000_000 : 300_000 }
@@ -57,13 +68,13 @@ public struct Periodogram: Sendable {
     /// - Returns: Nil if there are too few points, they are all the same, or the task was cancelled.
     public init?(times: [Double], values: [Double], errors: [Double]?, periods: ClosedRange<Double>, harmonics: Int = 1) {
         guard periods.lowerBound > 0, periods.lowerBound < periods.upperBound, (1...Self.maxHarmonics).contains(harmonics) else { return nil }
-        var kept = times.indices.filter { times[$0].isFinite && values[$0].isFinite }, weights = [Double](repeating: 1, count: kept.count)
+        var kept = times.indices.filter { times[$0].isFinite && values[$0].isFinite }, weights = [Double](repeating: 1, count: kept.count), hasErrors = false
         if let errors {
             let known = kept.filter { errors[$0].isFinite && errors[$0] > 0 }
-            if known.count * 2 > kept.count { (kept, weights) = (known, known.map { 1 / (errors[$0] * errors[$0]) }) }
+            if known.count * 2 > kept.count { (kept, weights, hasErrors) = (known, known.map { 1 / (errors[$0] * errors[$0]) }, true) }
         }
         guard kept.count >= max(Self.leastPoints, 2 * harmonics + 2) else { return nil }
-        let total = weights.reduce(0, +)
+        let total = weights.reduce(0, +), given = weights
         for i in weights.indices { weights[i] /= total }
         let start = kept.lazy.map { times[$0] }.min()!, t = kept.map { times[$0] - start }, span = t.max()!
         let mean = zip(kept, weights).reduce(0) { $0 + values[$1.0] * $1.1 }, y = kept.map { values[$0] - mean }
@@ -92,19 +103,31 @@ public struct Periodogram: Sendable {
         let power = Self.solve(ofWeights, ofValues, count: count, harmonics: harmonics).map { min(max($0 / variance, 0), 1) }
         self.power = power
 
-        var highest = power.indices.dropFirst().dropLast().filter { power[$0] > power[$0 - 1] && power[$0] >= power[$0 + 1] }.sorted { power[$0] > power[$1] }
-        if highest.isEmpty { highest = [power.indices.max { power[$0] < power[$1] }!] }
+        let highest = Self.highest(power)
+        // A sinusoid alone, for the peaks that come only of the other harmonics to be told apart
+        let single = harmonics == 1 ? [] : Self.highest(Self.solve(ofWeights, ofValues, count: count, harmonics: 1)).prefix(3)
         let (first, step) = (first, step), deviation = Self.deviation(t, weights)
-        peaks = highest.prefix(Self.maxPeaks).map { i in
-            var at = Double(i)
-            if i > 0, i < power.count - 1 {
-                // The top of the parabola through the three
-                let bend = power[i - 1] - 2 * power[i] + power[i + 1]
-                if bend < 0 { at += min(max((power[i - 1] - power[i + 1]) / (2 * bend), -0.5), 0.5) }
-            }
-            return Peak(period: 1 / (first + step * at), power: power[i],
-                        falseAlarm: harmonics == 1 ? Self.falseAlarm(power[i], points: t.count, highest: high, deviation: deviation) : nil)
+        let fit = PeriodFit(times: t, values: y, weights: given, hasErrors: hasErrors, harmonics: max(harmonics, Self.leastFitted))
+        guard let ranked = fit.rank(highest.map { first + step * Double($0) }, others: single.map { first + step * Double($0) }, within: low...high), let best = ranked.first?.fit else { return nil }
+        let scale = fit.scale(best)
+        peaks = ranked.map { peak, its in
+            let i = min(max(Int(((its.frequency - first) / step).rounded()), 0), power.count - 1)
+            let height = power[peak.map { highest[$0] } ?? (max(i - 2, 0)...min(i + 2, power.count - 1)).max { power[$0] < power[$1] }!]
+            return Peak(period: 1 / its.frequency, error: its.error.map { $0 * scale.squareRoot() / (its.frequency * its.frequency) }, explained: 1 - its.chi2 / fit.whole,
+                        isAmbiguous: its.frequency != best.frequency && its.sinusoid > best.sinusoid / 2 && (its.chi2 - best.chi2) / scale < PeriodFit.ambiguous, power: height,
+                        falseAlarm: harmonics == 1 ? Self.falseAlarm(height, points: t.count, highest: high, deviation: deviation) : nil)
         }
+    }
+
+    /// The one next to a frequency, if there is any.
+    public func peak(at frequency: Double) -> Peak? {
+        peaks.min { abs(1 / $0.period - frequency) < abs(1 / $1.period - frequency) }.flatMap { abs(1 / $0.period - frequency) < width / 2 ? $0 : nil }
+    }
+
+    /// Places of the highest peaks.
+    private static func highest(_ power: [Double]) -> [Int] {
+        let peaks = power.indices.dropFirst().dropLast().filter { power[$0] > power[$0 - 1] && power[$0] >= power[$0 + 1] }.sorted { power[$0] > power[$1] }
+        return peaks.isEmpty ? [power.indices.max { power[$0] < power[$1] }!] : Array(peaks.prefix(maxPeaks))
     }
 
     private static func deviation(_ t: [Double], _ weights: [Double]) -> Double {
@@ -174,14 +197,25 @@ public struct Periodogram: Sendable {
         return i + 1 < window.count ? window[i] + (window[i + 1] - window[i]) * (at - Double(i)) : 0
     }
 
-    /// The power that a sinusoid of this period, and nothing else, would have at each frequency.
-    public func expected(for period: Double) -> [Double] {
-        let own = 1 / period, place = Int(((own - first) / step).rounded())
-        guard power.indices.contains(place) else { return power.map { _ in 0 } }
-        let height = power[max(place - 1, 0)...min(place + 1, power.count - 1)].max()!
-        // A sinusoid is one of the same negative frequency as well
-        return power.indices.map { height * max(window(at: frequency($0) - own), window(at: frequency($0) + own)) }
+    /// Height at a frequency. Zero if it is out of the range.
+    private func height(at frequency: Double) -> Double {
+        let place = ((frequency - first) / step).rounded()
+        guard place >= 0, place < Double(power.count) else { return 0 }
+        return power[max(Int(place) - 2, 0)...min(Int(place) + 2, power.count - 1)].max()!
     }
+
+    /// Its power at each frequency, if there was nothing but this period: that of each of its harmonics, seen again wherever the times make it.
+    public func expected(for period: Double) -> [Double] {
+        let harmonics = (1...fittedHarmonics).map { (frequency: Double($0) / period, height: height(at: Double($0) / period)) }.filter { $0.height > 0 }
+        // A sinusoid is one of the same negative frequency as well
+        return power.indices.map { i in
+            let frequency = frequency(i)
+            return harmonics.reduce(0) { max($0, $1.height * max(window(at: frequency - $1.frequency), window(at: frequency + $1.frequency))) }
+        }
+    }
+
+    /// The harmonic that is the highest: the second one if there are two waves in a cycle.
+    public func strongest(of period: Double) -> Int { (1...fittedHarmonics).max { height(at: Double($0) / period) < height(at: Double($1) / period) }! }
 
     /// Whether the times repeat with this frequency well enough for a signal to be seen again so far from its own one.
     private func isRepeated(_ frequency: Double) -> Bool {
@@ -200,11 +234,21 @@ public struct Periodogram: Sendable {
         }
     }
 
-    /// Which alias of a period another one is, within the width of a peak: by how many cycles a day or a year they differ. Nil if none.
-    public func alias(_ other: Double, of period: Double, day: Double) -> String? {
-        if let daily = aliases(of: period, day: day).first(where: { abs(1 / $0.period - 1 / other) < width }) { return Self.name(daily.shift, "d") }
-        let difference = 1 / other - 1 / period, year = 365.25 * day
-        return [-3, -2, -1, 1, 2, 3].first { isRepeated(Double(abs($0)) / year) && abs(difference - Double($0) / year) < width }.map { Self.name($0, "yr") }
+    /// What another period is to this one, within the width of a peak: a multiple, a harmonic, or an alias of these, by how many cycles a day or a year they differ. Nil if nothing.
+    /// - Parameter day: Nil if it is not known.
+    public func relation(_ other: Double, to period: Double, day: Double?) -> String? {
+        for k in 2...3 where abs(1 / other - 1 / period / Double(k)) < width / 2 { return "\(k)P" }
+        for k in 1...fittedHarmonics {
+            let part = period / Double(k), name = k == 1 ? "" : "P/\(k)", difference = 1 / other - 1 / part
+            if k > 1, abs(difference) < width / 2 { return name }
+            guard let day else { continue }
+            var alias: String?
+            if let daily = aliases(of: part, day: day).first(where: { abs(1 / $0.period - 1 / other) < width }) { alias = Self.name(daily.shift, "d") }
+            let year = 365.25 * day
+            if alias == nil { alias = [-3, -2, -1, 1, 2, 3].first { isRepeated(Double(abs($0)) / year) && abs(difference - Double($0) / year) < width }.map { Self.name($0, "yr") } }
+            if let alias { return k == 1 ? alias : name + " " + alias }
+        }
+        return nil
     }
 
     public static func name(_ shift: Int, _ unit: String) -> String { (shift < 0 ? "−" : "+") + "\(abs(shift))/\(unit)" }

@@ -33,6 +33,7 @@
 		2C132DC6EB373EFD8DC29DB5 /* Document.swift in Sources */ = {isa = PBXBuildFile; fileRef = 65C69310730F5314AF9935FF /* Document.swift */; };
 		308F9087ECC7B71CE69FAE50 /* eval_f.c in Sources */ = {isa = PBXBuildFile; fileRef = A78003E52800BA74D956AFA3 /* eval_f.c */; };
 		32699AC24AB3673FFE9962D2 /* OnlineTables.swift in Sources */ = {isa = PBXBuildFile; fileRef = B204715107B175D405CE9C90 /* OnlineTables.swift */; };
+		328331CC39ECB1AF47B5775B /* PeriodFit.swift in Sources */ = {isa = PBXBuildFile; fileRef = 689049955EA17B42110D3865 /* PeriodFit.swift */; };
 		32889DFFA38D7A438BDEC954 /* getcoluj.c in Sources */ = {isa = PBXBuildFile; fileRef = 4D82DF6B688BD0AD2D8F21ED /* getcoluj.c */; };
 		329401EB85103F43507D8FF6 /* RadialProfile.swift in Sources */ = {isa = PBXBuildFile; fileRef = 519C391B5E03A9A580DF5E15 /* RadialProfile.swift */; };
 		348A9DC6F4A3E42A9B817152 /* getcolsb.c in Sources */ = {isa = PBXBuildFile; fileRef = 6E20E9DB369842B174BA8C9C /* getcolsb.c */; };
@@ -279,6 +280,7 @@
 		61C2781DCD85951A7A7AF477 /* simplerng.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = simplerng.c; sourceTree = "<group>"; };
 		65C69310730F5314AF9935FF /* Document.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Document.swift; sourceTree = "<group>"; };
 		67E3F683A89FEF03BC3B73F6 /* putcolk.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = putcolk.c; sourceTree = "<group>"; };
+		689049955EA17B42110D3865 /* PeriodFit.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PeriodFit.swift; sourceTree = "<group>"; };
 		6943C927E7044636DE673017 /* getcolb.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = getcolb.c; sourceTree = "<group>"; };
 		6976167800840F788B8C2AC3 /* MarkTip.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarkTip.swift; sourceTree = "<group>"; };
 		6E20E9DB369842B174BA8C9C /* getcolsb.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = getcolsb.c; sourceTree = "<group>"; };
@@ -463,6 +465,7 @@
 				C8BC66912C2578FCEF9E13BA /* OtherFormats.swift */,
 				E4992655A5932F9D37F36F0D /* Overview.swift */,
 				2AF5EAF83165662AAC67FD15 /* Parquet.swift */,
+				689049955EA17B42110D3865 /* PeriodFit.swift */,
 				4E152911F9174515263D9989 /* Periodogram.swift */,
 				1B263C0FAFAD898BBED0ED65 /* PhotometricCatalogue.swift */,
 				0DF0A1A314F163B683E95FA3 /* Plot.swift */,
@@ -1020,6 +1023,7 @@
 				544FEA8162737D18E332C535 /* OtherFormats.swift in Sources */,
 				B5AAD226C7DED0DA5928F1A3 /* Overview.swift in Sources */,
 				1142E3056F624FAA67A43C27 /* Parquet.swift in Sources */,
+				328331CC39ECB1AF47B5775B /* PeriodFit.swift in Sources */,
 				939C53AFB497D514BC8E3733 /* Periodogram.swift in Sources */,
 				C4237BA24CE99BE137776543 /* PhotometricCatalogue.swift in Sources */,
 				FCAE44063288592831760C3C /* Plot.swift in Sources */,

@@ -113,8 +113,7 @@ final class PeriodModel {
             }
         }
         // More exactly, if it is one of those found
-        let place = curve.periods.count - 1 - best, found = periodogram.peaks.first { abs(1 / $0.period - periodogram.frequency(place)) <= periodogram.step }
-        choose(found?.period ?? curve.periods[best])
+        choose(periodogram.peak(at: 1 / curve.periods[best])?.period ?? curve.periods[best])
     }
 
     func clear() {
@@ -134,7 +133,8 @@ final class PeriodModel {
         if expected?.period != period { expected = (period, periodogram.expected(for: period).reversed()) }
         data.series.append(.init(x: curve.periods, y: expected!.power, colour: .systemOrange.withAlphaComponent(0.8), isReadable: false))
         if let day = Self.day(unit) {
-            data.markers += periodogram.aliases(of: period, day: day).map { .init(x: $0.period, label: Periodogram.name($0.shift, "d"), isDimmed: true) }
+            let k = periodogram.strongest(of: period), part = k == 1 ? "" : "P/\(k) "
+            data.markers += periodogram.aliases(of: period / Double(k), day: day).map { .init(x: $0.period, label: part + Periodogram.name($0.shift, "d"), isDimmed: true) }
             data.markers += periodogram.sampling(day: day).map { .init(x: $0.period, label: $0.name, isDimmed: true) }
         }
         return data
@@ -143,10 +143,10 @@ final class PeriodModel {
     /// In the units of the times. Nil if these are not known.
     private static func day(_ unit: String?) -> Double? { unit.flatMap { ["d": 1, "h": 24, "min": 1440, "s": 86400][$0] } }
 
-    /// What makes a peak an alias of the period chosen, if it is one.
-    func alias(_ peak: Periodogram.Peak, unit: String?) -> String? {
-        guard let period, let periodogram, let day = Self.day(unit), peak.period != period else { return nil }
-        return periodogram.alias(peak.period, of: period, day: day)
+    /// What a peak is to the period chosen, if there is anything between them.
+    func relation(_ peak: Periodogram.Peak, unit: String?) -> String? {
+        guard let period, let periodogram, peak.period != period else { return nil }
+        return periodogram.relation(peak.period, to: period, day: Self.day(unit))
     }
 
     var readout: String {
@@ -207,7 +207,7 @@ struct PeriodogramPane: View {
             PeriodogramReadout(model: model)
             Spacer(minLength: 0)
             Toggle("Aliases", isOn: $model.showsAliases)
-                .help("What the times of the points alone make of the period chosen: in orange, the power that it would have elsewhere if there was nothing else. Marked are its aliases, a cycle or two per day from it, and the periods of the day and the year, where the points repeat with them")
+                .help("What the times of the points alone make of the period chosen: in orange, the power that there would be if there was nothing but it and its harmonics. Marked are the aliases of the strongest of these, a cycle or two per day from it, and the periods of the day and the year, where the points repeat with them")
             Button { model.showsPlot = false } label: { Image(systemName: "xmark") }
                 .buttonStyle(.borderless).help("Hide the periodogram").accessibilityLabel("Hide")
         }
@@ -290,9 +290,11 @@ struct PeriodView: View {
                 Button { model.choose(peak.period) } label: {
                     HStack(spacing: 6) {
                         Text(verbatim: PeriodModel.text(peak.period))
-                        if let alias = model.alias(peak, unit: plot.timeUnit) { Text(verbatim: alias).foregroundStyle(.secondary).help("An alias of the period chosen: they differ by this many cycles per day or per year") }
+                        if let relation = model.relation(peak, unit: plot.timeUnit) {
+                            Text(verbatim: relation).foregroundStyle(.secondary).help("What it is to the period chosen, P: its harmonic or multiple, or an alias of these, which differs by this many cycles per day or per year")
+                        }
                         Spacer(minLength: 0)
-                        Text(verbatim: String(format: "%.3f", peak.power)).foregroundStyle(.secondary)
+                        Text(verbatim: String(format: "%.3f", peak.explained)).foregroundStyle(.secondary)
                         if let chance = peak.falseAlarm {
                             Text(verbatim: chance < 1e-99 ? "< 1e-99" : String(format: "%.1g", chance)).foregroundStyle(.secondary).frame(width: 52, alignment: .trailing)
                         }
@@ -308,7 +310,9 @@ struct PeriodView: View {
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
         }
-        .help("The highest peaks: their periods and powers" + (periodogram.harmonics == 1 ? ", and the probability of one as high in white noise" : "") + ". Click one to take it. Some may be the same period seen through the gaps between the points")
+        .help("The highest peaks, with \(periodogram.fittedHarmonics) harmonics fitted to each. The best is the first: the part of the variance that the fit explains" + (periodogram.harmonics == 1 ? ", and the probability of a peak as high in white noise" : "") + ". Click one to take it. Some may be the same period seen through the gaps between the points")
+        let ambiguous = periodogram.peaks.filter(\.isAmbiguous)
+        if !ambiguous.isEmpty { warning("The points cannot tell " + ambiguous.map { PeriodModel.text($0.period) }.joined(separator: " and ") + " from the best one") }
         if periodogram.isCoarse { warning("There are too many periods to try, so some peaks may be missed. Look in a narrower range") }
     }
 
@@ -324,6 +328,14 @@ struct PeriodView: View {
             Button("×2") { model.choose(model.period.map { $0 * 2 }) }.disabled(model.period == nil).help("Twice as long, as for a binary with two eclipses in a cycle")
         }
         .help("Found, or typed here")
+        if let peak = model.periodogram?.peaks.first(where: { $0.period == model.period }) {
+            Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 8, verticalSpacing: 3) {
+                InspectorValue(title: "Error", value: peak.error.map { "± " + String(format: "%.2g", $0) } ?? "not known")
+                    .help("By the fit, and larger than for white noise if the residuals are not such")
+                InspectorValue(title: "Power", value: String(format: "%.4f", peak.power)).help("Height of the peak in the periodogram")
+            }
+            .inspectorValues()
+        }
         InspectorRow("Phase 0 at") { field("Phase 0 at", $model.epoch, usual: model.usualEpoch(of: plot), digits: 10) }.help("The time when the phase is 0. If left empty, it is that of the first point")
         Toggle("Fold", isOn: $model.isFolded).disabled(model.period == nil).help("Plot the light curve against the phase, two cycles of it, with the medians")
     }

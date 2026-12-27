@@ -1,0 +1,205 @@
+import Foundation
+
+/// Harmonics of a frequency fitted to a light curve together with its level, for the peaks of a periodogram to be told apart and to have errors.
+///
+/// The same as `refine_peaks` in the period search of lcserver, without the trends.
+struct PeriodFit {
+    /// From the first point.
+    private let times: [Double]
+    /// About their weighted mean.
+    private let values: [Double], weights: [Double], total: Double
+    private let hasErrors: Bool
+    private let harmonics: Int
+    let span: Double
+    /// About the mean.
+    let whole: Double
+
+    /// Peaks with a scaled difference of chi-squared less than this cannot be told apart: five sigma.
+    static let ambiguous = 25.0
+    /// Trial frequencies across the width of a peak.
+    private static let samples = 21
+
+    struct Fitted {
+        var frequency: Double
+        /// Nil if there is no minimum next to it.
+        var error: Double?
+        var chi2: Double
+        /// How much worse than white the noise is on the scale of a tenth of a cycle.
+        let redness: Double
+        /// The part of the variance that a sinusoid alone explains, without the other harmonics.
+        var sinusoid = 0.0
+    }
+
+    /// - Parameter weights: One over the squares of the errors, or all the same if these are not known.
+    init(times: [Double], values: [Double], weights: [Double], hasErrors: Bool, harmonics: Int) {
+        (self.times, self.weights, self.hasErrors, self.harmonics) = (times, weights, hasErrors, harmonics)
+        total = weights.reduce(0, +)
+        let mean = zip(values, weights).reduce(0) { $0 + $1.0 * $1.1 } / total
+        self.values = values.map { $0 - mean }
+        span = (times.max() ?? 0) - (times.min() ?? 0)
+        whole = zip(self.values, weights).reduce(0) { $0 + $1.0 * $1.0 * $1.1 }
+    }
+
+    /// What differences of chi-squared are divided by, as errors in files are often too small.
+    func scale(_ best: Fitted) -> Double {
+        let reduced = best.chi2 / Double(max(times.count - 2 * harmonics - 1, 1))
+        // Of values that have no noise at all something is left by rounding
+        return max(reduced, hasErrors ? 1 : 1e-12 * whole / Double(times.count))
+    }
+
+    // MARK: One frequency
+
+    /// Weighted means of the harmonics and their products, from which the level is taken out.
+    private func solve(_ frequency: Double, harmonics n: Int) -> (chi2: Double, coefficients: [Double], level: Double) {
+        let size = 2 * n
+        var a = [Double](repeating: 0, count: size * size), b = [Double](repeating: 0, count: size), means = b, h = b
+        times.withUnsafeBufferPointer { times in values.withUnsafeBufferPointer { values in weights.withUnsafeBufferPointer { weights in
+            a.withUnsafeMutableBufferPointer { a in b.withUnsafeMutableBufferPointer { b in means.withUnsafeMutableBufferPointer { means in h.withUnsafeMutableBufferPointer { h in
+                for i in times.indices {
+                    Self.fill(h, frequency * times[i], n)
+                    let w = weights[i], value = values[i]
+                    for p in 0..<size {
+                        let weighted = w * h[p]
+                        means[p] += weighted
+                        b[p] += weighted * value
+                        for q in 0...p { a[p * size + q] += weighted * h[q] }
+                    }
+                }
+            } } } }
+        } } }
+        for p in 0..<size { for q in 0...p { a[p * size + q] -= means[p] * means[q] / total } }
+        // By Cholesky, without what the times cannot tell from the rest
+        var isKept = [Bool](repeating: true, count: size), explained = 0.0
+        for p in 0..<size {
+            var pivot = a[p * size + p]
+            for k in 0..<p where isKept[k] { pivot -= a[p * size + k] * a[p * size + k] }
+            guard pivot > 1e-9 * total else {
+                isKept[p] = false
+                continue
+            }
+            let root = pivot.squareRoot()
+            for k in 0..<p where isKept[k] { b[p] -= a[p * size + k] * b[k] }
+            b[p] /= root
+            explained += b[p] * b[p]
+            for r in p + 1..<max(size, p + 1) {
+                for k in 0..<p where isKept[k] { a[r * size + p] -= a[r * size + k] * a[p * size + k] }
+                a[r * size + p] /= root
+            }
+            a[p * size + p] = root
+        }
+        var coefficients = [Double](repeating: 0, count: size)
+        for p in stride(from: size - 1, through: 0, by: -1) where isKept[p] {
+            var value = b[p]
+            for r in p + 1..<max(size, p + 1) where isKept[r] { value -= a[r * size + p] * coefficients[r] }
+            coefficients[p] = value / a[p * size + p]
+        }
+        return (max(whole - explained, 0), coefficients, -zip(coefficients, means).reduce(0) { $0 + $1.0 * $1.1 } / total)
+    }
+
+    /// The cosine and the sine of each harmonic.
+    private static func fill(_ h: UnsafeMutableBufferPointer<Double>, _ cycles: Double, _ n: Int) {
+        let angle = 2 * Double.pi * (cycles - cycles.rounded(.down)), c = cos(angle), s = sin(angle)
+        var (re, im) = (c, s)
+        for k in 0..<n {
+            (h[2 * k], h[2 * k + 1]) = (re, im)
+            (re, im) = (re * c - im * s, re * s + im * c)
+        }
+    }
+
+    private func chi2(_ frequencies: [Double]) -> [Double] {
+        var result = [Double](repeating: 0, count: frequencies.count)
+        result.withUnsafeMutableBufferPointer { result in
+            // Each of them has a place of its own
+            nonisolated(unsafe) let result = result
+            DispatchQueue.concurrentPerform(iterations: frequencies.count) { result[$0] = solve(frequencies[$0], harmonics: harmonics).chi2 }
+        }
+        return result
+    }
+
+    // MARK: A peak
+
+    /// The best frequency next to this one, within the width of a peak or a bit more. Nil if the task was cancelled.
+    func refine(_ frequency: Double) -> Fitted? {
+        let step = 1 / span / Double(Self.samples - 1)
+        var middle = frequency, best = Fitted(frequency: frequency, chi2: .infinity, redness: 1)
+        // It may be a bit further away than expected
+        for _ in 0..<3 {
+            guard !Task.isCancelled else { return nil }
+            let around = (0..<Self.samples).map { (i: Int) -> Double in middle + step * Double(i - Self.samples / 2) }
+            let grid = around.filter { $0 > 0 }, found = chi2(grid)
+            let i = found.indices.min { found[$0] < found[$1] }!
+            best = Fitted(frequency: grid[i], chi2: found[i], redness: 1)
+            guard i > 0, i < grid.count - 1 else {
+                middle = grid[i]
+                continue
+            }
+            // The parabola through the three, its bend being how well the frequency is known
+            let bend = found[i - 1] - 2 * found[i] + found[i + 1]
+            guard bend > 0 else { break }
+            let slope: Double = found[i - 1] - found[i + 1], between: Double = grid[i] + 0.5 * step * slope / bend
+            let its = solve(between, harmonics: harmonics).chi2
+            if its < best.chi2 { (best.frequency, best.chi2) = (between, its) }
+            best.error = step * (2 / bend).squareRoot()
+            break
+        }
+        let redness = redness(best.frequency)
+        return Fitted(frequency: best.frequency, error: best.error.map { $0 * redness }, chi2: best.chi2, redness: redness, sinusoid: 1 - solve(best.frequency, harmonics: 1).chi2 / whole)
+    }
+
+    /// The scatter of the means of the residuals over a tenth of a cycle, to that expected of white noise (Pont, Zucker & Queloz 2006). One if there are too few points to tell.
+    private func redness(_ frequency: Double) -> Double {
+        let (_, coefficients, level) = solve(frequency, harmonics: harmonics)
+        var h = [Double](repeating: 0, count: 2 * harmonics)
+        var residuals = h.withUnsafeMutableBufferPointer { h in
+            times.indices.map { i -> Double in
+                Self.fill(h, frequency * times[i], harmonics)
+                var rest = values[i] - level
+                for k in h.indices { rest -= h[k] * coefficients[k] }
+                return rest * weights[i].squareRoot()
+            }
+        }
+        let mean = residuals.reduce(0, +) / Double(residuals.count)
+        for i in residuals.indices { residuals[i] -= mean }
+        var bins: [Int: (sum: Double, squares: Double, count: Int)] = [:]
+        for (time, residual) in zip(times, residuals) {
+            let its = bins[Int(time * frequency * 10), default: (0, 0, 0)]
+            bins[Int(time * frequency * 10)] = (its.sum + residual, its.squares + residual * residual, its.count + 1)
+        }
+        let full = bins.values.filter { $0.count > 1 }
+        guard full.count >= 3 else { return 1 }
+        let white = full.reduce(0) { $0 + $1.squares } / Double(full.reduce(0) { $0 + $1.count })
+        let binned = full.reduce(0) { $0 + $1.sum * $1.sum / Double($1.count) } / Double(full.count)
+        return white > 0 ? max((binned / white).squareRoot(), 1) : 1
+    }
+
+    // MARK: All of them
+
+    /// The peaks refined, the best first, each with its number among those given, or nil if the best one was not among them.
+    /// - Parameters:
+    ///   - others: To be tried as well.
+    ///   - range: Of frequencies, for nothing out of it to be tried.
+    func rank(_ frequencies: [Double], others: [Double], within range: ClosedRange<Double>) -> [(peak: Int?, fit: Fitted)]? {
+        var result: [(peak: Int?, fit: Fitted)] = []
+        /// False if the task was cancelled.
+        func add(_ frequency: Double, _ peak: Int?) -> Bool {
+            guard peak != nil || range.contains(frequency) else { return true }
+            guard let new = refine(frequency) else { return false }
+            if peak != nil || range.contains(new.frequency), !result.contains(where: { abs($0.fit.frequency - new.frequency) < 0.5 / span }) { result.append((peak, new)) }
+            return true
+        }
+        func best() -> Fitted { result.min { $0.fit.chi2 < $1.fit.chi2 }!.fit }
+        for (i, frequency) in frequencies.enumerated() { guard add(frequency, i) else { return nil } }
+        for frequency in others { guard add(frequency, nil) else { return nil } }
+        guard !result.isEmpty else { return [] }
+        // Twice the period, for two different waves in a cycle, and its parts, as all the multiples of a period have the same waves
+        guard add(best().frequency / 2, nil) else { return nil }
+        let first = best()
+        for k in 2...max(harmonics, 2) { guard add(first.frequency * Double(k), nil) else { return nil } }
+
+        // Those that fit no worse may be made of the higher harmonics only: multiples of the period, or what equal steps between the points make of it
+        let least = best(), scale = scale(least) * least.redness * least.redness
+        let place = result.indices.filter { (result[$0].fit.chi2 - least.chi2) / scale < Self.ambiguous }.max { result[$0].fit.sinusoid < result[$1].fit.sinusoid }!
+        let chosen = result.remove(at: place)
+        return [chosen] + result.filter { $0.peak != nil }.sorted { $0.fit.chi2 < $1.fit.chi2 }
+    }
+}
