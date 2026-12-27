@@ -1452,6 +1452,40 @@ final class Tests: XCTestCase {
         XCTAssertEqual(RowPlot(x: x, y: y, error: nil, bands: nil, order: [3], xLabel: "", yLabel: "", time: nil).row(series: 0, index: 0), 0)
     }
 
+    func testNamesOfLightCurves() throws {
+        func plot(_ names: String, _ row: (Int) -> String) throws -> Plot? {
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("names-\(UUID().uuidString).csv")
+            try Data((names + "\n" + (0..<20).map(row).joined(separator: "\n") + "\n").utf8).write(to: url)
+            defer { try? FileManager.default.removeItem(at: url) }
+            let file = try FITSFile(url: url), hdu = try XCTUnwrap(file.hdus.first { if case .table = $0.content { return true } else { return false } }), plot = file.plot(for: hdu)
+            // The groups go by the header only
+            XCTAssertEqual(file.graphKind(of: hdu) == .time, plot != nil)
+            return plot
+        }
+        let applause = try XCTUnwrap(plot("mag_RP,natmag,natmag_error,magerr,mag_g,mjd") { "9.5,10.\($0),0.1,0.2,10.5,\(26000 + $0).5" })
+        XCTAssertEqual([applause.yLabel, applause.xLabel], ["natmag", "mjd"])
+        XCTAssertEqual(applause.series[0].error?.first, 0.1)
+        XCTAssertTrue(applause.invertedY && applause.isLightCurve)
+        let dasch = try XCTUnwrap(plot("magcal_magdep,magcal_local_rms,mjd,magerr,mag_g") { "10.\($0),0.3,\(11000 + $0).5,0.15,9.9" })
+        XCTAssertEqual(dasch.yLabel, "magcal_magdep")
+        XCTAssertEqual(dasch.series[0].error?.first, 0.15)
+        // Any band, but not an error or a limit of it
+        XCTAssertEqual(try plot("mjd,mag_lim,mag_err,mag_V") { "\(50000 + $0).5,20.5,0.1,12.\($0)" }?.yLabel, "mag_V")
+        XCTAssertNil(try plot("mjd,mag_lim,mag_err") { "\(50000 + $0).5,20.5,0.\($0 + 1)" })
+        // Both flux and magnitude, by the other date
+        let asas = try XCTUnwrap(plot("jd,flux,flux_err,mag,mag_err,mjd") { "\(2458000 + $0).25,5.5,0.5,10.\($0),0.02,\(57999 + $0).75" })
+        XCTAssertEqual([asas.xLabel, asas.yLabel], ["jd", "mag"])
+        let together = try XCTUnwrap(asas.converted(to: applause))
+        XCTAssertEqual([together.series[0].x[0], together.series[0].x[19]], [57999.75, 58018.75])
+        XCTAssertEqual(together.xLabel, "mjd")
+        XCTAssertEqual(try XCTUnwrap(together.converted(to: asas)).series[0].x, asas.series[0].x)
+        XCTAssertEqual(applause.converted(26000...26001, to: asas), 2426000.5...2426001.5)
+        // Days counted from something else have no place there
+        let short = try XCTUnwrap(plot("jd,mag") { "\(8000 + $0).25,10.\($0)" })
+        XCTAssertNil(short.converted(to: applause))
+        XCTAssertNotNil(short.converted(to: asas))
+    }
+
     func testBandsOfTables() throws {
         var text = "hjd,mag,magerr,filtercode,exptime,n_bands\n"
         for i in 0..<30 { text += "\(2460000 + Double(i) * 0.7),\(15 + Double(i % 3)),0.0\(i % 5 + 1),\(["zg", "zr", "zi"][i % 3]),30.0,3\n" }

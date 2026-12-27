@@ -34,6 +34,8 @@ public struct Plot: Sendable {
     /// Whether the horizontal axis is one of time, and the unit of it if known: d, h, min or s.
     public var isLightCurve = false
     public var timeUnit: String?
+    /// The Julian date when the times are 0, if known.
+    var timeZero: Double?
     /// Remarks on how the data were understood, shown under the graph.
     public var notes: [String] = []
 
@@ -51,6 +53,12 @@ public struct Plot: Sendable {
     /// Wavelengths not known to be the vacuum ones are taken as those in the air, as for the lines marked.
     public func converted(to other: Plot) -> Plot? {
         guard (style == .points) == (other.style == .points), invertedY == other.invertedY else { return nil }
+        if let shift = timeShift(to: other) {
+            var result = self
+            for i in series.indices where shift != 0 { result.series[i].x = series[i].x.map { $0 + shift } }
+            (result.timeZero, result.xLabel) = (other.timeZero, other.xLabel)
+            return result
+        }
         guard let unit = wavelengthUnit, let wanted = other.wavelengthUnit else { return xLabel == other.xLabel ? self : nil }
         guard unit != wanted || isVacuum != other.isVacuum else { return self }
         guard let change = wavelengths(for: other) else { return unit == wanted ? self : nil }
@@ -60,8 +68,12 @@ public struct Plot: Sendable {
         return result
     }
 
+    /// What to add to the times, for Julian dates and modified ones to be together. Nil if it is not known.
+    private func timeShift(to other: Plot) -> Double? { timeZero.flatMap { own in other.timeZero.map { own - $0 } } }
+
     /// A range of the horizontal axis on that of another one. Nil if they have nothing in common.
     public func converted(_ range: ClosedRange<Double>, to other: Plot) -> ClosedRange<Double>? {
+        if let shift = timeShift(to: other) { return (range.lowerBound + shift)...(range.upperBound + shift) }
         guard let change = wavelengths(for: other) else { return xLabel == other.xLabel ? range : nil }
         return change(range.lowerBound)...change(range.upperBound)
     }
@@ -234,8 +246,17 @@ extension FITSFile {
     ]
     private static let timeNames = ["time", "bjd", "hjd", "jd", "mjd", "btjd", "barytime", "tmid"]
     private static let brightnessNames = [
-        "pdcsap_flux", "kspsap_flux", "det_flux", "sap_flux", "flux", "rate", "mag", "magnitude", "counts",
+        // Magnitudes go first where there are both, for different files to be compared
+        "pdcsap_flux", "kspsap_flux", "det_flux", "sap_flux", "mag", "magnitude", "flux", "rate", "counts",
+        // As measured, before it was converted to other bands: APPLAUSE and DASCH
+        "natmag", "magcal_magdep",
     ]
+
+    /// In some band, if there is nothing else.
+    private static func isBandMagnitude(_ column: FITSColumn) -> Bool {
+        let name = column.normalizedName
+        return name.hasPrefix("mag_") && column.isReal && !["err", "lim", "sig", "unc", "rms", "corr", "zp", "flag"].contains(where: name.contains)
+    }
 
     /// Enough for any real spectrum or light curve, and fast enough to read.
     private static let maxPoints = 2_000_000
@@ -486,7 +507,7 @@ extension FITSFile {
             return .spectrum(wave: x, isLogarithm: wave == nil, flux: flux)
         }
         let scalars = numeric.filter { $0.repeatCount == 1 }
-        if let time = find(timeNames, in: scalars), let flux = find(brightnessNames, in: scalars) { return .lightCurve(time: time, flux) }
+        if let time = find(timeNames, in: scalars), let flux = find(brightnessNames, in: scalars) ?? scalars.first(where: isBandMagnitude) { return .lightCurve(time: time, flux) }
         return nil
     }
 
@@ -526,13 +547,15 @@ extension FITSFile {
             return plot
         case .lightCurve(let time, let flux):
             let scalars = numeric.filter { $0.repeatCount == 1 }
-            let error = Self.find(["\(flux.normalizedName)_err", "\(flux.normalizedName)err", "error", "err", "\(flux.normalizedName)_error"], in: scalars)
+            let error = Self.find(["\(flux.normalizedName)_err", "\(flux.normalizedName)err", "error", "err", "\(flux.normalizedName)_error"]
+                                  + (flux.isMagnitude ? ["magerr", "mag_err"] : []), in: scalars)
             let series = try tableSeries(hdu, rows: rows, x: time, y: flux, error: error)
             var plot = Plot(kind: "Light curve", series: series, style: .points,
                             xLabel: Self.label(time.name, unit: time.unit), yLabel: Self.label(flux.name, unit: flux.unit),
-                            invertedY: flux.normalizedName.hasPrefix("mag"))
+                            invertedY: flux.isMagnitude)
             plot.isLightCurve = true
             plot.timeUnit = Self.timeUnit(time, hdu.header)
+            if plot.timeUnit == "d" { plot.timeZero = Self.timeZero(time.normalizedName, series.flatMap(\.x)) }
             if let all = series.first {
                 let flags = try Self.find(["quality", "sap_quality"], in: scalars).map { try readColumn($0, of: hdu, count: all.y.count) }
                 separate(&plot, all, flags: flags, bands: try FITSColumn.bandColumn(in: columns).flatMap { try readRowBands($0, of: hdu) })
@@ -555,6 +578,16 @@ extension FITSFile {
         }
         if let unit = column.unit, !unit.isEmpty { return known(unit) }
         return column.normalizedName.contains("jd") || column.normalizedName == "barytime" ? "d" : header.string("TIMEUNIT").flatMap(known)
+    }
+
+    /// The Julian date of the zero of an axis, unless the values are not such, as when something was subtracted from them.
+    private static func timeZero(_ name: String, _ times: [Double]) -> Double? {
+        guard let first = times.first(where: \.isFinite) else { return nil }
+        switch name {
+        case "jd": return first > 1_000_000 ? 0 : nil
+        case "mjd": return first < 1_000_000 ? 2_400_000.5 : nil
+        default: return nil
+        }
     }
 
     /// Splits a light curve into good and bad points, by the flags of Kepler and TESS: zero is good; and the good ones by their bands.
