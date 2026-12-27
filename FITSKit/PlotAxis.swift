@@ -23,12 +23,44 @@ public struct PlotAxis {
 
     /// The range covering the values, with some space around. A logarithmic one has only the positive values.
     public init(covering values: some Sequence<Double>, isLogarithmic: Bool = false) {
-        var low = Double.infinity, high = -Double.infinity, lowPositive = Double.infinity
-        for value in values where value.isFinite {
-            low = min(low, value)
-            high = max(high, value)
-            if value > 0 { lowPositive = min(lowPositive, value) }
+        var extent = Extent()
+        for value in values { extent.add(value) }
+        self.init(extent, isLogarithmic: isLogarithmic)
+    }
+
+    /// For those of the points that are in a horizontal range.
+    public init(covering curves: [(x: [Double], y: [Double])], over range: ClosedRange<Double>) {
+        var extent = Extent()
+        for (x, y) in curves {
+            // There may be millions of them, each time that a plot is shown: plain loops are many times faster than sequences
+            for i in 0..<min(x.count, y.count) where x[i] >= range.lowerBound && x[i] <= range.upperBound { extent.add(y[i]) }
         }
+        self.init(extent, isLogarithmic: false)
+    }
+
+    /// Of the finite values, only the positive ones having a place on a logarithmic axis. Nil if there are none.
+    public static func range(of values: [[Double]], isLogarithmic: Bool) -> ClosedRange<Double>? {
+        var extent = Extent()
+        for part in values { for value in part { extent.add(value) } }
+        guard extent.low <= extent.high else { return nil }
+        return (isLogarithmic && extent.high > 0 ? extent.lowPositive : extent.low)...extent.high
+    }
+
+    private struct Extent {
+        var low = Double.infinity, high = -Double.infinity, lowPositive = Double.infinity
+
+        @inline(__always)
+        mutating func add(_ value: Double) {
+            guard value.isFinite else { return }
+            if value < low { low = value }
+            if value > high { high = value }
+            if value > 0, value < lowPositive { lowPositive = value }
+        }
+    }
+
+    private init(_ extent: Extent, isLogarithmic: Bool) {
+        var low = extent.low, high = extent.high
+        let lowPositive = extent.lowPositive
         if isLogarithmic, high > 0 {
             // Noise around zero has values as small as one likes
             let bottom = max(lowPositive, high * 1e-6), margin = pow(max(high / bottom, 1.1), 0.05)

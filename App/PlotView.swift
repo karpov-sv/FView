@@ -198,16 +198,12 @@ final class PlotView: NSView {
         data = new
         heights = nil
         self.isLogarithmic = isLogarithmic
-        let xs = new.series.lazy.flatMap(\.x).filter(\.isFinite)
         // Still being read, maybe to be the same as before: the zoom is to stay
-        if new.xRange == nil, xs.isEmpty {
+        guard var full = new.xRange ?? PlotAxis.range(of: new.series.map(\.x), isLogarithmic: new.isLogarithmicX) else {
             hovered = nil
             return layoutAxes()
         }
-        let high = xs.max() ?? 1
-        // Only the positive ones have a place on a logarithmic axis
-        let low = (new.isLogarithmicX && high > 0 ? xs.filter { $0 > 0 }.min() : xs.min()) ?? 0
-        let full = new.xRange ?? (low < high ? low...high : (low - 0.5)...(low + 0.5))
+        if new.xRange == nil, full.lowerBound == full.upperBound { full = (full.lowerBound - 0.5)...(full.lowerBound + 0.5) }
         let tolerance = (full.upperBound - full.lowerBound) * 1e-6
         let isSame = abs(full.lowerBound - fullX.lowerBound) < tolerance && abs(full.upperBound - fullX.upperBound) < tolerance
         fullX = full
@@ -245,9 +241,12 @@ final class PlotView: NSView {
     /// The vertical one, for the points in a horizontal range.
     private func automaticAxis(over x: ClosedRange<Double>, usual: ClosedRange<Double>?) -> PlotAxis {
         if !isLogarithmic, let usual { return PlotAxis(usual) }
-        let visible = data.series.filter { !$0.isFlagged }.map { zip($0.x, $0.y).filter { x.contains($0.0) }.map(\.1) }
-        if isLogarithmic, let range = PlotAxis.logarithmicRange(covering: visible, top: usual?.upperBound) { return PlotAxis(range, isLogarithmic: true) }
-        return PlotAxis(covering: visible.joined())
+        let trusted = data.series.filter { !$0.isFlagged }
+        if isLogarithmic {
+            let visible = trusted.map { zip($0.x, $0.y).filter { x.contains($0.0) }.map(\.1) }
+            if let range = PlotAxis.logarithmicRange(covering: visible, top: usual?.upperBound) { return PlotAxis(range, isLogarithmic: true) }
+        }
+        return PlotAxis(covering: trusted.map { ($0.x, $0.y) }, over: x)
     }
 
     override func setFrameSize(_ size: NSSize) {
@@ -681,7 +680,7 @@ final class PlotView: NSView {
     }
 
     private func draw(_ series: PlotData.Series, _ colour: NSColor, _ area: CGRect, _ context: CGContext) {
-        let points = zip(series.x, series.y).map { place($0, $1) }
+        let points = zip(series.x, series.y).map { CGPoint(x: area.minX + across($0) * area.width, y: area.minY + height($1) * area.height) }
         if series.style == .points {
             if let error = series.error { drawBars(series, error, colour, area, context) }
             context.setFillColor((series.isFlagged ? colour : colour.withAlphaComponent(0.6)).cgColor)

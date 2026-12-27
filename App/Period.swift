@@ -23,8 +23,10 @@ final class PeriodModel {
     var isFolded = false
     /// Whether the periodogram is seen under the light curve.
     var showsPlot = true
-    /// Whether what the times of the points make of the period is seen there.
+    /// Whether the aliases of the period are marked there.
     var showsAliases = true
+    /// Whether what the times of the points make of the period is drawn there: a curve as long as the periodogram itself.
+    var showsWindow = false
     var hovered: PlotPoint?
 
     /// Of the periodogram, and of the light curve when folded.
@@ -153,10 +155,12 @@ final class PeriodModel {
         (data.isLogarithmicX, data.xRange) = (true, low...high)
         guard let period else { return data }
         data.markers = [.init(x: period, label: Self.text(period))]
-        guard showsAliases, let periodogram else { return data }
-        if expected?.period != period { expected = (period, periodogram.expected(for: period).reversed()) }
-        data.series.append(.init(x: curve.periods, y: expected!.power, colour: .systemOrange.withAlphaComponent(0.8), isReadable: false))
-        if let day = Self.day(unit) {
+        guard let periodogram else { return data }
+        if showsWindow {
+            if expected?.period != period { expected = (period, periodogram.expected(for: period).reversed()) }
+            data.series.append(.init(x: curve.periods, y: expected!.power, colour: .systemOrange.withAlphaComponent(0.8), isReadable: false))
+        }
+        if showsAliases, let day = Self.day(unit) {
             let k = periodogram.strongest(of: period), part = k == 1 ? "" : "P/\(k) "
             data.markers += periodogram.aliases(of: period / Double(k), day: day).map { .init(x: $0.period, label: part + Periodogram.name($0.shift, "d"), isDimmed: true) }
             data.markers += periodogram.sampling(day: day).map { .init(x: $0.period, label: $0.name, isDimmed: true) }
@@ -232,7 +236,9 @@ struct PeriodogramPane: View {
             PeriodogramReadout(model: model)
             Spacer(minLength: 0)
             Toggle("Aliases", isOn: $model.showsAliases)
-                .help("What the times of the points alone make of the period chosen: in orange, the power that there would be if there was nothing but it and its harmonics. Marked are the aliases of the strongest of these, a cycle or two per day from it, and the periods of the day and the year, where the points repeat with them")
+                .help("Mark the aliases of the period chosen, or of the strongest of its harmonics, a cycle or two per day from it, and the periods of the day and the year, where the points repeat with them")
+            Toggle("Window", isOn: $model.showsWindow).disabled(model.period == nil)
+                .help("What the times of the points make of the period chosen: in orange, the power that there would be if there was nothing but it and its harmonics")
             Button { model.showsPlot = false } label: { Image(systemName: "xmark") }
                 .buttonStyle(.borderless).help("Hide the periodogram").accessibilityLabel("Hide")
         }

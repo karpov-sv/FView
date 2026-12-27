@@ -2325,6 +2325,13 @@ final class Tests: XCTestCase {
     func testAxisRange() {
         XCTAssertEqual(PlotAxis(covering: [.nan, 0, 100, .infinity]).range, -5...105)
         XCTAssertEqual(PlotAxis(covering: [7, 7]).range, 6.3...7.7)
+        // Only of the points in sight, flat or undefined as they may be
+        XCTAssertEqual(PlotAxis(covering: [([1, 2, 3, 4], [-50, 0, .nan, 100]), ([2, 9], [40, 1000])], over: 2...4).range, -5...105)
+        XCTAssertEqual(PlotAxis(covering: [([1], [5])], over: 2...4).range, PlotAxis(covering: []).range)
+        XCTAssertEqual(PlotAxis.range(of: [[3, .nan], [-2, 0.5, .infinity]], isLogarithmic: false), -2...3)
+        XCTAssertEqual(PlotAxis.range(of: [[3, .nan], [-2, 0.5]], isLogarithmic: true), 0.5...3)
+        XCTAssertEqual(PlotAxis.range(of: [[-3, -2]], isLogarithmic: true), -3...(-2))
+        XCTAssertNil(PlotAxis.range(of: [[.nan], []], isLogarithmic: false))
         XCTAssertEqual(PlotAxis(covering: []).range.upperBound, 1.05)
         let log = PlotAxis(covering: [-5, 0, 1, 100], isLogarithmic: true)
         XCTAssertTrue(log.isLogarithmic && log.range.lowerBound < 1 && log.range.lowerBound > 0.5)
