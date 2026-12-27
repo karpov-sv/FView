@@ -254,15 +254,16 @@ struct ImagePane: View {
             Divider()
             HStack {
                 Text((viewer.pointed ?? model).readout).textSelection(.enabled).layoutPriority(1)
+                if !model.readout.isEmpty { ChannelValues(viewer: viewer) }
                 if let catalogue = viewer.catalogue { CatalogueReadout(model: catalogue, isSelectedOnly: viewer.showsMarkDetails).padding(.leading, 8) }
                 Spacer()
                 if model.isSaving {
                     ProgressView().controlSize(.small)
                     Text("Saving")
                 }
-                if !viewer.isMatched(model) {
+                if !viewer.isMatched(model) || viewer.combined.contains(where: { !viewer.isMatched($1) }) {
                     Text("Matched by pixels").foregroundStyle(.secondary)
-                        .help("This image, or the one to match, has no coordinates on the sky that would be good enough")
+                        .help("This image, or one of those shown with it, has no coordinates on the sky that would be good enough")
                 }
                 if model.overview != nil, let problem = model.problem {
                     Label(problem, systemImage: "exclamationmark.triangle")
@@ -292,13 +293,15 @@ struct ImagePane: View {
                     }
                 }
                 .frame(minHeight: 100)
+                .background { if !viewer.assigned.isEmpty { ChannelReader(viewer: viewer) } }
         }
         if let spectral = model.spectral, spectral.isHorizontal { WavelengthAxis(model: model, axis: spectral.axis, isVertical: false) }
     }
 
     /// A strip over the divider, to drag it by.
     private var controls: some View {
-        VStack(spacing: 6) {
+        let isCombined = !viewer.combined.isEmpty
+        return VStack(spacing: 6) {
             HStack {
                 PlotOrDataPicker(viewer: viewer)
                 Picker("Tool", selection: $viewer.tool) {
@@ -326,7 +329,7 @@ struct ImagePane: View {
                     Divider()
                     Toggle("Invert", isOn: $model.display.isInverted)
                 }
-                .help("Colours")
+                .help(isCombined ? "The colours are those of the three images now" : "Colours").disabled(isCombined)
                 if model.sky != nil {
                     Group {
                         Toggle(isOn: $viewer.showsGrid) { Image(systemName: "grid") }
@@ -345,6 +348,7 @@ struct ImagePane: View {
                 Spacer(minLength: 0)
             }
             .fixedSize(horizontal: false, vertical: true)
+            if !viewer.assigned.isEmpty { ChannelBar(viewer: viewer) }
             HStack {
                 CutField(value: model.cuts.low) { model.setCuts(low: $0, high: model.cuts.high) }
                 HistogramView(model: model)

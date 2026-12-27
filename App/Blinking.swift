@@ -51,7 +51,7 @@ extension ViewerModel {
 
     /// Goes to another one of the group, and stops the blinking.
     func step(by count: Int) {
-        let group = group
+        let group = channelImages.isEmpty ? group : channelImages
         guard let selection, let i = group.firstIndex(of: selection) else { return }
         self.selection = group[(i + count + group.count) % group.count]
     }
@@ -90,7 +90,7 @@ struct BlinkBar: View {
     static func isNeeded(_ viewer: ViewerModel) -> Bool { viewer.groups.count > 1 }
 
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 2) {
             Button { viewer.step(by: -1) } label: { Image(systemName: "chevron.left") }
                 .help("Previous in the group (⌘[)").accessibilityLabel("Previous in Group")
             Toggle(isOn: $viewer.isBlinking) { Image(systemName: viewer.isBlinking ? "pause.fill" : "play.fill").frame(width: 12) }
@@ -102,6 +102,9 @@ struct BlinkBar: View {
             Toggle(isOn: $viewer.isTiled) { Image(systemName: "square.grid.2x2") }
                 .toggleStyle(.button).disabled(viewer.image == nil)
                 .help("Tile: show the images of the group side by side (⌘T). With Match on they move together").accessibilityLabel("Tile")
+            Toggle(isOn: $viewer.isCombined) { Text("RGB").font(.caption2.weight(.semibold)).fixedSize() }
+                .toggleStyle(.button).disabled(viewer.image == nil)
+                .help("RGB: show three images of the group as a single one, in colour (⌥⌘R)").accessibilityLabel("RGB")
             Spacer(minLength: 0)
             Picker("Every", selection: $viewer.blinkInterval) {
                 BlinkChoices()
@@ -112,7 +115,7 @@ struct BlinkBar: View {
         }
         .controlSize(.small)
         .disabled(viewer.group.isEmpty)
-        .padding(.horizontal, 10)
+        .padding(.horizontal, 6)
         .padding(.vertical, 4)
     }
 }

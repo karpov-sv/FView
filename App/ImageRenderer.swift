@@ -16,9 +16,22 @@ private struct Uniforms {
     var isInverted: Int32
     /// Along each side of the mesh.
     var cells: Int32
+    /// What to draw, by `Mode`.
+    var mode: Int32
     /// Of the hatching over undefined pixels.
     var period: Float
     var background, hatching: SIMD4<Float>
+}
+
+/// The numbers that the shader knows them by.
+private enum Mode: Int32 {
+    case image
+    /// The hatching, wherever the image is.
+    case hatching
+    /// Black where the image has something, and nothing elsewhere.
+    case black
+    /// The brightness, for one of the primary colours.
+    case channel
 }
 
 /// Colours of what is not the image, following the appearance of the system.
@@ -58,6 +71,8 @@ final class ImageRenderer {
     let device: MTLDevice
     private let queue: MTLCommandQueue
     private let pipeline, markPipeline: MTLRenderPipelineState
+    /// Those that write only the red, the green, and the blue.
+    private let channelPipelines: [MTLRenderPipelineState]
     private let colormaps: [Colormap: MTLTexture]
 
     private init?() {
@@ -72,6 +87,11 @@ final class ImageRenderer {
             descriptor.fragmentFunction = library.makeFunction(name: "colour")
             descriptor.colorAttachments[0].pixelFormat = .bgra8Unorm
             pipeline = try device.makeRenderPipelineState(descriptor: descriptor)
+            channelPipelines = try [MTLColorWriteMask.red, .green, .blue].map {
+                descriptor.colorAttachments[0].writeMask = $0
+                return try device.makeRenderPipelineState(descriptor: descriptor)
+            }
+            descriptor.colorAttachments[0].writeMask = .all
             descriptor.vertexFunction = library.makeFunction(name: "markCorner")
             descriptor.fragmentFunction = library.makeFunction(name: "ring")
             let target = descriptor.colorAttachments[0]!
@@ -156,20 +176,29 @@ final class ImageRenderer {
         let footprint: Float
     }
 
+    /// An image as it is to be shown.
+    struct Layer {
+        let quads: [Quad]
+        let cuts: (low: Double, high: Double)
+        let display: DisplaySettings
+        /// The red, the green or the blue, for an image that is one of them. Its own colours are not used then.
+        var channel: Int?
+    }
+
     @MainActor
-    func draw(_ quads: [Quad], marks: [Marks] = [], cuts: (low: Double, high: Double), display: DisplaySettings, backdrop: Backdrop,
+    func draw(_ layers: [Layer], marks: [Marks] = [], backdrop: Backdrop,
               pass: MTLRenderPassDescriptor, drawable: MTLDrawable) {
         guard let buffer = queue.makeCommandBuffer() else { return }
         let clear = SIMD4<Double>(backdrop.background)
         pass.colorAttachments[0].clearColor = MTLClearColor(red: clear.x, green: clear.y, blue: clear.z, alpha: clear.w)
-        encode(quads, marks, cuts, display, backdrop, pass, buffer)
+        encode(layers, marks, backdrop, pass, buffer)
         buffer.present(drawable)
         buffer.commit()
     }
 
     /// Draws into the memory: rows from the top, four bytes for a pixel, blue first. What is around the image is transparent.
     @MainActor
-    func draw(_ quads: [Quad], marks: [Marks] = [], cuts: (low: Double, high: Double), display: DisplaySettings, backdrop: Backdrop,
+    func draw(_ layers: [Layer], marks: [Marks] = [], backdrop: Backdrop,
               width: Int, height: Int, into bytes: UnsafeMutableRawPointer) -> Bool {
         let format = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: width, height: height, mipmapped: false)
         format.usage = .renderTarget
@@ -180,7 +209,7 @@ final class ImageRenderer {
         pass.colorAttachments[0].loadAction = .clear
         pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
         pass.colorAttachments[0].storeAction = .store
-        encode(quads, marks, cuts, display, backdrop, pass, buffer)
+        encode(layers, marks, backdrop, pass, buffer)
         if format.storageMode == .managed, let encoder = buffer.makeBlitCommandEncoder() {
             encoder.synchronize(resource: target)
             encoder.endEncoding()
@@ -193,16 +222,19 @@ final class ImageRenderer {
     }
 
     @MainActor
-    private func encode(_ quads: [Quad], _ marks: [Marks], _ cuts: (low: Double, high: Double), _ display: DisplaySettings, _ backdrop: Backdrop,
+    private func encode(_ layers: [Layer], _ marks: [Marks], _ backdrop: Backdrop,
                         _ pass: MTLRenderPassDescriptor, _ buffer: MTLCommandBuffer) {
         guard let encoder = buffer.makeRenderCommandEncoder(descriptor: pass) else { return }
-        encoder.setRenderPipelineState(pipeline)
-        encoder.setFragmentTexture(colormaps[display.colormap], index: 1)
-        for quad in quads {
+        // The hatching is left only where none of the three has anything
+        let channels = layers.filter { $0.channel != nil }
+        let passes = channels.map { ($0, Mode.hatching) } + channels.map { ($0, .black) } + layers.map { ($0, $0.channel == nil ? .image : .channel) }
+        for (layer, mode) in passes { for quad in layer.quads {
+            encoder.setRenderPipelineState(mode == .channel ? channelPipelines[layer.channel!] : pipeline)
+            encoder.setFragmentTexture(colormaps[layer.display.colormap], index: 1)
             var uniforms = Uniforms(origin: quad.origin, scale: quad.scale, span: quad.span,
-                                    cuts: [Float(cuts.low), Float(cuts.high)], footprint: quad.footprint,
-                                    stretch: Int32(DisplayStretch.allCases.firstIndex(of: display.stretch)!),
-                                    isInverted: display.isInverted ? 1 : 0, cells: Int32(quad.mesh.cells),
+                                    cuts: [Float(layer.cuts.low), Float(layer.cuts.high)], footprint: quad.footprint,
+                                    stretch: Int32(DisplayStretch.allCases.firstIndex(of: layer.display.stretch)!),
+                                    isInverted: layer.display.isInverted ? 1 : 0, cells: Int32(quad.mesh.cells), mode: mode.rawValue,
                                     period: backdrop.period, background: backdrop.background, hatching: backdrop.hatching)
             encoder.setVertexBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 0)
             encoder.setFragmentBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 0)
@@ -210,7 +242,7 @@ final class ImageRenderer {
             encoder.setFragmentTexture(quad.texture, index: 0)
             // A strip for each row of cells
             encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 2 * (quad.mesh.cells + 1), instanceCount: quad.mesh.cells)
-        }
+        } }
         for marks in marks {
             var uniforms = MarkUniforms(center: marks.center, scale: marks.scale, pixel: marks.pixel, radius: marks.radius, width: marks.width, colour: marks.colour)
             encoder.setRenderPipelineState(markPipeline)
@@ -229,7 +261,7 @@ final class ImageRenderer {
     struct Uniforms {
         float2 origin, scale, span, cuts;
         float footprint;
-        int stretch, isInverted, cells;
+        int stretch, isInverted, cells, mode;
         float period;
         float4 background, hatching;
     };
@@ -254,7 +286,10 @@ final class ImageRenderer {
             float v = image.read(uint2(clamp(in.texel + offset, float2(0), last))).r;
             if (isDefined(v)) { sum += v; count += 1; }
         }
-        if (count == 0) {
+        // It is black there already, or hatched if the others have nothing too
+        if (u.mode >= 2 && count == 0) discard_fragment();
+        if (u.mode == 2) return float4(0, 0, 0, 1);
+        if (u.mode == 1 || count == 0) {
             // Crossed diagonal lines, fixed on the screen, for undefined pixels not to look like a value
             float2 across = float2(in.position.x + in.position.y, in.position.x - in.position.y) / sqrt(2.0);
             float2 distance = abs(fract(across / u.period) - 0.5) * u.period;
@@ -267,6 +302,7 @@ final class ImageRenderer {
             case 2: t = asinh(t * 10) / asinh(10.0); break;
             case 3: t = log(1 + 1000 * t) / log(1001.0); break;
         }
+        if (u.mode == 3) return float4(t);
         if (u.isInverted) t = 1 - t;
         return colours.read(uint2(uint(round(t * 255)), 0));
     }

@@ -41,15 +41,16 @@ enum SavePanel {
     static func save(_ image: ImageModel, of viewer: ViewerModel, from canvas: ImageCanvas, name: String, over window: NSWindow) {
         let size = ImagePicture.size(width: image.width, height: image.height)
         let whole = "Whole image, \(size.width) × \(size.height) pixels" + (size.binning > 1 ? ", reduced \(size.binning) times" : "")
-        let isTiled = !viewer.tiles.isEmpty
+        let isTiled = !viewer.tiles.isEmpty, combined = viewer.combined
         let choices = isTiled ? ["All side by side, with the marks", "The selected one as in the window, with the marks", "The selected one whole" + whole.dropFirst("Whole image".count)]
-            : ["As in the window, with the marks", whole]
-        ask("\(plain(name)) image", formats: image.correction == nil ? ["png"] : ["png", "fits"], key: "imageFormat", choice: ("Save:", choices), over: window) { url, options in
+            // Of a colour one, the pixels are the same in all or there are none to speak of
+            : combined.isEmpty || viewer.isCombinedAligned ? ["As in the window, with the marks", whole] : ["As in the window, with the marks"]
+        ask("\(plain(name)) image", formats: image.correction == nil || !combined.isEmpty ? ["png"] : ["png", "fits"], key: "imageFormat", choice: ("Save:", choices), over: window) { url, options in
             Task {
                 do {
                     if options.format == "fits" { return try await image.saveCorrected(to: url) }
                     let choice = options.choice - (isTiled ? 1 : 0)
-                    try await image.save(to: url) { choice < 0 ? await viewer.tilesPicture() : choice == 0 ? await canvas.picture() : try await ImagePicture.whole(image) }
+                    try await image.save(to: url) { choice < 0 ? await viewer.tilesPicture() : choice == 0 ? await canvas.picture() : try await ImagePicture.whole(combined.isEmpty ? [(nil, image)] : combined.map { ($0, $1) }) }
                 } catch {
                     window.presentError(error, modalFor: window, delegate: nil, didPresent: nil, contextInfo: nil)
                 }

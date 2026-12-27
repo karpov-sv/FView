@@ -167,6 +167,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             item("Use Corrections for Group", #selector(DocumentWindowController.shareCorrections(_:))),
             item("Overplot Group", #selector(DocumentWindowController.toggleOverplotting(_:)), "b", [.command, .option]),
             item("Tile Group", #selector(DocumentWindowController.toggleTiling(_:)), "t"),
+            item("Show Group as RGB", #selector(DocumentWindowController.toggleCombining(_:)), "r", [.command, .option]),
             item("Blink Group", #selector(DocumentWindowController.toggleBlinking(_:)), "b"),
             item("Next in Group", #selector(DocumentWindowController.showNextImage(_:)), "]"),
             item("Previous in Group", #selector(DocumentWindowController.showPreviousImage(_:)), "["),

@@ -2819,6 +2819,23 @@ final class Tests: XCTestCase {
         XCTAssertEqual(try table.file.plotLists(of: hdu, row: 0, x: found.x, y: found.y, columns: columns, withForced: true).parts.map(\.kind), [.detection, .detection, .forced])
     }
 
+    func testFilters() {
+        XCTAssertEqual(Filters.wavelength(filter: "SDSS r"), Filters.wavelength(filter: "r"))
+        XCTAssertEqual(Filters.wavelength(filter: "r DECam SDSS c0002 6415.0 1480.0"), 617)
+        XCTAssertEqual(Filters.wavelength(filter: "F814W"), 814)
+        XCTAssertEqual(Filters.wavelength(filter: "F160W"), 1600)
+        XCTAssertEqual(Filters.wavelength(filter: "F444W", isWebb: true), 4440)
+        XCTAssertEqual(Filters.wavelength(filter: "Halpha"), 656)
+        XCTAssertNil(Filters.wavelength(filter: "Clear"))
+        // The longest one is red; of two images, the second colour is taken twice
+        XCTAssertEqual(Filters.channels([481, 617, 752, 866, 962]), [4, 2, 0])
+        XCTAssertEqual(Filters.channels([445, 658, 551]), [1, 2, 0])
+        XCTAssertEqual(Filters.channels([481, 752]), [1, 0, 0])
+        XCTAssertEqual(Filters.channels([481, nil, 752]), [0, 1, 2])
+        XCTAssertEqual(Filters.channels([617, 617]), [0, 1, 1])
+        XCTAssertEqual(Filters.channels([617]), [])
+    }
+
     func testNamesOfLists() throws {
         func columns(_ names: String...) -> [FITSColumn] {
             names.enumerated().map { FITSColumn(index: $0.offset + 1, name: $0.element, format: "1QD", unit: nil, typeCode: -82, repeatCount: 0) }

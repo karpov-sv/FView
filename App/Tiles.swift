@@ -6,8 +6,12 @@ extension ViewerModel {
     var tiles: [HDUReference] {
         // Of the image shown, as the one selected may still be on its way
         guard isTiled, let image, let shown = reference(of: image) else { return [] }
+        return images(inGroupOf: shown)
+    }
+
+    /// The group of an image, without what is seen as spectra. Empty when it is alone.
+    func images(inGroupOf shown: HDUReference) -> [HDUReference] {
         let group = groups.group(of: shown).filter { hdu in
-            // Seen as spectra
             files.first { $0.id == hdu.file }.map { ($0.knownPlot(of: $0.hdus[hdu.index]) ?? nil) == nil } ?? false
         }
         return group.count > 1 ? group : []
@@ -25,9 +29,12 @@ extension ViewerModel {
     /// Whether what is done to one of the images is done to all of them.
     var isTiledTogether: Bool { matching != .off && !tiles.isEmpty }
 
+    /// The images that have the same cut, being side by side or making a colour one.
+    var together: [HDUReference] { isTiledTogether ? tiles : channelImages }
+
     /// Whether an image has the cut of the selected one, and not its own.
     private func isSharing(_ model: ImageModel) -> Bool {
-        guard let image, image !== model, isTiledTogether else { return false }
+        guard let image, image !== model, !together.isEmpty else { return false }
         return !image.isPlotDetached && !model.isPlotDetached
     }
 
@@ -52,12 +59,12 @@ extension ViewerModel {
     /// What the images side by side are to have profiles of.
     func profileCut(on model: ImageModel) -> Cut? { isOverplottingProfiles ? sharedCut(on: model) : nil }
 
-    /// Images plotted together with the selected one, itself included, by their places among the tiles.
+    /// Images plotted together with the selected one, itself included, by their places among the tiles, or as the colours that they are.
     var overplotted: [(name: String, colour: NSColor, model: ImageModel)] {
-        let tiles = tiles
-        guard isOverplottingProfiles, let image, image.cut != nil, isTiledTogether, !image.isPlotDetached else { return [] }
-        return tiles.enumerated().compactMap { i, hdu in
-            known(hdu).flatMap { $0 === image || isSharing($0) ? (name(inGroup: tiles, hdu), Overplot.colour(i), $0) : nil }
+        let together = together, channels = channels
+        guard isOverplottingProfiles, let image, image.cut != nil, !together.isEmpty, !image.isPlotDetached else { return [] }
+        return together.enumerated().compactMap { i, hdu in
+            known(hdu).flatMap { $0 === image || isSharing($0) ? (name(inGroup: together, hdu), channels.isEmpty ? Overplot.colour(i) : Self.colour(of: hdu, in: channels), $0) : nil }
         }
     }
 }

@@ -113,10 +113,18 @@ final class ViewerModel: Identifiable {
     var isTiled = false {
         didSet {
             guard isTiled != oldValue else { return }
-            if isTiled { isBlinking = false }
+            if isTiled { (isBlinking, isCombined) = (false, false) }
             pointed = nil
         }
     }
+    /// Whether images of a group are shown as a single one, in colour.
+    var isCombined = false {
+        didSet { if isCombined, !oldValue { combine() } }
+    }
+    /// Those chosen for the red, the green and the blue, instead of the ones found by the filters.
+    var chosenChannels: [HDUReference?] = []
+    /// The ones found, for the group they are of.
+    @ObservationIgnored var foundChannels: (group: [HDUReference], channels: [HDUReference?])?
     /// The one under the pointer, of those side by side.
     var pointed: ImageModel?
     @ObservationIgnored private var groupCut: GroupCut?
@@ -124,6 +132,8 @@ final class ViewerModel: Identifiable {
     var matching = Matching.off {
         didSet {
             guard matching != oldValue else { return }
+            // They would be anywhere
+            if matching == .off { isCombined = false }
             // From now on the others are to follow this one
             if oldValue == .off, image != nil { frame = image }
             forgetLayouts()
@@ -133,7 +143,7 @@ final class ViewerModel: Identifiable {
     var isBlinking = false {
         didSet {
             guard isBlinking != oldValue else { return }
-            if isBlinking { isTiled = false }
+            if isBlinking { (isTiled, isCombined) = (false, false) }
             blinking?.cancel()
             blinking = isBlinking ? Task { [weak self] in await Self.blink { self } } : nil
         }
@@ -327,10 +337,16 @@ final class ViewerModel: Identifiable {
         updateTiles()
     }
 
+    /// Has the images shown together profiled along the cut of the selected one, and no others.
+    func shareCuts() {
+        let together = together
+        for (hdu, image) in images { image.sharedCut = together.contains(hdu) ? profileCut(on: image) : nil }
+    }
+
     /// Goes to the plane of the selected one in the others.
     func updateTiles() {
         guard let image else { return }
-        for hdu in tiles { if let other = images[hdu], other !== image { passPlane(of: image, to: other) } }
+        for hdu in tiles + combined.compactMap({ reference(of: $1) }) { if let other = images[hdu], other !== image { passPlane(of: image, to: other) } }
     }
 
     private func carryCut(from old: ImageModel, to new: ImageModel) {

@@ -390,6 +390,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSTo
     @objc func shareCorrections(_ sender: Any?) { model.shareCorrections() }
     @objc func toggleOverplotting(_ sender: Any?) { model.isOverplotting.toggle() }
     @objc func toggleTiling(_ sender: Any?) { model.isTiled.toggle() }
+    @objc func toggleCombining(_ sender: Any?) { model.isCombined.toggle() }
     @objc func toggleBlinking(_ sender: Any?) { model.isBlinking.toggle() }
     @objc func showNextImage(_ sender: Any?) { model.step(by: 1) }
     @objc func showPreviousImage(_ sender: Any?) { model.step(by: -1) }
@@ -419,6 +420,10 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSTo
         if item.action == #selector(shareDisplay(_:)) || item.action == #selector(shareCorrections(_:)) { return model.image != nil && !model.group.isEmpty }
         if item.action == #selector(toggleTiling(_:)) {
             item.state = model.isTiled ? .on : .off
+            return model.image != nil && !model.group.isEmpty
+        }
+        if item.action == #selector(toggleCombining(_:)) {
+            item.state = model.isCombined ? .on : .off
             return model.image != nil && !model.group.isEmpty
         }
         if item.action == #selector(toggleOverplotting(_:)) {

@@ -19,11 +19,13 @@ enum ImagePicture {
     }
 
     /// The whole plane as it is shown now, without the marks. Undefined pixels are transparent.
+    ///
+    /// - Parameter images: The only one, or those for the primary colours, all with the same pixels.
     @MainActor
-    static func whole(_ model: ImageModel) async throws -> CGImage {
-        guard let renderer = ImageRenderer.shared else { throw CocoaError(.fileWriteUnknown) }
+    static func whole(_ images: [(channel: Int?, model: ImageModel)]) async throws -> CGImage {
+        guard let renderer = ImageRenderer.shared, let model = images.first?.model else { throw CocoaError(.fileWriteUnknown) }
         let (width, height, binning) = size(width: model.width, height: model.height)
-        let hdu = model.hdu, correction = model.correction, plane = model.plane, cuts = model.cuts, display = model.display
+        let shown = images.map { (channel: $0.channel, model: $0.model, plane: $0.model.plane, correction: $0.model.correction, cuts: $0.model.cuts, display: $0.model.display) }
         let rows = min(height, 256, max(1, pixelsRead / (model.width * binning)))
         // Written as the parts come, from the bottom, which is the end of it
         let data = NSMutableData(length: width * height * 4)!
@@ -31,12 +33,16 @@ enum ImagePicture {
         guard let mesh = renderer.mesh(.plain(nil, width: 1, height: 1), CGRect(x: 0, y: 0, width: 1, height: 1)) else { throw CocoaError(.fileWriteUnknown) }
         for first in stride(from: 0, to: height, by: rows) {
             let count = min(rows, height - first)
-            let pixels = try await model.reader.read {
-                try $0.readTile(hdu, plane: plane, x: 0, y: first * binning, width: width, height: count, binning: binning, pixelBudget: .max, corrected: correction)
+            var layers: [ImageRenderer.Layer] = []
+            for image in shown {
+                let pixels = try await image.model.reader.read { [hdu = image.model.hdu, plane = image.plane, correction = image.correction] in
+                    try $0.readTile(hdu, plane: plane, x: 0, y: first * binning, width: width, height: count, binning: binning, pixelBudget: .max, corrected: correction)
+                }
+                guard let texture = renderer.texture(pixels, width: width, height: count) else { throw CocoaError(.fileWriteUnknown) }
+                let quad = ImageRenderer.Quad(texture: texture, mesh: mesh, origin: [-1, -1], scale: [2, 2], span: [Float(width), Float(count)], footprint: 1)
+                layers.append(.init(quads: [quad], cuts: image.cuts, display: image.display, channel: image.channel))
             }
-            guard let texture = renderer.texture(pixels, width: width, height: count) else { throw CocoaError(.fileWriteUnknown) }
-            let quad = ImageRenderer.Quad(texture: texture, mesh: mesh, origin: [-1, -1], scale: [2, 2], span: [Float(width), Float(count)], footprint: 1)
-            guard renderer.draw([quad], cuts: cuts, display: display, backdrop: .none, width: width, height: count,
+            guard renderer.draw(layers, backdrop: .none, width: width, height: count,
                                 into: data.mutableBytes + (height - first - count) * width * 4) else { throw CocoaError(.fileWriteUnknown) }
         }
         guard let image = image(data, width: width, height: height) else { throw CocoaError(.fileWriteUnknown) }

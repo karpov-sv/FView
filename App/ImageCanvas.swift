@@ -18,6 +18,7 @@ struct ImageCanvasView: NSViewRepresentable {
         // Reading them here is what makes SwiftUI call this when they change
         canvas.show(model, layout: viewer.layout(of: model))
         // The panner would come and go with the images blinked
+        canvas.combine(isSelected ? viewer.combined.map { ($0, $1, viewer.layout(of: $1)) } : [])
         canvas.update(overview: model.overview, cuts: model.cuts, display: model.display, showsPanner: viewer.showsPanner && !viewer.isBlinking && (isSelected || !isTiled))
         canvas.update(lines: model.markers(viewer.lineMarks))
         // Under the name of the image
@@ -68,9 +69,21 @@ final class ImageCanvas: MTKView {
         init(_ model: ImageModel, layout: ImageLayout) { (self.model, self.layout) = (model, layout) }
     }
 
+    /// One of the images that make a colour one.
+    private struct Channel {
+        /// The red, the green or the blue.
+        let number: Int
+        let content: Content
+        let cuts: (low: Double, high: Double)
+        let display: DisplaySettings
+    }
+
     private let viewer: ViewerModel
     private var content: Content
     private var contents: [UUID: Content] = [:]
+    /// Empty when the image is seen by itself.
+    private var channels: [Channel] = []
+    private var shownContents: [Content] { channels.isEmpty ? [content] : channels.map(\.content) }
     private var model: ImageModel { content.model }
     private var layout: ImageLayout { content.layout }
     private let renderer = ImageRenderer.shared
@@ -202,21 +215,48 @@ final class ImageCanvas: MTKView {
         self.showsPanner = showsPanner
         self.cuts = cuts
         settings = display
-        if let new {
-            if content.overview == nil || new.planeIndex != content.plane || model.correctionNumber != content.correction {
-                content.overview = renderer?.texture(new.pixels, width: new.width, height: new.height)
-                content.overviewBinning = new.binning
-                content.plane = new.planeIndex
-                content.correction = model.correctionNumber
-                content.tiles = [:]
-                content.lastUse = [:]
-            }
-        } else {
-            content.overview = nil
-        }
-        panner.update(texture: content.overview, binning: content.overviewBinning, cuts: cuts, display: display)
+        load(new, into: content)
+        panner.update(shown.compactMap { content, cuts, display, channel in
+            guard let texture = content.overview, let mesh = overviewMesh(content) else { return nil }
+            return .init(texture: texture, binning: content.overviewBinning, layout: content.layout, mesh: mesh, cuts: cuts, display: display, channel: channel)
+        })
         placePanner()
         needsDisplay = true
+    }
+
+    private func load(_ new: FITSPlane?, into content: Content) {
+        guard let new else {
+            content.overview = nil
+            return
+        }
+        guard content.overview == nil || new.planeIndex != content.plane || content.model.correctionNumber != content.correction else { return }
+        content.overview = renderer?.texture(new.pixels, width: new.width, height: new.height)
+        content.overviewBinning = new.binning
+        content.plane = new.planeIndex
+        content.correction = content.model.correctionNumber
+        content.tiles = [:]
+        content.lastUse = [:]
+    }
+
+    /// Takes the images that are to make a colour one, or none for the selected one to be seen as it is.
+    func combine(_ images: [(channel: Int, model: ImageModel, layout: ImageLayout)]) {
+        let old = shownContents
+        channels = images.map { channel, model, layout in
+            let its = model === self.model ? content : contents[model.id] ?? Content(model, layout: layout)
+            contents[model.id] = its
+            its.layout = layout
+            load(model.overview, into: its)
+            return Channel(number: channel, content: its, cuts: model.cuts, display: model.display)
+        }
+        for content in old where !shownContents.contains(where: { $0 === content }) { content.wanted = [] }
+        // For those that follow what is in sight
+        if channels.count != 0 { DispatchQueue.main.async { [weak self] in self?.reportChannels() } }
+    }
+
+    /// What is drawn, with the cuts of the selected one as they are at the moment.
+    private var shown: [(content: Content, cuts: (low: Double, high: Double), display: DisplaySettings, channel: Int?)] {
+        channels.isEmpty ? [(content, cuts, settings, nil)]
+            : channels.map { $0.content === content ? (content, cuts, settings, $0.number) : ($0.content, $0.cuts, $0.display, $0.number) }
     }
 
     /// Another image of the group stays as the one before it was, unlike one with nothing to do with it.
@@ -640,13 +680,15 @@ final class ImageCanvas: MTKView {
     }
 
     /// The part of the image around all that is in sight, and maybe past its sides.
-    private var sight: CGRect {
+    private var sight: CGRect { sight(layout) }
+
+    private func sight(_ layout: ImageLayout) -> CGRect {
         // Along the sides of the view too, as these may be curved in the image
         let steps = layout.isStraight ? 1 : 8
         let ends = (0..<steps).flatMap { n in
             let x = bounds.width * Double(n) / Double(steps), y = bounds.height * Double(n) / Double(steps)
             return [CGPoint(x: x, y: 0), CGPoint(x: bounds.width, y: y), CGPoint(x: bounds.width - x, y: bounds.height), CGPoint(x: 0, y: bounds.height - y)]
-        }.map(imagePoint)
+        }.map { layout.imagePoint(layoutPoint($0)) }
         let xs = ends.map(\.x), ys = ends.map(\.y)
         return CGRect(x: xs.min()!, y: ys.min()!, width: xs.max()! - xs.min()!, height: ys.max()! - ys.min()!)
     }
@@ -706,6 +748,9 @@ final class ImageCanvas: MTKView {
 
     /// The same place in the others, to see what is there.
     private func share(pointer at: CGPoint?) {
+        for channel in channels where channel.content !== content {
+            channel.content.model.point(at: at.map(channel.content.layout.imagePoint).map { (Double($0.x), Double($0.y)) })
+        }
         guard viewer.isTiledTogether else { return }
         for other in viewer.canvases.allObjects where other !== self {
             other.pointer = at
@@ -749,6 +794,16 @@ final class ImageCanvas: MTKView {
         if model.zoom != zoom { model.zoom = zoom }
         let sight = sight
         if model.sight != sight { model.sight = sight }
+        tell(sight, to: model)
+        reportChannels()
+    }
+
+    private func reportChannels() {
+        guard !bounds.isEmpty else { return }
+        for channel in channels where channel.content !== content { tell(sight(channel.content.layout), to: channel.content.model) }
+    }
+
+    private func tell(_ sight: CGRect, to model: ImageModel) {
         func range(_ low: CGFloat, _ high: CGFloat, _ length: Int) -> Range<Int> {
             let first = min(max(Int(low.rounded(.down)), 0), length - 1)
             return first..<min(max(Int(high.rounded(.up)), first + 1), length)
@@ -769,7 +824,7 @@ final class ImageCanvas: MTKView {
         let isWhole = outline.allSatisfy(bounds.insetBy(dx: -1, dy: -1).contains)
         panner.isHidden = !showsPanner || content.overview == nil || isWhole
         if !panner.isHidden {
-            panner.place(in: bounds, center: center, sight: CGSize(width: bounds.width / scale, height: bounds.height / scale), layout: layout, mesh: overviewMesh)
+            panner.place(in: bounds, center: center, sight: CGSize(width: bounds.width / scale, height: bounds.height / scale), layout: layout)
         }
     }
 
@@ -931,8 +986,8 @@ final class ImageCanvas: MTKView {
 
     override func draw(_ dirtyRect: NSRect) {
         guard let renderer, let pass = currentRenderPassDescriptor, let drawable = currentDrawable else { return }
-        let (quads, marks) = parts()
-        renderer.draw(quads, marks: marks, cuts: cuts, display: settings, backdrop: Backdrop(for: self), pass: pass, drawable: drawable)
+        let (layers, marks) = parts()
+        renderer.draw(layers, marks: marks, backdrop: Backdrop(for: self), pass: pass, drawable: drawable)
     }
 
     /// What there is to be seen of the image, in the pixels of the screen, with the marks and the cuts.
@@ -940,10 +995,10 @@ final class ImageCanvas: MTKView {
     /// - Parameter isCropped: Whether to leave out what is around the image.
     func picture(isCropped: Bool = true) async -> CGImage? {
         // The tiles of it may still be on their way
-        for _ in 0..<200 where !content.wanted.isEmpty { try? await Task.sleep(for: .milliseconds(50)) }
-        let width = Int(bounds.width * backing), height = Int(bounds.height * backing), (quads, marks) = parts()
+        for _ in 0..<200 where shownContents.contains(where: { !$0.wanted.isEmpty }) { try? await Task.sleep(for: .milliseconds(50)) }
+        let width = Int(bounds.width * backing), height = Int(bounds.height * backing), (layers, marks) = parts()
         guard let renderer, content.overview != nil, width > 0, height > 0, let data = NSMutableData(length: width * height * 4),
-              renderer.draw(quads, marks: marks, cuts: cuts, display: settings, backdrop: Backdrop(for: self), width: width, height: height, into: data.mutableBytes),
+              renderer.draw(layers, marks: marks, backdrop: Backdrop(for: self), width: width, height: height, into: data.mutableBytes),
               let image = ImagePicture.image(data, width: width, height: height),
               let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: image.colorSpace!,
                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
@@ -968,16 +1023,12 @@ final class ImageCanvas: MTKView {
         return context.makeImage()?.cropping(to: part.intersection(CGRect(x: 0, y: 0, width: width, height: height)).integral)
     }
 
-    private func parts() -> ([ImageRenderer.Quad], [ImageRenderer.Marks]) {
-        var quads: [ImageRenderer.Quad] = []
-        if let overview = content.overview {
-            if let overviewMesh { quads.append(quad(overview, overviewMesh, part: CGSize(width: model.width, height: model.height), binning: content.overviewBinning)) }
-            for tile in visibleTiles() {
-                if let texture = content.tiles[tile] ?? nil, let mesh = mesh(tile) {
-                    quads.append(quad(texture, mesh, part: part(tile).size, binning: tile.binning))
-                }
-            }
-        }
+    private func parts() -> ([ImageRenderer.Layer], [ImageRenderer.Marks]) {
+        frameNumber += 1
+        // The same image may be in two of the colours
+        var quads: [UUID: [ImageRenderer.Quad]] = [:]
+        for content in shownContents where quads[content.model.id] == nil { quads[content.model.id] = self.quads(content) }
+        let layers = shown.map { ImageRenderer.Layer(quads: quads[$0.content.model.id] ?? [], cuts: $0.cuts, display: $0.display, channel: $0.channel) }
         func rings(_ buffer: MTLBuffer, _ count: Int, radius: CGFloat, width: CGFloat, _ colour: SIMD4<Float>) -> ImageRenderer.Marks {
             ImageRenderer.Marks(buffer: buffer, count: count, center: [Float(center.x), Float(center.y)],
                                 scale: [Float(scale / bounds.width * 2), Float(scale / bounds.height * 2)],
@@ -985,48 +1036,65 @@ final class ImageCanvas: MTKView {
                                 radius: Float(radius * backing), width: Float(width * backing), colour: colour)
         }
         // Not before the image itself
-        guard content.overview != nil else { return (quads, []) }
+        guard content.overview != nil else { return (layers, []) }
         var drawn = marks.map { [rings($0.buffer, $0.points.count, radius: markRadius, width: min(1.25, markRadius * 0.6), [0.2, 0.85, 1, 1])] } ?? []
         if let selected { drawn.append(rings(selected.buffer, selected.points.count, radius: markRadius + 2, width: 2.5, [1, 0.75, 0, 1])) }
-        return (quads, drawn)
+        return (layers, drawn)
     }
 
-    private var overviewMesh: ImageRenderer.Mesh? {
-        if content.overviewMesh == nil { content.overviewMesh = renderer?.mesh(layout, CGRect(x: 0, y: 0, width: model.width, height: model.height)) }
+    /// The overview, and the tiles there are.
+    private func quads(_ content: Content) -> [ImageRenderer.Quad] {
+        guard let overview = content.overview else { return [] }
+        var quads: [ImageRenderer.Quad] = []
+        if let mesh = overviewMesh(content) {
+            quads.append(quad(overview, mesh, part: CGSize(width: content.model.width, height: content.model.height), binning: content.overviewBinning, content.layout))
+        }
+        for tile in visibleTiles(of: content) {
+            if let texture = content.tiles[tile] ?? nil, let mesh = mesh(tile, of: content) {
+                quads.append(quad(texture, mesh, part: part(tile, of: content.model).size, binning: tile.binning, content.layout))
+            }
+        }
+        return quads
+    }
+
+    private func overviewMesh(_ content: Content) -> ImageRenderer.Mesh? {
+        if content.overviewMesh == nil {
+            content.overviewMesh = renderer?.mesh(content.layout, CGRect(x: 0, y: 0, width: content.model.width, height: content.model.height))
+        }
         return content.overviewMesh
     }
 
     /// Of the image, without what the last pixels of a reduced one may have past its sides.
-    private func part(_ tile: Tile) -> CGRect {
+    private func part(_ tile: Tile, of model: ImageModel) -> CGRect {
         let size = Self.tileSize * tile.binning
         return CGRect(x: tile.x * size, y: tile.y * size, width: min(size, model.width - tile.x * size), height: min(size, model.height - tile.y * size))
     }
 
-    private func mesh(_ tile: Tile) -> ImageRenderer.Mesh? {
+    private func mesh(_ tile: Tile, of content: Content) -> ImageRenderer.Mesh? {
         if let known = content.meshes[tile] { return known }
         if content.meshes.count > 4 * Self.tilesKept { content.meshes = [:] }
-        let new = renderer?.mesh(layout, part(tile))
+        let new = renderer?.mesh(content.layout, part(tile, of: content.model))
         content.meshes[tile] = new
         return new
     }
 
-    private func quad(_ texture: MTLTexture, _ mesh: ImageRenderer.Mesh, part: CGSize, binning: Int) -> ImageRenderer.Quad {
+    private func quad(_ texture: MTLTexture, _ mesh: ImageRenderer.Mesh, part: CGSize, binning: Int, _ layout: ImageLayout) -> ImageRenderer.Quad {
         let across = scale / bounds.width * 2, up = scale / bounds.height * 2
         return .init(texture: texture, mesh: mesh, origin: [Float((mesh.origin.x - center.x) * across), Float((mesh.origin.y - center.y) * up)],
                      scale: [Float(across), Float(up)], span: [Float(part.width) / Float(binning), Float(part.height) / Float(binning)],
-                     footprint: Float(1 / (pixelScale * backing * CGFloat(binning))))
+                     footprint: Float(1 / (scale * layout.pixelSize * backing * CGFloat(binning))))
     }
 
     /// Tiles for the present zoom, from the middle outwards. Asks for those not read yet.
-    private func visibleTiles() -> [Tile] {
-        let perPixel = 1 / (pixelScale * backing)
+    private func visibleTiles(of content: Content) -> [Tile] {
+        let model = content.model, layout = content.layout, perPixel = 1 / (scale * layout.pixelSize * backing)
         let binning = 1 << max(0, Int(log2(perPixel).rounded(.down)))
         guard binning < content.overviewBinning else {
             content.wanted = []
             return []
         }
         let size = CGFloat(Self.tileSize * binning)
-        let sight = sight, middle = layout.imagePoint(center)
+        let sight = sight(layout), middle = layout.imagePoint(center)
         func range(_ low: CGFloat, _ high: CGFloat, _ length: Int) -> ClosedRange<Int>? {
             let first = max(0, Int((low / size).rounded(.down)))
             let last = min((length - 1) / Int(size), Int((high / size).rounded(.down)))
@@ -1038,10 +1106,9 @@ final class ImageCanvas: MTKView {
         }
         // Some of those around a turned view are not in it
         let low = layoutPoint(.zero), area = CGRect(x: low.x, y: low.y, width: bounds.width / scale, height: bounds.height / scale)
-        func isInSight(_ tile: Tile) -> Bool { mesh(tile)?.extent.intersects(area) ?? false }
+        func isInSight(_ tile: Tile) -> Bool { mesh(tile, of: content)?.extent.intersects(area) ?? false }
         let visible = rows.flatMap { y in columns.map { Tile(x: $0, y: y, binning: binning) } }.filter(isInSight).sorted { distance($0) < distance($1) }
 
-        frameNumber += 1
         for tile in visible where content.tiles[tile] != nil { content.lastUse[tile] = frameNumber }
         content.wanted = visible.filter { content.tiles[$0] == nil }
         if !content.wanted.isEmpty { readTiles(of: content) }
@@ -1067,7 +1134,7 @@ final class ImageCanvas: MTKView {
                 content.lastUse[tile] = frameNumber
                 content.wanted.removeAll { $0 == tile }
                 dropOldTiles(of: content)
-                if content === self.content { needsDisplay = true }
+                if shownContents.contains(where: { $0 === content }) { needsDisplay = true }
             }
             content.isReading = false
         }

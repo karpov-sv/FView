@@ -123,9 +123,9 @@ struct ProfilePane: View {
                     }))
                     .help("Option-click the image to take a single point as it is")
                 }
-                if viewer.isTiledTogether, !model.isPlotDetached {
+                if !viewer.together.isEmpty, !model.isPlotDetached {
                     Toggle("Overplot", isOn: $viewer.isOverplottingProfiles)
-                        .help("Plot the profiles of the other images side by side too, at the same place. Their colours are by the names of the images")
+                        .help("Plot the profiles of the other images shown together with it too, at the same place. Their colours are by the names of the images")
                     if viewer.isOverplottingProfiles {
                         Toggle("Normalise", isOn: $viewer.isNormalizingProfiles)
                             .help(model.cut?.aperture == nil ? "Divide each one by its median" : "Subtract the background of each one, and divide it by its peak")

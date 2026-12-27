@@ -5,17 +5,23 @@ import MetalKit
 final class PannerView: MTKView {
     private let renderer = ImageRenderer.shared
     private let frameLayer = CAShapeLayer()
-    private var imageSize: CGSize { CGSize(width: layout.width, height: layout.height) }
     /// Takes the point of the layout to have in the middle of the main view.
     private let onMove: (CGPoint) -> Void
 
-    private var texture: MTLTexture?
-    private var binning = 1
-    private var cuts: (low: Double, high: Double) = (0, 1)
-    private var settings = DisplaySettings()
+    /// An image, or one of those that make a colour one.
+    struct Part {
+        let texture: MTLTexture
+        let binning: Int
+        let layout: ImageLayout
+        let mesh: ImageRenderer.Mesh
+        let cuts: (low: Double, high: Double)
+        let display: DisplaySettings
+        let channel: Int?
+    }
+
+    private var parts: [Part] = []
     /// As in the main view.
     private var layout: ImageLayout
-    private var mesh: ImageRenderer.Mesh?
     private var extent: CGRect { layout.extent }
     /// The middle of the main view, and how much it has place for, in the layout.
     private var center = CGPoint.zero, sight = CGSize.zero
@@ -43,18 +49,15 @@ final class PannerView: MTKView {
     @available(*, unavailable)
     required init(coder: NSCoder) { fatalError() }
 
-    func update(texture: MTLTexture?, binning: Int, cuts: (low: Double, high: Double), display: DisplaySettings) {
-        self.texture = texture
-        self.binning = binning
-        self.cuts = cuts
-        settings = display
+    func update(_ parts: [Part]) {
+        self.parts = parts
         needsDisplay = true
     }
 
     /// Fits the view into a corner of the main one, and frames the visible part of the image.
-    func place(in area: CGRect, center: CGPoint, sight: CGSize, layout: ImageLayout, mesh: ImageRenderer.Mesh?) {
-        if layout !== self.layout || self.mesh == nil {
-            (self.layout, self.mesh) = (layout, mesh)
+    func place(in area: CGRect, center: CGPoint, sight: CGSize, layout: ImageLayout) {
+        if layout !== self.layout {
+            self.layout = layout
             needsDisplay = true
         }
         (self.center, self.sight) = (center, sight)
@@ -110,15 +113,15 @@ final class PannerView: MTKView {
 
     override func draw(_ dirtyRect: NSRect) {
         guard let renderer, let pass = currentRenderPassDescriptor, let drawable = currentDrawable else { return }
-        // Of the image, in the pixels of the texture and of the screen
-        let span = SIMD2(Float(imageSize.width) / Float(binning), Float(imageSize.height) / Float(binning)), perPixel = Float(1 / layout.pixelSize) / Float(binning)
-        let scale = SIMD2(Float(2 / extent.width), Float(2 / extent.height))
-        var quads: [ImageRenderer.Quad] = []
-        if let texture, let mesh {
-            let origin = SIMD2(Float((mesh.origin.x - extent.midX) / extent.width * 2), Float((mesh.origin.y - extent.midY) / extent.height * 2))
-            quads = [.init(texture: texture, mesh: mesh, origin: origin, scale: scale, span: span,
-                           footprint: perPixel * Float(max(extent.width / drawableSize.width, extent.height / drawableSize.height)))]
+        let extent = extent, scale = SIMD2(Float(2 / extent.width), Float(2 / extent.height))
+        let layers = parts.map { part in
+            // Of the image, in the pixels of the texture and of the screen
+            let binning = Float(part.binning), span = SIMD2(Float(part.layout.width) / binning, Float(part.layout.height) / binning)
+            let origin = SIMD2(Float((part.mesh.origin.x - extent.midX) / extent.width * 2), Float((part.mesh.origin.y - extent.midY) / extent.height * 2))
+            let footprint = Float(1 / part.layout.pixelSize) / binning * Float(max(extent.width / drawableSize.width, extent.height / drawableSize.height))
+            return ImageRenderer.Layer(quads: [.init(texture: part.texture, mesh: part.mesh, origin: origin, scale: scale, span: span, footprint: footprint)],
+                                       cuts: part.cuts, display: part.display, channel: part.channel)
         }
-        renderer.draw(quads, cuts: cuts, display: settings, backdrop: Backdrop(for: self), pass: pass, drawable: drawable)
+        renderer.draw(layers, backdrop: Backdrop(for: self), pass: pass, drawable: drawable)
     }
 }

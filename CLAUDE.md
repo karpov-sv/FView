@@ -37,6 +37,8 @@ Images of a group may be side by side (`Tiles.swift`, `ViewerModel.isTiled`), ea
 
 Tables of other formats (`FITSKit/OtherFormats.swift`: `TextTable`, `VOTable`, `Parquet`, and `Avro`, which makes its columns by means of the latter) become FITS files in the memory of CFITSIO when opened (`NewTable.swift`), so reading them is the same as for any other. The interface hides the made-up HDUs and headers (`FITSFile.isConverted`, `ViewerModel.listed`). A new format only has to fill `NewColumn`s. Nothing read from a file may be trusted there: a wrong count is a crash in Swift. Lists of any length and binary cells go to the heap of the FITS table, as variable-length columns; texts of a list are separated by line ends. A folder of Parquet or Avro files is a single table too (`Folder.swift`): `ColumnParts` joins the values of each column before it is known what the column is to be like, as the files may differ.
 
+Three images of a group may make a colour one (`Combined.swift`, `ViewerModel.isCombined`), in the one `ImageCanvas`: `ViewerModel.channels` has them, found by the wavelengths of `FITSKit/Filters.swift` or chosen by hand, and the canvas draws the `Content` of each into its own colour of the screen (`ImageRenderer.Layer.channel`), with its own cuts and layout. The selected image is one of them; if another one is selected, `channels` is empty and it is seen by itself. They are always matched. `ViewerModel.together` has the images with the same cut, side by side or in colour.
+
 How an image gets to the screen:
 
 - `FITSFile.readPlane` makes an overview of at most 2048 pixels a side, which is always drawn, and gives the automatic cuts and the histogram.
