@@ -1452,6 +1452,67 @@ final class Tests: XCTestCase {
         XCTAssertEqual(RowPlot(x: x, y: y, error: nil, bands: nil, order: [3], xLabel: "", yLabel: "", time: nil).row(series: 0, index: 0), 0)
     }
 
+    func testDips() throws {
+        var state: UInt64 = 7
+        func random() -> Double {
+            state = state &* 6364136223846793005 &+ 1442695040888963407
+            return Double(state >> 11) / Double(1 << 53)
+        }
+        func normal() -> Double { (-2 * log(1 - random())).squareRoot() * cos(2 * Double.pi * random()) }
+        /// From 0 to 1 in a dip with short sides.
+        func dip(_ t: Double, _ period: Double, _ middle: Double, _ width: Double) -> Double {
+            let cycles = (t - middle) / period
+            return min(max((width / 2 - abs(cycles - cycles.rounded()) * period) / (0.15 * width) + 0.5, 0), 1)
+        }
+        func found(_ t: [Double], _ y: [Double], _ error: Double?, magnitudes: Bool = true, periods: ClosedRange<Double> = 2.2...2.5) throws -> BoxSearch {
+            let curve = LightCurve(bands: [.init(name: "", times: t, values: y, errors: error.map { e in t.map { _ in e } })], timeUnit: "d", areMagnitudes: magnitudes)
+            return try XCTUnwrap(BoxSearch(curve, periods: periods))
+        }
+        // At night, for two months: tests are slow without optimisation
+        let t = (0..<400).map { _ in 58000 + (random() * 60).rounded(.down) + 0.3 + random() * 0.3 }.sorted(), noise = t.map { _ in 0.03 * normal() }
+        let one = zip(t, noise).map { 14 + 0.4 * dip($0, 2.3456, 58001, 0.2) + $1 }
+        for error in [0.03, nil] {
+            let search = try found(t, one, error), best = search.peaks[0], its = try XCTUnwrap(best.error)
+            XCTAssertLessThan(abs(best.period - 2.3456), 4 * its)
+            XCTAssertLessThan(its, 3e-3)
+            XCTAssertEqual(best.depth, 0.4, accuracy: 0.05)
+            XCTAssertEqual(best.duration, 0.2, accuracy: 0.03)
+            XCTAssertLessThan(abs((best.middle - 58001).remainder(dividingBy: best.period)), 0.02)
+            XCTAssertFalse(best.isDoubtful || best.isAlternating)
+            XCTAssertNil(search.level)
+            XCTAssertEqual(search.power.count, search.frequencies.count)
+            XCTAssertTrue(zip(search.frequencies, search.frequencies.dropFirst()).allSatisfy { $0 <= $1 })
+            XCTAssertEqual(search.peak(at: 1 / best.period), best)
+        }
+        // Fluxes go down, and not up
+        let up = try found(t, one, 0.03, magnitudes: false).peaks[0]
+        XCTAssertTrue(up.isDoubtful || abs((up.middle - 58001).remainder(dividingBy: 2.3456)) > 0.1)
+        let flux = try found(t, zip(t, noise).map { 100 * (1 - 0.3 * dip($0, 2.3456, 58001, 0.2)) + 30 * $1 }, 0.9, magnitudes: false)
+        XCTAssertEqual(flux.peaks[0].period, 2.3456, accuracy: 0.01)
+        XCTAssertEqual(try XCTUnwrap(flux.level), 100, accuracy: 1)
+        // Two different eclipses, and two that are the same
+        let two = zip(t, noise).map { 14 + 0.5 * dip($0, 4.6912, 58001, 0.3) + 0.25 * dip($0, 4.6912, 58003.3456, 0.3) + $1 }
+        XCTAssertEqual(try found(t, two, 0.03, periods: 2.2...5).peaks[0].period, 4.6912, accuracy: 0.01)
+        let half = try XCTUnwrap(found(t, two, 0.03).peaks.first)
+        XCTAssertEqual(half.period, 2.3456, accuracy: 0.01)
+        XCTAssertTrue(half.isAlternating)
+        XCTAssertTrue(try found(t, noise.map { 14 + $0 }, 0.03).peaks[0].isDoubtful)
+        // Two bands, each about its own level
+        let bands = LightCurve(bands: [0, 1].map { k in
+            let rows = t.indices.filter { $0 % 2 == k }
+            return .init(name: "\(k)", times: rows.map { t[$0] }, values: rows.map { one[$0] + 2 * Double(k) }, errors: nil)
+        }, timeUnit: "d", areMagnitudes: true)
+        XCTAssertEqual(try XCTUnwrap(BoxSearch(bands, periods: 2.2...2.5)).peaks[0].period, 2.3456, accuracy: 0.01)
+        XCTAssertNil(BoxSearch(LightCurve(bands: [.init(name: "", times: t, values: t.map { _ in 5 }, errors: nil)], timeUnit: "d", areMagnitudes: true), periods: 1...2))
+        XCTAssertNil(BoxSearch(LightCurve(bands: [], timeUnit: nil, areMagnitudes: false), periods: 1...2))
+        XCTAssertNil(BoxSearch.usualRange(1...1.5, isDays: true))
+        XCTAssertEqual(BoxSearch.usualRange(0.1...10, isDays: true), 0.2...5)
+        // Above the running median, by the scatter
+        let steps = BoxSearch.efficiency((0..<1000).map { Double($0 / 500) * 10 + Double($0 % 2) + ($0 == 250 ? 50 : 0) })
+        XCTAssertEqual(steps.max(), steps[250])
+        XCTAssertLessThan(abs(steps[900]), 3)
+    }
+
     func testPointsInRange() {
         let curves: [(x: [Double], y: [Double])] = [([1, 2, 3], [5, .nan, 7]), ([10, .nan], [1, 1])]
         XCTAssertTrue(PlotAxis.hasPoints(curves, over: 0...1))

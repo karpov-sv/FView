@@ -499,7 +499,7 @@ struct SpectrumPane: View {
                 BandLegend(bands: model.bands)
             }
             .padding(.trailing, model.bands.isEmpty ? 0 : 8)
-            if model.plot.isLightCurve, period.showsPlot, period.periodogram != nil {
+            if model.plot.isLightCurve, period.showsPlot, period.isFound {
                 PaneDivider(height: $periodogramHeight, range: 120...600)
                 PeriodogramPane(viewer: viewer, model: period, unit: model.plot.timeUnit).frame(maxHeight: periodogramHeight)
             }

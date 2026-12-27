@@ -11,9 +11,21 @@ final class PeriodModel {
     var longest: Double?
     var harmonics = 1
 
+    enum Method: String, CaseIterable {
+        case waves = "Waves", dips = "Dips"
+    }
+
+    /// What to look for.
+    var method = Method.waves
+
+    /// Only one of these is there.
     private(set) var periodogram: Periodogram? {
         didSet { (curve, expected) = (periodogram.map(Self.curve), nil) }
     }
+    private(set) var boxes: BoxSearch? {
+        didSet { if let boxes { (curve, expected) = ((boxes.frequencies.reversed().map { 1 / $0 }, boxes.power.reversed()), nil) } }
+    }
+    var isFound: Bool { periodogram != nil || boxes != nil }
     private(set) var isWorking = false
     private(set) var problem: String?
     /// The one chosen, whether by hand or not.
@@ -32,7 +44,7 @@ final class PeriodModel {
     /// Of the periodogram, and of the light curve when folded.
     @ObservationIgnored let zoom = PlotZoom()
     @ObservationIgnored let foldedZoom = PlotZoom()
-    @ObservationIgnored private var worker: Task<Periodogram?, Never>?
+    @ObservationIgnored private var worker: Task<(Periodogram?, BoxSearch?), Never>?
     @ObservationIgnored private var asked = 0
     /// Of the periodogram, from the shortest period.
     @ObservationIgnored private var curve: (periods: [Double], power: [Double])?
@@ -55,10 +67,18 @@ final class PeriodModel {
         return new
     }
 
-    func usualRange(of curve: LightCurve) -> ClosedRange<Double>? { known(curve).range }
-    func usualEpoch(of curve: LightCurve) -> Double { known(curve).epoch ?? 0 }
+    func usualRange(of curve: LightCurve) -> ClosedRange<Double>? {
+        method == .waves ? known(curve).range : known(curve).range.flatMap { BoxSearch.usualRange($0, isDays: curve.timeUnit == "d") }
+    }
+    /// The middle of a dip, if one was found with this period, or half or twice of it.
+    func usualEpoch(of curve: LightCurve) -> Double {
+        let middle = period.flatMap { period in [1, 2, 0.5].lazy.compactMap { ratio in self.boxes?.peaks.first { abs($0.period * ratio / period - 1) < 1e-9 }?.middle }.first }
+        return middle ?? known(curve).epoch ?? 0
+    }
+    /// That with the period chosen.
+    var dip: BoxSearch.Peak? { boxes?.peaks.first { $0.period == period } }
     /// Whether the periodogram is of other points, as when there is another filter or band.
-    func isOutdated(for curve: LightCurve) -> Bool { periodogram != nil && searched != curve.fingerprint }
+    func isOutdated(for curve: LightCurve) -> Bool { isFound && searched != curve.fingerprint }
 
     func find(in curve: LightCurve) {
         cancel()
@@ -70,25 +90,25 @@ final class PeriodModel {
         }
         isWorking = true
         asked += 1
-        let number = asked, harmonics = harmonics
-        let worker = Task.detached(priority: .userInitiated) {
-            Periodogram(curve, periods: least...longest, harmonics: harmonics)
+        let number = asked, harmonics = harmonics, method = method
+        let worker = Task.detached(priority: .userInitiated) { () -> (Periodogram?, BoxSearch?) in
+            method == .waves ? (Periodogram(curve, periods: least...longest, harmonics: harmonics), nil) : (nil, BoxSearch(curve, periods: least...longest))
         }
         self.worker = worker
         Task {
             let new = await worker.value
             guard number == asked, isWorking else { return }
             isWorking = false
-            guard let new else {
+            guard new.0 != nil || new.1 != nil else {
                 problem = "There are too few points, or they are all the same"
                 return
             }
             hovered = nil
             (zoom.x, zoom.y) = (nil, nil)
-            periodogram = new
+            (periodogram, boxes) = new
             searched = curve.fingerprint
             showsPlot = true
-            choose(new.peaks.first?.period)
+            choose(new.0?.peaks.first?.period ?? new.1?.peaks.first?.period)
         }
     }
 
@@ -104,7 +124,7 @@ final class PeriodModel {
 
     /// Takes the highest place next to that clicked, as peaks are often narrower than the pointer can tell.
     func choose(at point: PlotPoint) {
-        guard let periodogram, let curve, curve.periods.indices.contains(point.index) else { return }
+        guard let curve, curve.periods.indices.contains(point.index) else { return }
         let seen = zoom.x ?? zoom.full, reach = pow(seen.upperBound / max(seen.lowerBound, .leastNormalMagnitude), 0.006), clicked = curve.periods[point.index]
         var best = point.index
         for way in [-1, 1] {
@@ -115,12 +135,14 @@ final class PeriodModel {
             }
         }
         // More exactly, if it is one of those found
-        choose(periodogram.peak(at: 1 / curve.periods[best])?.period ?? curve.periods[best])
+        let frequency = 1 / curve.periods[best]
+        choose(periodogram?.peak(at: frequency)?.period ?? boxes?.peak(at: frequency)?.period ?? curve.periods[best])
     }
 
     func clear() {
         cancel()
-        (periodogram, period, epoch, problem, hovered, isFolded) = (nil, nil, nil, nil, nil, false)
+        (periodogram, boxes) = (nil, nil)
+        (period, epoch, problem, hovered, isFolded) = (nil, nil, nil, nil, false)
     }
 
     func phase(of time: Double, in curve: LightCurve) -> Double? { period.map { Periodogram.phases([time], period: $0, epoch: epoch ?? usualEpoch(of: curve))[0] } }
@@ -143,13 +165,17 @@ final class PeriodModel {
             series.error = series.error.map { $0 + $0 }
             data.series[i] = series
         }
+        if let dip {
+            let half = dip.duration / dip.period / 2, middle = Periodogram.phases([dip.middle], period: period, epoch: epoch)[0]
+            data.markers += [0, 1, 2].map { middle + $0 }.filter { $0 <= 2.02 }.map { .init(x: max($0 - half, -0.02), end: min($0 + half, 2.02), label: "", isDimmed: true) }
+        }
         (data.xRange, data.xLabel) = (-0.02...2.02, "Phase, with a period of " + Self.text(period) + (curve.timeUnit.map { " " + $0 } ?? ""))
         return data
     }
 
     /// The periodogram, against the period.
     func data(unit: String?) -> PlotData {
-        var data = PlotData(series: [], xLabel: Self.label("Period", unit), yLabel: "Power")
+        var data = PlotData(series: [], xLabel: Self.label("Period", unit), yLabel: boxes == nil ? "Power" : "Detection efficiency")
         guard let curve, let low = curve.periods.first, let high = curve.periods.last else { return data }
         data.series = [.init(x: curve.periods, y: curve.power)]
         (data.isLogarithmicX, data.xRange) = (true, low...high)
@@ -177,9 +203,11 @@ final class PeriodModel {
         return periodogram.relation(peak.period, to: period, day: Self.day(unit))
     }
 
+    func relation(_ peak: BoxSearch.Peak) -> String? { period.flatMap { $0 == peak.period ? nil : boxes?.relation(peak, to: $0) } }
+
     var readout: String {
         guard let hovered, let curve, curve.periods.indices.contains(hovered.index) else { return "" }
-        return Self.text(curve.periods[hovered.index]) + String(format: "   power %.4f", curve.power[hovered.index])
+        return Self.text(curve.periods[hovered.index]) + String(format: boxes == nil ? "   power %.4f" : "   efficiency %.1f", curve.power[hovered.index])
     }
 
     static func label(_ name: String, _ unit: String?) -> String { name + (unit.map { ", " + $0 } ?? "") }
@@ -249,10 +277,12 @@ struct PeriodogramPane: View {
             Text("Periodogram")
             PeriodogramReadout(model: model)
             Spacer(minLength: 0)
-            Toggle("Aliases", isOn: $model.showsAliases)
-                .help("Mark the aliases of the period chosen, or of the strongest of its harmonics, a cycle or two per day from it, and the periods of the day and the year, where the points repeat with them")
-            Toggle("Window", isOn: $model.showsWindow).disabled(model.period == nil)
-                .help("What the times of the points make of the period chosen: in orange, the power that there would be if there was nothing but it and its harmonics")
+            if model.periodogram != nil {
+                Toggle("Aliases", isOn: $model.showsAliases)
+                    .help("Mark the aliases of the period chosen, or of the strongest of its harmonics, a cycle or two per day from it, and the periods of the day and the year, where the points repeat with them")
+                Toggle("Window", isOn: $model.showsWindow).disabled(model.period == nil)
+                    .help("What the times of the points make of the period chosen: in orange, the power that there would be if there was nothing but it and its harmonics")
+            }
             Button { model.showsPlot = false } label: { Image(systemName: "xmark") }
                 .buttonStyle(.borderless).help("Hide the periodogram").accessibilityLabel("Hide")
         }
@@ -284,6 +314,7 @@ struct PeriodView<Bands: View>: View {
                 search
                 if let problem = model.problem { warning(problem) }
                 if let periodogram = model.periodogram { found(periodogram) }
+                if let boxes = model.boxes { found(boxes) }
                 if model.isOutdated(for: curve) { warning("The points have changed since. Find it again for these") }
                 Divider()
                 chosen
@@ -314,49 +345,86 @@ struct PeriodView<Bands: View>: View {
             field("Longest", $model.longest, usual: usual?.upperBound)
         }
         .help("The periods to look for. If left empty, those that the times of the points allow")
-        InspectorRow("Harmonics") {
-            Picker("Harmonics", selection: $model.harmonics) { ForEach(1...Periodogram.maxHarmonics, id: \.self) { Text("\($0)") } }
+        InspectorRow("Look for") {
+            Picker("Look for", selection: $model.method) { ForEach(PeriodModel.Method.allCases, id: \.self) { Text($0.rawValue) } }
                 .pickerStyle(.segmented).labelsHidden().fixedSize()
         }
-        .help("One is a sinusoid. More of them are for other shapes, as the sawtooth of a pulsating star or the two waves of a close binary")
+        .help("Waves are for stars that change all the time, and dips for short eclipses and transits, which waves may miss")
+        if model.method == .waves {
+            InspectorRow("Harmonics") {
+                Picker("Harmonics", selection: $model.harmonics) { ForEach(1...Periodogram.maxHarmonics, id: \.self) { Text("\($0)") } }
+                    .pickerStyle(.segmented).labelsHidden().fixedSize()
+            }
+            .help("One is a sinusoid. More of them are for other shapes, as the sawtooth of a pulsating star or the two waves of a close binary")
+        }
         HStack {
-            Button("Find") { model.find(in: curve) }.disabled(model.isWorking).help("Computes the periodogram (Lomb-Scargle), and takes the best of its peaks" + (curve.bands.count > 1 ? ". The \(curve.bands.count) bands are taken together, each about its own level and with a shape of its own" : ""))
+            Button("Find") { model.find(in: curve) }.disabled(model.isWorking).help((model.method == .waves ? "Computes the periodogram (Lomb-Scargle), and takes the best of its peaks" : "Looks for a dip that repeats, of any duration (box least squares), and takes the best of the periods") + (curve.bands.count > 1 && model.method == .waves ? ". The \(curve.bands.count) bands are taken together, each about its own level and with a shape of its own" : ""))
             if model.isWorking {
                 ProgressView().controlSize(.small)
                 Button("Cancel") { model.cancel() }
             }
             Spacer()
-            if model.periodogram != nil { Toggle("Plot", isOn: $model.showsPlot).toggleStyle(.button).help("Show the periodogram under the light curve") }
-            if model.periodogram != nil || model.period != nil { Button("Clear") { model.clear() }.help("Forget the period and the periodogram") }
+            if model.isFound { Toggle("Plot", isOn: $model.showsPlot).toggleStyle(.button).help("Show the periodogram under the light curve") }
+            if model.isFound || model.period != nil { Button("Clear") { model.clear() }.help("Forget the period and the periodogram") }
         }
+    }
+
+    private func row(_ period: Double, relation: String?, @ViewBuilder values: () -> some View) -> some View {
+        let isSelected = period == model.period
+        return Button { model.choose(period) } label: {
+            HStack(spacing: 6) {
+                Text(verbatim: PeriodModel.text(period))
+                if let relation {
+                    Text(verbatim: relation).foregroundStyle(.secondary).help("What it is to the period chosen, P: its harmonic or multiple, or an alias of these, which differs by this many cycles per day or per year")
+                }
+                Spacer(minLength: 0)
+                values().foregroundStyle(.secondary)
+            }
+            .lineLimit(1)
+            .font(.caption.monospacedDigit())
+            .padding(.horizontal, 4)
+            .padding(.vertical, 2)
+            .background(isSelected ? Color.accentColor.opacity(0.25) : .clear, in: RoundedRectangle(cornerRadius: 4))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    @ViewBuilder
+    private func found(_ boxes: BoxSearch) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(boxes.peaks, id: \.period) { peak in
+                row(peak.period, relation: model.relation(peak)) {
+                    Text(verbatim: String(format: "%.1f", peak.signalToNoise))
+                    Text(verbatim: String(format: "%.1f", peak.power)).frame(width: 40, alignment: .trailing)
+                }
+            }
+        }
+        .help("The best periods, the signal to noise of the dip, and the detection efficiency: how much the period stands out of those around it. Click one to take it")
+        let ambiguous = boxes.peaks.filter(\.isAmbiguous)
+        if boxes.peaks[0].isDoubtful { warning("The dip is weak, and may be of noise alone") } else if !ambiguous.isEmpty {
+            warning("The points cannot tell " + ambiguous.map { PeriodModel.text($0.period) }.joined(separator: " and ") + " from the best one")
+        }
+        if boxes.isCoarse { warning("There are too many periods to try, so short dips may be missed. Look in a narrower range") }
+    }
+
+    /// Of magnitudes as they are, and of fluxes as a part of the level, if there is one.
+    private func depth(_ dip: BoxSearch.Peak) -> String {
+        guard let level = model.boxes?.level else { return String(format: "%.4g ± %.2g", dip.depth, dip.depthError) + (curve.areMagnitudes ? " mag" : "") }
+        return String(format: "%.4g ± %.2g %%", 100 * dip.depth / level, 100 * dip.depthError / level)
     }
 
     @ViewBuilder
     private func found(_ periodogram: Periodogram) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(periodogram.peaks, id: \.period) { peak in
-                let isSelected = peak.period == model.period
-                Button { model.choose(peak.period) } label: {
-                    HStack(spacing: 6) {
-                        Text(verbatim: PeriodModel.text(peak.period))
-                        if let relation = model.relation(peak, unit: curve.timeUnit) {
-                            Text(verbatim: relation).foregroundStyle(.secondary).help("What it is to the period chosen, P: its harmonic or multiple, or an alias of these, which differs by this many cycles per day or per year")
-                        }
-                        Spacer(minLength: 0)
-                        Text(verbatim: String(format: "%.3f", peak.explained)).foregroundStyle(.secondary)
-                        if let chance = peak.falseAlarm {
-                            Text(verbatim: chance < 1e-99 ? "< 1e-99" : String(format: "%.1g", chance)).foregroundStyle(.secondary).frame(width: 52, alignment: .trailing)
-                        }
+                row(peak.period, relation: model.relation(peak, unit: curve.timeUnit)) {
+                    Text(verbatim: String(format: "%.3f", peak.explained))
+                    if let chance = peak.falseAlarm {
+                        Text(verbatim: chance < 1e-99 ? "< 1e-99" : String(format: "%.1g", chance)).frame(width: 52, alignment: .trailing)
                     }
-                    .lineLimit(1)
-                    .font(.caption.monospacedDigit())
-                    .padding(.horizontal, 4)
-                    .padding(.vertical, 2)
-                    .background(isSelected ? Color.accentColor.opacity(0.25) : .clear, in: RoundedRectangle(cornerRadius: 4))
-                    .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
         }
         .help("The highest peaks, with \(periodogram.fittedHarmonics) harmonics fitted to each. The best is the first: the part of the variance that the fit explains" + (periodogram.harmonics == 1 ? ", and the probability of a peak as high in white noise" : "") + ". Click one to take it. Some may be the same period seen through the gaps between the points")
@@ -385,7 +453,18 @@ struct PeriodView<Bands: View>: View {
             }
             .inspectorValues()
         }
-        InspectorRow("Phase 0 at") { field("Phase 0 at", $model.epoch, usual: model.usualEpoch(of: curve), digits: 10) }.help("The time when the phase is 0. If left empty, it is that of the first point")
+        if let dip = model.dip {
+            Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 8, verticalSpacing: 3) {
+                InspectorValue(title: "Error", value: dip.error.map { "± " + String(format: "%.2g", $0) } ?? "not known").help("By the fit of a dip with smooth sides, for the scatter around it")
+                InspectorValue(title: "Depth", value: depth(dip)).help("How much fainter it is in the middle of the dip")
+                InspectorValue(title: PeriodModel.label("Duration", curve.timeUnit), value: String(format: "%.4g", dip.duration) + String(format: " (%.2g %%)", 100 * dip.duration / dip.period)).help("At half of the depth, and as a part of the period")
+                InspectorValue(title: "Dips seen", value: "\(dip.dips)").help("Those with points in them")
+            }
+            .inspectorValues()
+            if dip.duration > 0.25 * dip.period { warning("This is too long for an eclipse, so the star may change all the time. Look for waves instead") }
+            if dip.isAlternating { warning("Every other dip is deeper, so the period is likely to be twice as long") }
+        }
+        InspectorRow("Phase 0 at") { field("Phase 0 at", $model.epoch, usual: model.usualEpoch(of: curve), digits: 10) }.help("The time when the phase is 0. If left empty, it is the middle of the dip, or the first point if none was looked for")
         Toggle("Fold", isOn: $model.isFolded).disabled(model.period == nil).help("Plot the light curve against the phase, two cycles of it, with the medians")
     }
 }

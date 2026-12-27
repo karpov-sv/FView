@@ -58,6 +58,7 @@
 		55986FAB7BDFA61A668F1047 /* modkey.c in Sources */ = {isa = PBXBuildFile; fileRef = 023AFAC42858C3B62A48210B /* modkey.c */; };
 		5738F6DC067F078927230E11 /* VOTable.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD4791CDB74201D9B89AA8CD /* VOTable.swift */; };
 		58813E30853E1670582EC437 /* aperture.i in Resources */ = {isa = PBXBuildFile; fileRef = 87D6C6B80A8207BF0D111C7B /* aperture.i */; };
+		59594DA86CA88DD5B39C1442 /* BoxSearch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B028F26785A3C9A35F933B9 /* BoxSearch.swift */; };
 		5A08FA7525F0D524F84F7E5E /* putcolk.c in Sources */ = {isa = PBXBuildFile; fileRef = 67E3F683A89FEF03BC3B73F6 /* putcolk.c */; };
 		5DE0F6F5A2E3F3F38078F42D /* getcold.c in Sources */ = {isa = PBXBuildFile; fileRef = 079AE4C8195F7322E7A90564 /* getcold.c */; };
 		5F32AE35BEE8C2061594E6B0 /* ViewerModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5332513DC8620189F4B922B2 /* ViewerModel.swift */; };
@@ -305,6 +306,7 @@
 		87D6C6B80A8207BF0D111C7B /* aperture.i */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c.preprocessed; path = aperture.i; sourceTree = "<group>"; };
 		88872F3D35777348F0FF19C2 /* lutz.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = lutz.c; sourceTree = "<group>"; };
 		8A02B5302A6E0D083F61369E /* SettingsWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsWindow.swift; sourceTree = "<group>"; };
+		8B028F26785A3C9A35F933B9 /* BoxSearch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BoxSearch.swift; sourceTree = "<group>"; };
 		8B35F85FAC944118152EC66B /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
 		8BEA8A5C5CDF29BEB9A82E51 /* wcssub.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = wcssub.c; sourceTree = "<group>"; };
 		8CE8F117EE9924C929655AB8 /* pliocomp.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = pliocomp.c; sourceTree = "<group>"; };
@@ -439,6 +441,7 @@
 			children = (
 				867031EC01FCB23FC6408862 /* Angles.swift */,
 				3DA5B0A5C8A3BFE68A9CAAEA /* Avro.swift */,
+				8B028F26785A3C9A35F933B9 /* BoxSearch.swift */,
 				DFC1D1697ADD2C8BF6BC81E0 /* Calibration.swift */,
 				B017EA6B1B6CEFB754F78B75 /* CalibrationFrame.swift */,
 				EE65DE07CB3278DA4D07B758 /* Catalogue.swift */,
@@ -1020,6 +1023,7 @@
 			files = (
 				26629D93C31EAFC63E0CE563 /* Angles.swift in Sources */,
 				F32BC1B024F48EB7990BA82E /* Avro.swift in Sources */,
+				59594DA86CA88DD5B39C1442 /* BoxSearch.swift in Sources */,
 				78BD4BA7693A244130D61999 /* Calibration.swift in Sources */,
 				F67085737DFD59389F28C7BF /* CalibrationFrame.swift in Sources */,
 				89AEBF6A0523FFE38E5B9AF9 /* Catalogue.swift in Sources */,

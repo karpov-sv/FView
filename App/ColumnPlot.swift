@@ -71,7 +71,7 @@ final class ColumnPlotModel {
         return new
     }
     var isFolded: Bool { curve != nil && period.isFolded && period.period != nil }
-    var showsPeriodogram: Bool { curve != nil && period.showsPlot && period.periodogram != nil }
+    var showsPeriodogram: Bool { curve != nil && period.showsPlot && period.isFound }
     private var timeUnit: String? { FITSFile.timeUnit(columns[x], hdu.header) }
 
     /// Of the columns plotted, for all the rows of the file.
