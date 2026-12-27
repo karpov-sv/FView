@@ -2,15 +2,11 @@
 
 A fast native viewer of FITS files for macOS 14 and later: images, spectra, light curves and tables. Tables may also be in VOTable, Parquet, Avro and text files, including alerts of ZTF and Rubin with their light curves and cutouts.
 
+It also measures what it shows: profiles and photometry of stars, detection of objects, photometric calibration by catalogues, and fits of spectral lines. Catalogues and images of the sky surveys can be fetched for the same place of the sky.
+
 It is written in Swift, with Metal for the images, and needs nothing but the system: [CFITSIO](https://heasarc.gsfc.nasa.gov/docs/software/fitsio/) is built in, and so is [SEP-X](https://github.com/karpov-sv/sep).
 
-<img src="Screenshots/image.png" alt="Image of M51 with a radial profile of a star">
-
-<img src="Screenshots/alerts.png" width="49%" alt="A folder of ZTF alerts as a table, with the cutouts and the light curve of one of them"> <img src="Screenshots/spectrum.png" width="49%" alt="Spectrum of a quasar with markers of spectral lines and a fit of H beta">
-
-<img src="Screenshots/tiles.png" width="49%" alt="M51 in the ultraviolet, blue, red and infrared side by side, with the profiles along the same line through both galaxies"> <img src="Screenshots/spectra.png" width="49%" alt="Spectra of five stars from A0 to M7 plotted together, spread apart, with the lines of hydrogen">
-
-<sub>Data: Digitized Sky Survey, STScI/NASA, 2MASS and GALEX, by way of CDS hips2fits; public alerts of the Zwicky Transient Facility; composite spectrum of SDSS quasars, Vanden Berk et al. 2001; spectra of standard stars from CALSPEC, STScI.</sub>
+<img src="Screenshots/rgb.png" alt="M51 in colour, made of images in three filters of SDSS">
 
 ## Installation
 
@@ -40,27 +36,61 @@ Files opened later join the window that is there, with their HDUs in the list on
 ## Images
 
 - Only what is on the screen is read in full detail, so large images open quickly. Cubes have a slider for their planes.
-- Cuts by zscale, percentile or the full range, or set on the histogram: drag its edges for the contrast, or its middle for the brightness. The automatic ones leave out the edges of the detector if the header has DATASEC. **Local**, in the menu of the cuts, makes the automatic ones follow the part of the image in sight, and turning it off keeps them. Linear, square root, asinh and logarithmic stretch, and ten colour maps: grey, heat, and Viridis, Inferno, Magma, Plasma, Cividis, Cool, Blues and Coolwarm of matplotlib.
-- The inspector on the right, opened by its button in the title bar or by ⌥⌘I, has an overview over the header: the object, the size and the type of the data, the telescope, filter and exposure, and the centre, field of view, pixel scale and orientation on the sky. Statistics of the plane shown are from all of its pixels.
-- **View → Show Header** (⇧⌘I), or the same in the menu of an HDU in the list, or the button next to the search field in the inspector, opens its header in a window of its own, as text, with keywords, values and comments in different colours. It stays when another HDU is selected, so headers can be compared.
-- **Corrections** in the inspector change the pixels before anything else is done with them, and never the file. **Crop** leaves out what is outside DATASEC, or margins given by hand, the other pixels keeping their positions. A **dark** or a bias, and a **flat**, are taken from files, of the size of the image or trimmed already, with the HDU of the same number or name if there are several; the flat is divided by its median. **Subtract background** removes a smooth background, as of vignetted images, found by SEP-X in cells of a chosen size; objects as large as a cell go with it. **Smooth or bin** averages the noise away, by a Gaussian or in squares of pixels, which keep their positions. Cuts, profiles, statistics and saved pictures are then of the corrected pixels, and the value of the file is shown next to the corrected one. A button over the image turns them off and on, and **View → Use Corrections for Group** makes them for the other images too.
-- **Objects** in the inspector finds stars and galaxies with SEP-X, over a threshold in the noise of the background around, and marks them. A table of their positions, fluxes and shapes joins the files of the window, to be sorted, filtered, plotted and saved as any other. They are looked for in the corrected pixels before smoothing. Fluxes, with errors and instrumental magnitudes, are in circles of the same radius for all (`_APER`), which may follow the typical FWHM, and in ellipses of 2.5 Kron radii (`_AUTO`, as of Source Extractor), which have almost all the light. The errors have the noise of the background, and that of the objects if the gain is known.
-- **Calibration** in the inspector finds the photometric zero point of an image by the stars of a catalogue: synthetic photometry of Gaia DR3 for U B V R I, Pan-STARRS or SkyMapper for g r i z y, SDSS for u, Gaia, 2MASS, or any table that is open. The band is that of the filter in the header, if it is a known one. The fit, which is that of STDPipe, has a colour term, and the zero point may change over the image; a flux to add to all, for a background that is not quite right, and a non-linearity can be looked for too; stars too close to others are left out. It tells what the magnitudes measured are in the system of the catalogue, their scatter, and the depth of the image, and plots the residuals against the magnitude and the colour: click a point to go to its star. **Map** has the residuals, the zero points or the distances to the catalogue over the image, and **Depth** the signal over the noise of everything found, with the limits. The stars have a table in the window too, and **Mark → All Objects** gives one of everything found with their magnitudes (`MAG_CAL`, without the colour term), and the circle over the image tells the magnitude of its source, in **Circle** of the inspector with the rest of what is measured in it, measured in the same aperture whatever the size of the circle, which is a line in its plot. The fluxes are those of the circles of **Objects**, and the zero point is for them only.
-- Two-dimensional spectra have an axis of wavelengths along their side, and the wavelength under the pointer, when the header tells them. Spectral lines, and the absorption bands of the atmosphere, can be marked over them, and a line cut along the spectrum is plotted by wavelength.
-- Position, value and sky coordinates of the pixel under the pointer, always in full resolution. Undefined pixels are cross-hatched.
-- **Coordinate grid** (⌥⌘G) and arrows to the north and the east (⌥⌘N), by the coordinates in the header with their distortions.
-- **North up** (⌥⌘U) shows images as they are on the sky, with the north up, the east to the left and no distortions, by the coordinates in the header. The pixels themselves are not resampled, and all that is measured is still of those in the file.
-- **Groups** of similar images in different files are found by the names, order, sizes and coordinates of the HDUs. Spectra and light curves have theirs too. Those grouped with the selected one have filled circles in the list on the left: click a circle to remove an image, or to add another one.
-- **Overplot** (⌥⌘B) plots the spectra, or the light curves, of a group together, with the axis of the selected one: wavelengths are converted between units, and between vacuum and air. **Normalise** divides each by its median. **Spread** puts them one above another, in the order of the list, by as much as those in sight need not to cross: shifted, or multiplied on a logarithmic scale.
-- **Blinking** (⌘B) shows the images of a group one after another; ⌘] and ⌘[ go through them by hand. The controls are over the list of the files.
-- **Tiles** (⌘T) show the images of a group side by side. Click one for the controls to be for it. With Match on they move together, and the pointer, the line or the circle of one is seen in all of them, with the values there. Their profiles are plotted together, in the colours by the names of the images; **Normalise** brings them to the same level.
-- **RGB** (⌥⌘R) shows three images of a group as a single one, in colour. The one with the longest wavelength is red, by the filters in the headers or by the names of the files, and any other can be chosen for each colour; of two images, one is both green and blue. They are put over each other by the sky, without resampling, so their pixels need not be the same. Each has its own cuts and stretch: click the name of a colour for the controls to be for it. The values of all three are in the status bar, and their profiles are plotted together.
-- **Match** (**View → Match Images**) keeps the images of a group at the same place and zoom: by the sky, turned and scaled as the one shown, or by pixels. It is off at first, each image being seen on its own. Cuts, stretch and colours are those of each image in any case; **View → Use Cuts and Colours for Group** gives those of the selected one to the others.
 - Scroll to move, pinch or ⌘-scroll to zoom, double-click to fit. A panner in the corner shows the whole image. Each image is seen as it was left when coming back to it, while its file is open.
-- **Line cut**: values along a line, which may be averaged over a width.
-- **Radial profile**: centred on the source, with a Moffat fit. Option-click takes the point as it is. What is measured in the circle is in the inspector too, where **Plot** hides the profile without removing the circle. With a calibration too, the two plots share the place under the image, with tabs to switch between them.
-- **Online Data** in the File menu gets catalogues from VizieR for a region of the sky, which is that of the image in front unless given by hand, as a position or as the name of an object: it is looked for in Sesame, MAST and NED, whichever answers. There is a list of the common ones, and any other can be given by its number, with conditions on its columns, or several of them together. What was found is marked over the image, and its table is added to the window, to be saved as any other. If one of the servers of VizieR does not work, another is asked. **Images** there gets the same region from the sky surveys (DSS, Pan-STARRS, 2MASS, WISE, and hundreds of others that can be searched), by HiPS2FITS of CDS, and puts it in one group with the image, over the same place of the sky, to be blinked. Several can be selected to be fetched together, and they may be asked for in exactly the same pixels as the image, with its rotation and distortions. **TAP** is for queries in ADQL to the archives (GAVO, Gaia, HEASARC, MAST, ESO and others, or any address): it lists their tables and columns, and makes a query for the region to start with.
-- **Catalogues**: positions from any open table, or from another file, marked over the image. Clicking a mark selects its row in the table, and the other way round. Double-clicking it goes to that row. What is in the row is shown next to the pointer, or in the status bar if that is turned off; for the selected row it is always there.
+- Position, value and sky coordinates of the pixel under the pointer, always in full resolution. Undefined pixels are cross-hatched.
+- Cuts by zscale, percentile or the full range, or set on the histogram: drag its edges for the contrast, or its middle for the brightness. The automatic ones leave out the edges of the detector if the header has DATASEC. **Local**, in the menu of the cuts, makes the automatic ones follow the part of the image in sight, and turning it off keeps them.
+- Linear, square root, asinh and logarithmic stretch, and ten colour maps: grey, heat, and Viridis, Inferno, Magma, Plasma, Cividis, Cool, Blues and Coolwarm of matplotlib.
+- **Coordinate grid** (⌥⌘G) and arrows to the north and the east (⌥⌘N), by the coordinates in the header with their distortions.
+- **North up** (⌥⌘U) shows images as they are on the sky, with the north up, the east to the left and no distortions. The pixels themselves are not resampled, and all that is measured is still of those in the file.
+- Two-dimensional spectra have an axis of wavelengths along their side, and the wavelength under the pointer, when the header tells them. Spectral lines, and the absorption bands of the atmosphere, can be marked over them.
+
+The inspector on the right, opened by its button in the title bar or by ⌥⌘I, has an overview over the header: the object, the size and the type of the data, the telescope, filter and exposure, and the centre, field of view, pixel scale and orientation on the sky. Under it are the statistics of all the pixels of the plane shown, and the header itself. **View → Show Header** (⇧⌘I) opens the header of any HDU in a window of its own, which stays when another one is selected, so headers can be compared.
+
+### Several images together
+
+Similar images in different files are found by the names, order, sizes and coordinates of their HDUs, and make a **group**. Those grouped with the selected one have filled circles in the list on the left: click a circle to remove an image, or to add another one. The buttons over the list, and the **View** menu, show the group in different ways:
+
+- **Blinking** (⌘B) shows the images one after another; ⌘] and ⌘[ go through them by hand.
+- **Tiles** (⌘T) show them side by side. Click one for the controls to be for it. With Match on they move together, and the pointer, the line or the circle of one is seen in all of them, with the values there.
+- **RGB** (⌥⌘R) makes a single colour image of three. The one with the longest wavelength is red, by the filters in the headers or by the names of the files, and any other can be chosen for each colour; of two images, one is both green and blue. Click the name of a colour for the cuts and the stretch to be for its image. The status bar has the values of all three.
+- **Match** (**View → Match Images**) keeps the images at the same place and zoom: by the sky, turned and scaled as the one shown, or by pixels. They are not resampled, so their pixels need not be the same. It is off at first, each image being seen on its own, and is always on for RGB.
+
+Each image has its own cuts, stretch and colours; **View → Use Cuts and Colours for Group** gives those of the selected one to the others. Profiles along the same line, or around the same source, are plotted together for tiles that are matched and for RGB; **Normalise** brings them to the same level.
+
+<img src="Screenshots/tiles.png" alt="M51 in the ultraviolet, blue, red and infrared side by side, with the profiles along the same line through both galaxies">
+
+### Corrections
+
+**Corrections** in the inspector change the pixels before anything else is done with them, and never the file. Cuts, profiles, statistics and saved pictures are then of the corrected pixels, and the value of the file is shown next to the corrected one.
+
+- **Crop** leaves out what is outside DATASEC, or margins given by hand, the other pixels keeping their positions.
+- A **dark** or a bias, and a **flat**, are taken from files, of the size of the image or trimmed already, with the HDU of the same number or name if there are several. The flat is divided by its median.
+- **Background** subtracts a smooth background, as of vignetted images, found by SEP-X in cells of a chosen size. Objects as large as a cell go with it.
+- **Smooth or bin** averages the noise away, by a Gaussian or in squares of pixels, which keep their positions.
+
+A button over the image turns them off and on, and **View → Use Corrections for Group** makes them for the other images too.
+
+### Measuring
+
+- **Line cut**: values along a line, which may be averaged over a width. Along a two-dimensional spectrum they are plotted by wavelength.
+- **Radial profile**: centred on the source, with a Moffat fit. Option-click takes the point as it is. What is measured in the circle is in **Circle** of the inspector, to be copied, and **Plot** there hides the profile without removing the circle.
+- **Objects** in the inspector finds stars and galaxies with SEP-X, over a threshold in the noise of the background around, and marks them. They are looked for in the corrected pixels before smoothing. A table of their positions, fluxes and shapes joins the files of the window, to be sorted, filtered, plotted and saved as any other.
+- Fluxes of the objects, with errors and instrumental magnitudes, are in circles of the same radius for all (`_APER`), which may follow the typical FWHM, and in ellipses of 2.5 Kron radii (`_AUTO`, as of Source Extractor), which have almost all the light. The errors have the noise of the background, and that of the objects if the gain is known.
+
+<img src="Screenshots/image.png" alt="M51 with the radial profile of a star, and what is measured in the circle in the inspector">
+
+### Calibration
+
+**Calibration** in the inspector finds the photometric zero point of an image by the stars of a catalogue: synthetic photometry of Gaia DR3 for U B V R I, Pan-STARRS or SkyMapper for g r i z y, SDSS for u, Gaia, 2MASS, or any table that is open. The band is that of the filter in the header, if it is a known one.
+
+- The fit, which is that of STDPipe, has a colour term, and the zero point may change over the image. A flux to add to all, for a background that is not quite right, and a non-linearity can be looked for too. Stars too close to others are left out.
+- It tells what the magnitudes measured are in the system of the catalogue, their scatter, and the depth of the image.
+- The residuals are plotted against the magnitude and the colour: click a point to go to its star. **Map** has the residuals, the zero points or the distances to the catalogue over the image, and **Depth** the signal over the noise of everything found, with the limits.
+- The stars have a table in the window too, and **Mark → All Objects** gives one of everything found with their magnitudes (`MAG_CAL`, without the colour term). The circle over the image then tells the magnitude of its source.
+
+The zero point is for the circles of **Objects** only, so the magnitude of a source is measured in the same aperture whatever the size of the circle over it; the aperture is a line in its plot.
+
+<img src="Screenshots/calibration.png" alt="The open cluster M67 with the stars used for the calibration marked, their residuals against the magnitude, and the zero point in the inspector">
 
 ## Spectra and light curves
 
@@ -70,7 +100,14 @@ These are recognised by the axes of an image or the names of the columns, and ca
 - X-ray spectra
 - light curves
 
-Spectra have markers of common lines, shifted by a velocity or a redshift, and fits of a line by a Gaussian or a Lorentzian: position, width, flux and equivalent width, with their errors. They are in the inspector too, with the height and the continuum, to be copied all at once. Lines fitted one after another are kept in a list there, with their mean velocity, and **Table** makes them a table, to be saved as any other; fitting the same line again replaces it. Two or three blended lines can be fitted together over a common continuum, with the same width if wanted. The line is identified as the closest one marked, or by hand, which gives its redshift and velocity; **Shift Marks** moves all the markers by it. The motion of the Earth is computed from the time, the position and the observatory in the header, and added to the velocities if **Correct for the Earth’s motion** is on, which cannot be when the header says that it was done already.
+Spectra have markers of common lines, shifted by a velocity or a redshift, and of the absorption bands of the atmosphere.
+
+- **Fits**: drag over a line with the **Fit a Line** tool to fit a Gaussian or a Lorentzian. The position, width, height, flux and equivalent width, with their errors, are in the inspector, to be copied all at once. Two or three blended lines can be fitted together over a common continuum, with the same width if wanted.
+- **Velocities**: the line is identified as the closest one marked, or by hand, which gives its redshift and velocity. **Shift Marks** moves all the markers by it. The motion of the Earth is computed from the time, the position and the observatory in the header, and added if **Correct for the Earth’s motion** is on, which cannot be when the header says that it was done already.
+- **Several lines** fitted one after another are kept in a list, with their mean velocity, and **Table** makes them a table, to be saved as any other. Fitting the same line again replaces it.
+- **Overplot** (⌥⌘B) plots the spectra, or the light curves, of a group together, with the axis of the selected one: wavelengths are converted between units, and between vacuum and air. Groups are as those of images. **Normalise** divides each by its median. **Spread** puts them one above another, in the order of the list, by as much as those in sight need not to cross: shifted, or multiplied on a logarithmic scale.
+
+<img src="Screenshots/spectrum.png" width="49%" alt="Spectrum of a quasar with markers of spectral lines and a fit of H beta"> <img src="Screenshots/spectra.png" width="49%" alt="Spectra of five stars from A0 to M7 plotted together, spread apart, with the lines of hydrogen">
 
 ## Tables
 
@@ -78,24 +115,43 @@ Spectra have markers of common lines, shifted by a velocity or a redshift, and f
 - Filters in the [syntax of CFITSIO](https://heasarc.gsfc.nasa.gov/docs/software/fitsio/c/c_user/node101.html), such as `MAG < 18 && DEC > 0`. Names with spaces or signs in them go between dollar signs: `$B-V$ > 1`.
 - Statistics of the columns of numbers, for the rows that satisfy the filter, in the inspector.
 - Plots of any column against another, with logarithmic and flipped axes. Crowded points are coloured by their density.
-- All plots, those of spectra and images too, are zoomed by a pinch, ⌘-scroll or the wheel of a mouse, and moved by scrolling. In plots of columns that is along both axes; in the others the height follows what is in sight. Over the labels of an axis it is for that one only. Double-click to see everything.
+- Positions from any open table, or from another file, can be marked over an image as a **catalogue**. Clicking a mark selects its row in the table, and the other way round; double-clicking it goes to that row. What is in the row is shown next to the pointer, or in the status bar if that is turned off; for the selected row it is always there.
 
 Tables of alerts have more for the selected row:
 
 - The light curve from the lists in its cells, by bands and with errors, forced photometry and upper limits. The forced photometry of ZTF is converted to magnitudes by the zero point of each image.
 - The cutouts. Double-click one to open it as an image.
 
-Any plot can be moved to a window of its own.
+<img src="Screenshots/alerts.png" alt="A folder of ZTF alerts as a table, with the cutouts and the light curve of one of them">
+
+## Plots
+
+- Pinch, ⌘-scroll or turn the wheel of a mouse to zoom, scroll to move, and double-click to see everything. With the tool for zooming, drag to select a part.
+- Plots of columns and of calibrations are zoomed along both axes. In the others the height follows what is in sight, unless it was chosen already. Over the labels of an axis the zoom is for that one only.
+- Plots of tables and of images can be moved to windows of their own. The profile and the calibration of an image share the place under it, with tabs to switch between them.
+
+## Online data
+
+**File → Online Data…** (⇧⌘D) gets data for a region of the sky: that of the image in front, or one given by its position or by the name of an object, which is looked for in Sesame, MAST and NED, whichever answers.
+
+- **Catalogues** are from VizieR. There is a list of the common ones, and any other can be given by its number, with conditions on its columns, or several of them together. What was found is marked over the image, and its table is added to the window. If one of the servers does not work, another is asked.
+- **Images** are from the sky surveys: DSS, Pan-STARRS, 2MASS, WISE, and hundreds of others that can be searched, by HiPS2FITS of CDS. They join the group of the image, matched by the sky, to be blinked or put together in colour. Several can be fetched at once, and they may be asked for in exactly the same pixels as the image, with its rotation and distortions.
+- **TAP** is for queries in ADQL to the archives (GAVO, Gaia, HEASARC, MAST, ESO and others, or any address). It lists their tables and columns, and makes a query for the region to start with.
+
+FView uses the network only in this window, and for the catalogues of the calibration.
+
+<img src="Screenshots/online.png" width="360" alt="The window for getting catalogues, images and tables for the region of M51">
 
 ## Saving
 
 - **File → Save Table…** (⌘S) writes the rows as they are filtered and sorted, or only the selected ones, to FITS or CSV. This also converts tables of the other formats, and whole folders, to FITS. CSV has the lists in the cells as `[1.5, 2.5]`, and leaves out the cutouts.
 - **File → Save Plot…** (⇧⌘S) writes a plot as it is shown to PDF or PNG, or all the values in it to CSV: of a spectrum, a light curve, a profile or columns of a table.
-- **File → Save Image…** (⌥⌘S) writes an image to PNG with its cuts and colours: as in the window, with the marks over it, or whole, pixel for pixel, with undefined ones transparent. Images side by side are saved together, with their names, or only the selected one. An image with corrections can also be saved to FITS: the values of the corrected pixels, without those cropped, and with the header, where the coordinates are moved accordingly and the history tells what was done. Of a cube it is the plane shown. Binned images keep their size.
+- **File → Save Image…** (⌥⌘S) writes an image to PNG with its cuts and colours: as in the window, with the marks over it, or whole, pixel for pixel, with undefined ones transparent. Images side by side are saved together, with their names, or only the selected one. An RGB image can be saved whole if all three have the same pixels, and as in the window in any case.
+- An image with corrections can also be saved to FITS: the values of the corrected pixels, without those cropped, and with the header, where the coordinates are moved accordingly and the history tells what was done. Of a cube it is the plane shown. Binned images keep their size.
 
 ## Settings
 
-**FView → Settings…** (⌘,) has what images and plots are first shown with: cuts, stretch and colours, the coordinate grid, the arrows and the panner, how fast to blink, the grid of plots, forced photometry and upper limits, and how spectra and profiles are plotted together. It also has a list of your own spectral lines, and whether to open files in the same window and to reopen the last windows when starting.
+**FView → Settings…** (⌘,) has what images and plots are first shown with: cuts, stretch and colours, the coordinate grid, the arrows and the panner, the details of marks, how fast to blink, the grid of plots, forced photometry and upper limits, and how spectra and profiles are plotted together. It also has a list of your own spectral lines, the server of VizieR to use, and whether to open files in the same window and to reopen the last windows when starting.
 
 What is changed in a window later is for that window only, and cuts, colours, logarithmic scales, and the sizes of lines and circles for that HDU only, for as long as its file is open. So are the plots, the filter and the order of a table, the line or the circle over an image, and the lines fitted in a spectrum: they are there when coming back to it. The size of the window and its panes are remembered for the next one.
 
@@ -119,3 +175,5 @@ xcodebuild -project FView.xcodeproj -scheme FView -derivedDataPath build/Derived
 ## Licence
 
 FView is under the [MIT licence](LICENSE). The libraries in `Vendor` have their own.
+
+The screenshots have data of the Sloan Digital Sky Survey, the Digitized Sky Survey (STScI/NASA), 2MASS and GALEX, by way of HiPS2FITS of CDS; Pan-STARRS DR1, by way of VizieR; public alerts of the Zwicky Transient Facility; the composite spectrum of SDSS quasars of Vanden Berk et al. 2001; and spectra of standard stars from CALSPEC, STScI.
