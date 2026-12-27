@@ -2819,6 +2819,38 @@ final class Tests: XCTestCase {
         XCTAssertEqual(try table.file.plotLists(of: hdu, row: 0, x: found.x, y: found.y, columns: columns, withForced: true).parts.map(\.kind), [.detection, .detection, .forced])
     }
 
+    func testNamesOfObjects() throws {
+        for text in ["M31", "47 Tuc", "PSR J0437-4715"] { XCTAssertTrue(NameService.isName(text), text) }
+        for text in ["", "150.15", "400 10", "10h00m36s -0d12m00s"] { XCTAssertFalse(NameService.isName(text), text) }
+        XCTAssertTrue(NameService.ned.url(" PSR  J1+2&x ").absoluteString.hasSuffix("?name=PSR%20J1%2B2%26x"))
+
+        func read(_ service: NameService, _ text: String) throws -> NameService.Object? { try service.read(Data(text.utf8)) }
+        let sesame = """
+        # M31\t#Q22523722
+        #=N=NED: 0 0ms
+        #! *** Nothing found
+        #=S=Simbad (CDS, via client/server):    1     0ms
+        %@ 1575544
+        %C.0 AGN
+        %J 10.68470800 +41.26875000 = 00:42:44.32 +41:16:07.5
+        %I.0 M  31
+        #====Done
+        """
+        var found = try XCTUnwrap(read(.sesame, sesame))
+        XCTAssertEqual([found.name, found.type], ["M 31", "AGN"])
+        XCTAssertEqual([found.ra, found.dec], [10.684708, 41.26875])
+        XCTAssertNil(try read(.sesame, "# xyz\n#!E Nothing found\n#====Done"))
+        XCTAssertThrowsError(try read(.sesame, "<html>Page unavailable</html>"))
+        found = try XCTUnwrap(read(.mast, #"{"resolvedCoordinate":[{"canonicalName":"NAME Centaurus A","ra":201.365,"decl":-43.019,"objectType":"BLLac"}],"status":""}"#))
+        XCTAssertEqual([found.name, found.type], ["Centaurus A", "BLLac"])
+        XCTAssertEqual(found.dec, -43.019)
+        XCTAssertNil(try read(.mast, #"{"resolvedCoordinate":[],"status":""}"#))
+        found = try XCTUnwrap(read(.ned, #"{"Preferred": {"Name": "NGC 0104", "Position": {"RA": 6.022329, "Dec": -72.081444}, "ObjType": {"Value": "*Cl"}}, "ResultCode": 3}"#))
+        XCTAssertEqual(found.name, "NGC 0104")
+        XCTAssertNil(try read(.ned, #"{"Interpreted": {"Name": "Zwicky 0002"}, "ResultCode": 2}"#))
+        XCTAssertThrowsError(try read(.ned, "nothing"))
+    }
+
     func testFilters() {
         XCTAssertEqual(Filters.wavelength(filter: "SDSS r"), Filters.wavelength(filter: "r"))
         XCTAssertEqual(Filters.wavelength(filter: "r DECam SDSS c0002 6415.0 1480.0"), 617)

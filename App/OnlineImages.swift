@@ -28,6 +28,7 @@ extension OnlineData {
     /// Asks for all the surveys that have the region.
     func findSurveys() {
         start { [self] in
+            if !hasSameGrid { try await resolve() }
             let region = try imageRegion()
             guard registry?.region != region else { return }
             status = "Looking for surveys…"
@@ -45,6 +46,7 @@ extension OnlineData {
 
     func fetchImages() {
         start { [self] in
+            if !hasSameGrid { try await resolve() }
             let ids = Self.identifiers(survey), window = window, origin = image, before = origin.flatMap { window?.viewer.reference(of: $0) }
             guard !ids.isEmpty else { throw VizieR.Failure("Choose a survey") }
             var grid: HiPS.Grid?

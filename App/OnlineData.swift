@@ -50,6 +50,11 @@ final class OnlineData {
     var radius = 10.0
     var unit = Unit.minutes
 
+    /// What was found by a name, while its position is still the one there.
+    var found: String? { object.flatMap { $0.position == position ? $0.about : nil } }
+    private var object: (position: String, about: String)?
+    var isNamed: Bool { NameService.isName(position) }
+
     // MARK: Catalogues
 
     /// Those to get, as written: their numbers in VizieR, with commas between them.
@@ -90,6 +95,7 @@ final class OnlineData {
     @ObservationIgnored private var taken: (position: String, radius: Double, unit: Unit)?
     /// The one that answered last, to start with. The others may be down.
     private static var working: VizieR.Server?
+    private static var workingNames: NameService?
 
     /// The images that those from the surveys were asked for.
     @ObservationIgnored let origins = NSMapTable<OpenFile, ImageModel>.weakToWeakObjects()
@@ -123,9 +129,40 @@ final class OnlineData {
 
     func cancel() { task?.cancel() }
 
+    /// Puts the position of an object in place of its name.
+    func find() { start { [self] in try await resolve() } }
+
+    /// Does nothing if there is a position already.
+    func resolve() async throws {
+        guard isNamed else { return }
+        let name = position.trimmingCharacters(in: .whitespaces), services = (Self.workingNames.map { [$0] } ?? []) + NameService.allCases.filter { $0 != Self.workingNames }
+        var unknown: [String] = [], failures: [String] = []
+        for service in services {
+            status = "Asking \(service.title) for \(name)…"
+            do {
+                // The first one is often down, and there are others
+                let answer = try service.read(try await Self.get(service.url(name), timeout: service == .sesame ? 5 : 20))
+                Self.workingNames = Self.workingNames ?? service
+                guard let answer else {
+                    unknown.append(service.title)
+                    continue
+                }
+                Self.workingNames = service
+                position = SkyRegion(ra: answer.ra, dec: answer.dec, radius: 0).positionText
+                object = (position, [answer.name, answer.type].compactMap { $0 }.joined(separator: ", ") + " (\(service.title))")
+                status = ""
+                return
+            } catch {
+                try Task.checkCancellation()
+                failures.append("\(service.title): \(error.localizedDescription)")
+            }
+        }
+        throw VizieR.Failure(((unknown.isEmpty ? [] : ["\(name) is not known to \(unknown.formatted(.list(type: .and)))"]) + failures).joined(separator: "\n"))
+    }
+
     /// As it is written.
     func region() throws -> SkyRegion {
-        guard let at = SkyRegion.position(position) else { throw VizieR.Failure("Give the position as 10:00:36.5 +02:12:00, or in degrees") }
+        guard let at = SkyRegion.position(position) else { throw VizieR.Failure("Give the position as 10:00:36.5 +02:12:00, in degrees, or by the name of an object") }
         guard radius > 0, radius / unit.rawValue <= 180 else { throw VizieR.Failure("The radius is wrong") }
         return SkyRegion(ra: at.ra, dec: at.dec, radius: radius / unit.rawValue)
     }
@@ -207,6 +244,7 @@ final class OnlineData {
 
     func fetch() {
         start { [self] in
+            try await resolve()
             let ids = Self.identifiers(catalogue), region = try region(), window = window
             guard !ids.isEmpty else { throw VizieR.Failure("Choose a catalogue") }
             let queries = try ids.map { try VizieR.Query(catalogue: $0, region: region, constraints: constraints, limit: limit, hasAllColumns: hasAllColumns) }
@@ -298,9 +336,17 @@ private struct RegionView: View {
             GridRow {
                 Text("Position").gridColumnAlignment(.trailing)
                 HStack {
-                    TextField("Position", text: $model.position, prompt: Text("10:00:36.5 +02:12:00")).textFieldStyle(.roundedBorder).labelsHidden()
-                        .help("Right ascension and declination in ICRS, as 10:00:36.5 +02:12:00 or 150.152 2.2")
+                    TextField("Position", text: $model.position, prompt: Text("10:00:36.5 +02:12:00 or M 31")).textFieldStyle(.roundedBorder).labelsHidden()
+                        .help("Right ascension and declination in ICRS, as 10:00:36.5 +02:12:00 or 150.152 2.2, or the name of an object")
+                    Button("Find") { model.find() }.disabled(!model.isNamed || model.isFetching)
+                        .help("Find the position of the object by its name, in Sesame (SIMBAD, NED and VizieR), MAST or NED. Fetching does that too")
                     Button("From Image") { model.takeRegion() }.help("The circle around the image in the front window")
+                }
+            }
+            if let found = model.found {
+                GridRow {
+                    Text("")
+                    Text(found).font(.callout).foregroundStyle(.secondary).lineLimit(1).textSelection(.enabled)
                 }
             }
             GridRow {
