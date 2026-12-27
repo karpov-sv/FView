@@ -18,7 +18,7 @@ struct ImageCanvasView: NSViewRepresentable {
         // Reading them here is what makes SwiftUI call this when they change
         canvas.show(model, layout: viewer.layout(of: model))
         // The panner would come and go with the images blinked
-        canvas.combine(isSelected ? viewer.combined.map { ($0, $1, viewer.layout(of: $1)) } : [])
+        canvas.combine(isSelected ? viewer.combined.map { ($0, $1, viewer.layout(of: $1)) } : [], joint: viewer.jointStretch)
         canvas.update(overview: model.overview, cuts: model.cuts, display: model.display, showsPanner: viewer.showsPanner && !viewer.isBlinking && (isSelected || !isTiled))
         canvas.update(lines: model.markers(viewer.lineMarks))
         // Under the name of the image
@@ -83,6 +83,8 @@ final class ImageCanvas: MTKView {
     private var contents: [UUID: Content] = [:]
     /// Empty when the image is seen by itself.
     private var channels: [Channel] = []
+    /// The stretch of all of them together, if any.
+    private var joint: DisplayStretch?
     private var shownContents: [Content] { channels.isEmpty ? [content] : channels.map(\.content) }
     private var model: ImageModel { content.model }
     private var layout: ImageLayout { content.layout }
@@ -219,7 +221,7 @@ final class ImageCanvas: MTKView {
         panner.update(shown.compactMap { content, cuts, display, channel in
             guard let texture = content.overview, let mesh = overviewMesh(content) else { return nil }
             return .init(texture: texture, binning: content.overviewBinning, layout: content.layout, mesh: mesh, cuts: cuts, display: display, channel: channel)
-        })
+        }, joint: joint)
         placePanner()
         needsDisplay = true
     }
@@ -239,7 +241,8 @@ final class ImageCanvas: MTKView {
     }
 
     /// Takes the images that are to make a colour one, or none for the selected one to be seen as it is.
-    func combine(_ images: [(channel: Int, model: ImageModel, layout: ImageLayout)]) {
+    func combine(_ images: [(channel: Int, model: ImageModel, layout: ImageLayout)], joint: DisplayStretch?) {
+        self.joint = joint
         let old = shownContents
         channels = images.map { channel, model, layout in
             let its = model === self.model ? content : contents[model.id] ?? Content(model, layout: layout)
@@ -987,7 +990,7 @@ final class ImageCanvas: MTKView {
     override func draw(_ dirtyRect: NSRect) {
         guard let renderer, let pass = currentRenderPassDescriptor, let drawable = currentDrawable else { return }
         let (layers, marks) = parts()
-        renderer.draw(layers, marks: marks, backdrop: Backdrop(for: self), pass: pass, drawable: drawable)
+        renderer.draw(layers, marks: marks, joint: joint, backdrop: Backdrop(for: self), pass: pass, drawable: drawable)
     }
 
     /// What there is to be seen of the image, in the pixels of the screen, with the marks and the cuts.
@@ -998,7 +1001,7 @@ final class ImageCanvas: MTKView {
         for _ in 0..<200 where shownContents.contains(where: { !$0.wanted.isEmpty }) { try? await Task.sleep(for: .milliseconds(50)) }
         let width = Int(bounds.width * backing), height = Int(bounds.height * backing), (layers, marks) = parts()
         guard let renderer, content.overview != nil, width > 0, height > 0, let data = NSMutableData(length: width * height * 4),
-              renderer.draw(layers, marks: marks, backdrop: Backdrop(for: self), width: width, height: height, into: data.mutableBytes),
+              renderer.draw(layers, marks: marks, joint: joint, backdrop: Backdrop(for: self), width: width, height: height, into: data.mutableBytes),
               let image = ImagePicture.image(data, width: width, height: height),
               let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: image.colorSpace!,
                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }

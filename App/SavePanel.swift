@@ -50,7 +50,7 @@ enum SavePanel {
                 do {
                     if options.format == "fits" { return try await image.saveCorrected(to: url) }
                     let choice = options.choice - (isTiled ? 1 : 0)
-                    try await image.save(to: url) { choice < 0 ? await viewer.tilesPicture() : choice == 0 ? await canvas.picture() : try await ImagePicture.whole(combined.isEmpty ? [(nil, image)] : combined.map { ($0, $1) }) }
+                    try await image.save(to: url) { choice < 0 ? await viewer.tilesPicture() : choice == 0 ? await canvas.picture() : try await ImagePicture.whole(combined.isEmpty ? [(nil, image)] : combined.map { ($0, $1) }, joint: viewer.jointStretch) }
                 } catch {
                     window.presentError(error, modalFor: window, delegate: nil, didPresent: nil, contextInfo: nil)
                 }

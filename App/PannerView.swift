@@ -20,6 +20,7 @@ final class PannerView: MTKView {
     }
 
     private var parts: [Part] = []
+    private var joint: DisplayStretch?
     /// As in the main view.
     private var layout: ImageLayout
     private var extent: CGRect { layout.extent }
@@ -49,8 +50,8 @@ final class PannerView: MTKView {
     @available(*, unavailable)
     required init(coder: NSCoder) { fatalError() }
 
-    func update(_ parts: [Part]) {
-        self.parts = parts
+    func update(_ parts: [Part], joint: DisplayStretch?) {
+        (self.parts, self.joint) = (parts, joint)
         needsDisplay = true
     }
 
@@ -122,6 +123,6 @@ final class PannerView: MTKView {
             return ImageRenderer.Layer(quads: [.init(texture: part.texture, mesh: part.mesh, origin: origin, scale: scale, span: span, footprint: footprint)],
                                        cuts: part.cuts, display: part.display, channel: part.channel)
         }
-        renderer.draw(layers, backdrop: Backdrop(for: self), pass: pass, drawable: drawable)
+        renderer.draw(layers, joint: joint, backdrop: Backdrop(for: self), pass: pass, drawable: drawable)
     }
 }

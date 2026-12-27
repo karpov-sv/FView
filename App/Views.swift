@@ -320,10 +320,14 @@ struct ImagePane: View {
                     Toggle("Local", isOn: Binding(get: { model.display.isLocal }, set: { model.setLocal($0) }))
                 }
                 .help("Cuts: the values shown as the darkest and the brightest. Local ones are for the part of the image in sight, following it. Turning them off keeps them")
-                DisplayMenu(title: "Stretch", symbol: "function", value: model.display.stretch.rawValue.capitalized) {
-                    Picker("Stretch", selection: $model.display.stretch) { StretchChoices() }
+                DisplayMenu(title: "Stretch", symbol: "function", value: (viewer.jointStretch ?? model.display.stretch).rawValue.capitalized + (viewer.jointStretch == nil ? "" : ", joint")) {
+                    Picker("Stretch", selection: viewer.jointStretch == nil ? $model.display.stretch : $viewer.combinedStretch) { StretchChoices() }
+                    if isCombined {
+                        Divider()
+                        Toggle("Keep Colours", isOn: $viewer.keepsColours)
+                    }
                 }
-                .help("Stretch: how the brightness grows between the cuts")
+                .help("Stretch: how the brightness grows between the cuts." + (isCombined ? " With Keep Colours it is one for all three images, by their mean, and what is bright does not turn white" : ""))
                 DisplayMenu(title: "Colours", symbol: "paintpalette", value: model.display.colormap.rawValue.capitalized + (model.display.isInverted ? ", inverted" : "")) {
                     Picker("Colours", selection: $model.display.colormap) { ColourChoices() }
                     Divider()

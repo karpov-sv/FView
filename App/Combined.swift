@@ -40,6 +40,9 @@ extension ViewerModel {
         channels.enumerated().compactMap { i, hdu in hdu.flatMap(known).map { (i, $0) } }
     }
 
+    /// Nil if each has its own.
+    var jointStretch: DisplayStretch? { keepsColours && !channels.isEmpty ? combinedStretch : nil }
+
     /// Whether all the images of the colours have their pixels at the same places.
     var isCombinedAligned: Bool {
         guard let image else { return false }

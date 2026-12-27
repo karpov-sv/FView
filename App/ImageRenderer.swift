@@ -32,6 +32,8 @@ private enum Mode: Int32 {
     case black
     /// The brightness, for one of the primary colours.
     case channel
+    /// How far it is between the cuts, or past them, for the colours to be made of all three together.
+    case value
 }
 
 /// Colours of what is not the image, following the appearance of the system.
@@ -73,6 +75,10 @@ final class ImageRenderer {
     private let pipeline, markPipeline: MTLRenderPipelineState
     /// Those that write only the red, the green, and the blue.
     private let channelPipelines: [MTLRenderPipelineState]
+    /// The same into a texture of values, where the first one writes all of them, and what makes colours of that.
+    private let valuePipelines: [MTLRenderPipelineState], jointPipeline: MTLRenderPipelineState
+    /// Those textures, as large as what is drawn: the image and its panner. Kept only while they are of use.
+    private var valueTextures: [MTLTexture] = []
     private let colormaps: [Colormap: MTLTexture]
 
     private init?() {
@@ -91,7 +97,16 @@ final class ImageRenderer {
                 descriptor.colorAttachments[0].writeMask = $0
                 return try device.makeRenderPipelineState(descriptor: descriptor)
             }
+            descriptor.colorAttachments[0].pixelFormat = .rgba16Float
+            valuePipelines = try [MTLColorWriteMask.all, .red, .green, .blue].map {
+                descriptor.colorAttachments[0].writeMask = $0
+                return try device.makeRenderPipelineState(descriptor: descriptor)
+            }
+            descriptor.colorAttachments[0].pixelFormat = .bgra8Unorm
             descriptor.colorAttachments[0].writeMask = .all
+            descriptor.vertexFunction = library.makeFunction(name: "everywhere")
+            descriptor.fragmentFunction = library.makeFunction(name: "joined")
+            jointPipeline = try device.makeRenderPipelineState(descriptor: descriptor)
             descriptor.vertexFunction = library.makeFunction(name: "markCorner")
             descriptor.fragmentFunction = library.makeFunction(name: "ring")
             let target = descriptor.colorAttachments[0]!
@@ -185,20 +200,21 @@ final class ImageRenderer {
         var channel: Int?
     }
 
+    /// - Parameter joint: The stretch of the three colours together, which keeps the ratios between them. Nil for each to have its own.
     @MainActor
-    func draw(_ layers: [Layer], marks: [Marks] = [], backdrop: Backdrop,
+    func draw(_ layers: [Layer], marks: [Marks] = [], joint: DisplayStretch? = nil, backdrop: Backdrop,
               pass: MTLRenderPassDescriptor, drawable: MTLDrawable) {
         guard let buffer = queue.makeCommandBuffer() else { return }
         let clear = SIMD4<Double>(backdrop.background)
         pass.colorAttachments[0].clearColor = MTLClearColor(red: clear.x, green: clear.y, blue: clear.z, alpha: clear.w)
-        encode(layers, marks, backdrop, pass, buffer)
+        encode(layers, marks, joint, backdrop, pass, buffer)
         buffer.present(drawable)
         buffer.commit()
     }
 
     /// Draws into the memory: rows from the top, four bytes for a pixel, blue first. What is around the image is transparent.
     @MainActor
-    func draw(_ layers: [Layer], marks: [Marks] = [], backdrop: Backdrop,
+    func draw(_ layers: [Layer], marks: [Marks] = [], joint: DisplayStretch? = nil, backdrop: Backdrop,
               width: Int, height: Int, into bytes: UnsafeMutableRawPointer) -> Bool {
         let format = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: width, height: height, mipmapped: false)
         format.usage = .renderTarget
@@ -209,7 +225,7 @@ final class ImageRenderer {
         pass.colorAttachments[0].loadAction = .clear
         pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
         pass.colorAttachments[0].storeAction = .store
-        encode(layers, marks, backdrop, pass, buffer)
+        encode(layers, marks, joint, backdrop, pass, buffer)
         if format.storageMode == .managed, let encoder = buffer.makeBlitCommandEncoder() {
             encoder.synchronize(resource: target)
             encoder.endEncoding()
@@ -222,14 +238,59 @@ final class ImageRenderer {
     }
 
     @MainActor
-    private func encode(_ layers: [Layer], _ marks: [Marks], _ backdrop: Backdrop,
+    private func encode(_ layers: [Layer], _ marks: [Marks], _ joint: DisplayStretch?, _ backdrop: Backdrop,
                         _ pass: MTLRenderPassDescriptor, _ buffer: MTLCommandBuffer) {
-        guard let encoder = buffer.makeRenderCommandEncoder(descriptor: pass) else { return }
         // The hatching is left only where none of the three has anything
-        let channels = layers.filter { $0.channel != nil }
-        let passes = channels.map { ($0, Mode.hatching) } + channels.map { ($0, .black) } + layers.map { ($0, $0.channel == nil ? .image : .channel) }
+        let channels = layers.filter { $0.channel != nil }, hatched = channels.map { ($0, Mode.hatching) }, black = channels.map { ($0, Mode.black) }
+        var values: MTLTexture?
+        if joint != nil, !channels.isEmpty, let target = pass.colorAttachments[0].texture, let texture = valueTexture(target.width, target.height) {
+            let pass = MTLRenderPassDescriptor()
+            pass.colorAttachments[0].texture = texture
+            pass.colorAttachments[0].loadAction = .clear
+            pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
+            pass.colorAttachments[0].storeAction = .store
+            if let encoder = buffer.makeRenderCommandEncoder(descriptor: pass) {
+                encode(black + channels.map { ($0, .value) }, backdrop, encoder) { layer, mode in valuePipelines[mode == .value ? layer.channel! + 1 : 0] }
+                encoder.endEncoding()
+                values = texture
+            }
+        } else {
+            valueTextures = []
+        }
+        guard let encoder = buffer.makeRenderCommandEncoder(descriptor: pass) else { return }
+        let passes = values != nil ? hatched : hatched + black + layers.map { ($0, $0.channel == nil ? .image : .channel) }
+        encode(passes, backdrop, encoder) { layer, mode in mode == .channel ? channelPipelines[layer.channel!] : pipeline }
+        if let values, let joint {
+            var uniforms = SIMD2(Int32(DisplayStretch.allCases.firstIndex(of: joint)!), Int32(Set(channels.map(\.channel)).count))
+            encoder.setRenderPipelineState(jointPipeline)
+            encoder.setFragmentBytes(&uniforms, length: MemoryLayout<SIMD2<Int32>>.stride, index: 0)
+            encoder.setFragmentTexture(values, index: 0)
+            encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+        }
+        for marks in marks {
+            var uniforms = MarkUniforms(center: marks.center, scale: marks.scale, pixel: marks.pixel, radius: marks.radius, width: marks.width, colour: marks.colour)
+            encoder.setRenderPipelineState(markPipeline)
+            encoder.setVertexBytes(&uniforms, length: MemoryLayout<MarkUniforms>.stride, index: 0)
+            encoder.setVertexBuffer(marks.buffer, offset: 0, index: 1)
+            encoder.setFragmentBytes(&uniforms, length: MemoryLayout<MarkUniforms>.stride, index: 0)
+            encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: marks.count)
+        }
+        encoder.endEncoding()
+    }
+
+    private func valueTexture(_ width: Int, _ height: Int) -> MTLTexture? {
+        if let known = valueTextures.first(where: { $0.width == width && $0.height == height }) { return known }
+        let format = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: width, height: height, mipmapped: false)
+        format.usage = [.renderTarget, .shaderRead]
+        format.storageMode = .private
+        guard let new = device.makeTexture(descriptor: format) else { return nil }
+        valueTextures = valueTextures.suffix(1) + [new]
+        return new
+    }
+
+    private func encode(_ passes: [(Layer, Mode)], _ backdrop: Backdrop, _ encoder: MTLRenderCommandEncoder, pipeline: (Layer, Mode) -> MTLRenderPipelineState) {
         for (layer, mode) in passes { for quad in layer.quads {
-            encoder.setRenderPipelineState(mode == .channel ? channelPipelines[layer.channel!] : pipeline)
+            encoder.setRenderPipelineState(pipeline(layer, mode))
             encoder.setFragmentTexture(colormaps[layer.display.colormap], index: 1)
             var uniforms = Uniforms(origin: quad.origin, scale: quad.scale, span: quad.span,
                                     cuts: [Float(layer.cuts.low), Float(layer.cuts.high)], footprint: quad.footprint,
@@ -243,15 +304,6 @@ final class ImageRenderer {
             // A strip for each row of cells
             encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 2 * (quad.mesh.cells + 1), instanceCount: quad.mesh.cells)
         } }
-        for marks in marks {
-            var uniforms = MarkUniforms(center: marks.center, scale: marks.scale, pixel: marks.pixel, radius: marks.radius, width: marks.width, colour: marks.colour)
-            encoder.setRenderPipelineState(markPipeline)
-            encoder.setVertexBytes(&uniforms, length: MemoryLayout<MarkUniforms>.stride, index: 0)
-            encoder.setVertexBuffer(marks.buffer, offset: 0, index: 1)
-            encoder.setFragmentBytes(&uniforms, length: MemoryLayout<MarkUniforms>.stride, index: 0)
-            encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: marks.count)
-        }
-        encoder.endEncoding()
     }
 
     private static let source = """
@@ -275,6 +327,15 @@ final class ImageRenderer {
     // By the bits, as isfinite() is optimised away by the fast mathematics
     bool isDefined(float v) { return (as_type<uint>(v) & 0x7f800000) != 0x7f800000; }
 
+    float stretched(float t, int stretch) {
+        switch (stretch) {
+            case 1: return sqrt(t);
+            case 2: return asinh(t * 10) / asinh(10.0);
+            case 3: return log(1 + 1000 * t) / log(1001.0);
+        }
+        return t;
+    }
+
     fragment float4 colour(Point in [[stage_in]], constant Uniforms &u [[buffer(0)]],
                            texture2d<float> image [[texture(0)]], texture2d<float> colours [[texture(1)]]) {
         // The mean of the pixels under this one of the screen, or a single one when magnified
@@ -296,15 +357,27 @@ final class ImageRenderer {
             return mix(u.hatching, u.background, saturate(min(distance.x, distance.y) - u.period / 16 + 0.5));
         }
 
-        float t = saturate((sum / count - u.cuts.x) / (u.cuts.y - u.cuts.x));
-        switch (u.stretch) {
-            case 1: t = sqrt(t); break;
-            case 2: t = asinh(t * 10) / asinh(10.0); break;
-            case 3: t = log(1 + 1000 * t) / log(1001.0); break;
-        }
+        float t = (sum / count - u.cuts.x) / (u.cuts.y - u.cuts.x);
+        // Within what the texture can have
+        if (u.mode == 4) return float4(clamp(t, -60000.0, 60000.0));
+        t = stretched(saturate(t), u.stretch);
         if (u.mode == 3) return float4(t);
         if (u.isInverted) t = 1 - t;
         return colours.read(uint2(uint(round(t * 255)), 0));
+    }
+
+    vertex float4 everywhere(uint i [[vertex_id]]) { return float4(i == 1 ? 3 : -1, i == 2 ? 3 : -1, 0, 1); }
+
+    // The mean of the colours is stretched, and all of them are changed as much as it is (Lupton et al. 2004).
+    // What would be too bright becomes less so, instead of white
+    fragment float4 joined(float4 position [[position]], constant int2 &u [[buffer(0)]], texture2d<float> values [[texture(0)]]) {
+        float4 v = values.read(uint2(position.xy));
+        if (v.a == 0) discard_fragment();
+        float3 c = max(v.rgb, 0);
+        float mean = (c.r + c.g + c.b) / u.y;
+        if (mean <= 0) return float4(0, 0, 0, 1);
+        c *= stretched(mean, u.x) / mean;
+        return float4(c / max(1.0, max3(c.r, c.g, c.b)), 1);
     }
 
     struct MarkUniforms { float2 center, scale, pixel; float radius, width; float4 colour; };

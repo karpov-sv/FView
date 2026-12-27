@@ -121,6 +121,11 @@ final class ViewerModel: Identifiable {
     var isCombined = false {
         didSet { if isCombined, !oldValue { combine() } }
     }
+    /// Whether the three are stretched together, for the ratios between them to stay, and how.
+    var keepsColours = false {
+        didSet { if keepsColours, !oldValue, let image { combinedStretch = image.display.stretch } }
+    }
+    var combinedStretch = DisplayStretch.linear
     /// Those chosen for the red, the green and the blue, instead of the ones found by the filters.
     var chosenChannels: [HDUReference?] = []
     /// The ones found, for the group they are of.
