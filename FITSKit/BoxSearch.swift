@@ -426,7 +426,7 @@ public struct BoxSearch: Sendable {
             now = equations(next)
             p = next
             // The sides may be too short to tell anything of them
-            func bounded(_ p: [Double]) -> [Double] { [p[0], p[1], min(max(p[2], log(box.width / 4)), log(min(box.width * 4, 0.5))), min(max(p[3], log(0.02)), log(0.5)), p[4], p[5]] }
+            func bounded(_ p: [Double]) -> [Double] { [p[0], p[1], min(max(p[2], log(box.width / 4)), log(min(box.width * 4, 0.5))), min(max(p[3], log(0.02)), 0), p[4], p[5]] }
             var damping = 1e-3
             for _ in 0..<60 {
                 guard !Task.isCancelled else { return nil }
@@ -448,12 +448,16 @@ public struct BoxSearch: Sendable {
             // A box may follow the noise a bit closer
             guard p[4] > 0, gain > 0.8 * box.gain else { return nil }
             // The length of the sides is left out if it is at its limit
-            let isFree = p[3] > log(0.021) && p[3] < log(0.49), free = isFree ? Array(0..<n) : [0, 1, 2, 4, 5], scale = scale(gain)
-            func variance(_ j: Int) -> Double? { Self.solved(now.a, (0..<n).map { $0 == j ? 1 : 0 }, n, of: free)?[j] }
-            guard let ofFrequency = variance(0), let ofDepth = variance(4), ofFrequency > 0, ofDepth > 0 else { return nil }
+            let isFree = p[3] > log(0.021) && p[3] < log(0.98), free = isFree ? Array(0..<n) : [0, 1, 2, 4, 5], scale = scale(gain)
+            // With long sides, as in eclipses without a flat bottom, it is less deep in the middle, and wider at half of that
+            let ratio = exp(p[3]), middle = tanh(0.5 / ratio)
+            /// Of something that changes so with the parameters.
+            func variance(_ slopes: [Double]) -> Double? { Self.solved(now.a, slopes, n, of: free).map { zip($0, slopes).reduce(0) { $0 + $1.0 * $1.1 } } }
+            let ofSides = isFree ? -p[4] * (1 - middle * middle) * 0.5 / ratio : 0
+            guard let ofFrequency = variance([1, 0, 0, 0, 0, 0]), let ofDepth = variance([0, 0, 0, ofSides, middle, 0]), ofFrequency > 0, ofDepth > 0 else { return nil }
             var result = box
             (result.frequency, result.error, result.scale) = (p[0], (ofFrequency * scale).squareRoot(), scale)
-            (result.width, result.depth, result.variance, result.level) = (exp(p[2]), p[4], ofDepth, p[5])
+            (result.width, result.depth, result.variance, result.level) = (exp(p[2]) * ratio * acosh(2 + cosh(1 / ratio)), p[4] * middle, ofDepth, p[5])
             result.phase = p[1] + center * p[0]
             result.phase -= result.phase.rounded(.down)
             return result

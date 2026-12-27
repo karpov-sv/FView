@@ -845,7 +845,7 @@ final class PlotView: NSView {
         func title(_ text: String, _ axis: PlotAxis) -> NSAttributedString {
             NSAttributedString(string: axis.exponent == 0 ? text : "\(text) × 1e\(axis.exponent)", attributes: attributes)
         }
-        let x = dates.map { NSAttributedString(string: "\($0.day ?? "Date") (\(data.xLabel))", attributes: attributes) } ?? title(data.xLabel, xAxis), y = title(data.yLabel, yAxis)
+        let x = dates.map { NSAttributedString(string: ($0.day.map { $0 + "   " } ?? "") + (data.dates?.title ?? ""), attributes: attributes) } ?? title(data.xLabel, xAxis), y = title(data.yLabel, yAxis)
         x.draw(at: CGPoint(x: area.midX - x.size().width / 2, y: 2))
         context.saveGState()
         context.translateBy(x: 4, y: area.midY - y.size().width / 2)

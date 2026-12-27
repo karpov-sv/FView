@@ -456,7 +456,7 @@ struct PeriodView<Bands: View>: View {
         if let dip = model.dip {
             Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 8, verticalSpacing: 3) {
                 InspectorValue(title: "Error", value: dip.error.map { "± " + String(format: "%.2g", $0) } ?? "not known").help("By the fit of a dip with smooth sides, for the scatter around it")
-                InspectorValue(title: "Depth", value: depth(dip)).help("How much fainter it is in the middle of the dip")
+                InspectorValue(title: "Depth", value: depth(dip)).help("How much fainter it is in the middle of the dip, by a smooth curve: an eclipse with a sharp tip is somewhat deeper")
                 InspectorValue(title: PeriodModel.label("Duration", curve.timeUnit), value: String(format: "%.4g", dip.duration) + String(format: " (%.2g %%)", 100 * dip.duration / dip.period)).help("At half of the depth, and as a part of the period")
                 InspectorValue(title: "Dips seen", value: "\(dip.dips)").help("Those with points in them")
             }

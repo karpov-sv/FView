@@ -4,6 +4,8 @@ import Foundation
 public struct DateAxis: Sendable, Equatable {
     /// Seconds of the Unix time when the times are 0, and in a unit of them.
     private let zero, unit: Double
+    /// The name of the axis, with what makes these times differ from those of a clock.
+    public private(set) var title = "Date"
 
     private static let days: [String: Double] = ["d": 1, "h": 1 / 24, "min": 1 / 1440, "s": 1 / 86400]
 
@@ -32,6 +34,10 @@ public struct DateAxis: Sendable, Equatable {
         // From 1585 to 2406
         guard let julian, (2_300_000...2_600_000).contains(julian + first * days) else { return nil }
         self.init(julianZero: julian, daysInUnit: days)
+        let names = name + " " + (column.unit ?? "").lowercased()
+        let place = header.string("TIMEREF")?.uppercased() == "SOLARSYSTEM" || ["bjd", "btjd", "bkjd", "barytime"].contains(where: names.contains) ? "barycentric" : names.contains("hjd") ? "heliocentric" : nil
+        let notes = [place, header.string("TIMESYS")?.uppercased()].compactMap { $0 }.filter { !$0.isEmpty && $0 != "UTC" }
+        if !notes.isEmpty { title += " (" + notes.joined(separator: ", ") + ")" }
     }
 
     private static let calendar: Calendar = {

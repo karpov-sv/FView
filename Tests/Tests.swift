@@ -1497,6 +1497,14 @@ final class Tests: XCTestCase {
         XCTAssertEqual(half.period, 2.3456, accuracy: 0.01)
         XCTAssertTrue(half.isAlternating)
         XCTAssertTrue(try found(t, noise.map { 14 + $0 }, 0.03).peaks[0].isDoubtful)
+        // Without a flat bottom, twice as wide at the top as at half of the depth
+        let sharp = try found(t, zip(t, noise).map { time, noise in
+            let cycles = (time - 58001) / 2.3456
+            return 14 + 0.6 * max(1 - abs(cycles - cycles.rounded()) * 2.3456 / 0.2, 0) + noise
+        }, 0.03).peaks[0]
+        XCTAssertEqual(sharp.depth, 0.6, accuracy: 0.06)
+        XCTAssertEqual(sharp.duration, 0.2, accuracy: 0.02)
+        XCTAssertLessThan(sharp.depthError, 0.03)
         // Two bands, each about its own level
         let bands = LightCurve(bands: [0, 1].map { k in
             let rows = t.indices.filter { $0 % 2 == k }
@@ -1567,6 +1575,14 @@ final class Tests: XCTestCase {
         // By the header: TESS, Kepler in two parts, and X-rays in seconds
         XCTAssertEqual(try text("TIME", unit: "BJD - 2457000, days", 3000.5, ["BJDREFI =              2457000", "BJDREFF =                  0.0", "TIMEUNIT= 'd       '"]), "2023-02-25 00:00:00")
         XCTAssertEqual(try text("TIME", unit: "s", 86400, ["MJDREF  =              59999.0"]), "2023-02-25 00:00:00")
+        func title(_ name: String, unit: String? = nil, _ first: Double, _ cards: [String] = []) -> String? {
+            let column = FITSColumn(index: 1, name: name, format: "D", unit: unit, typeCode: 82, repeatCount: 1)
+            return DateAxis(column, FITSHeader(cards: cards.map { FITSCard($0) }), times: [first])?.title
+        }
+        XCTAssertEqual(title("TIME", unit: "BJD - 2457000, days", 3000.5, ["BJDREFI =              2457000", "TIMESYS = 'TDB     '", "TIMEREF = 'SOLARSYSTEM'"]), "Date (barycentric, TDB)")
+        XCTAssertEqual(title("mjd", 60000), "Date")
+        XCTAssertEqual(title("mjd", 60000, ["TIMESYS = 'UTC     '"]), "Date")
+        XCTAssertEqual(title("hjd", 2_460_000.5), "Date (heliocentric)")
         XCTAssertNil(try text("jd", 8000))
         XCTAssertNil(try text("time", 100))
         XCTAssertNil(try text("mjd", -500_000))
