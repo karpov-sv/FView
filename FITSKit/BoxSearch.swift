@@ -48,9 +48,13 @@ public struct BoxSearch: Sendable {
 
     // MARK: What to look for
 
+    /// Periods of a few steps, if these are equal, make dips of whatever there is.
+    private static let leastSteps = 10.0
+
     /// Of those usual for a periodogram, only those short enough for a dip to be seen twice, and long enough for two stars that do not touch.
-    public static func usualRange(_ range: ClosedRange<Double>, isDays: Bool) -> ClosedRange<Double>? {
-        let least = isDays ? max(range.lowerBound, 0.2) : range.lowerBound
+    /// - Parameter step: Between the times, if they are at equal steps.
+    public static func usualRange(_ range: ClosedRange<Double>, isDays: Bool, step: Double?) -> ClosedRange<Double>? {
+        let least = max(range.lowerBound, isDays ? 0.2 : 0, leastSteps * (step ?? 0))
         return least < range.upperBound / 2 ? least...range.upperBound / 2 : nil
     }
 

@@ -63,7 +63,7 @@ final class PeriodModel {
     /// What is expected of a period alone, as in `curve`.
     @ObservationIgnored private var expected: (period: Double, power: [Double])?
     /// Of the light curve with this fingerprint.
-    @ObservationIgnored private var usual: (range: ClosedRange<Double>?, epoch: Double?, of: Int)?
+    @ObservationIgnored private var usual: (range: ClosedRange<Double>?, step: Double?, epoch: Double?, of: Int)?
     /// What the trends taken off depend on.
     struct Removal: Equatable {
         let window: Double
@@ -78,10 +78,10 @@ final class PeriodModel {
         (periodogram.power.indices.reversed().map { 1 / periodogram.frequency($0) }, periodogram.power.reversed())
     }
 
-    private func known(_ curve: LightCurve) -> (range: ClosedRange<Double>?, epoch: Double?, of: Int) {
+    private func known(_ curve: LightCurve) -> (range: ClosedRange<Double>?, step: Double?, epoch: Double?, of: Int) {
         if let usual, usual.of == curve.fingerprint { return usual }
         let times = curve.times
-        let new = (Periodogram.usualRange(times: times, isDays: curve.timeUnit == "d"), times.lazy.filter(\.isFinite).min(), curve.fingerprint)
+        let new = (Periodogram.usualRange(times: times, isDays: curve.timeUnit == "d"), Periodogram.equalStep(times), times.lazy.filter(\.isFinite).min(), curve.fingerprint)
         usual = new
         return new
     }
@@ -113,7 +113,7 @@ final class PeriodModel {
     }
 
     func usualRange(of curve: LightCurve) -> ClosedRange<Double>? {
-        method == .waves ? known(curve).range : known(curve).range.flatMap { BoxSearch.usualRange($0, isDays: curve.timeUnit == "d") }
+        method == .waves ? known(curve).range : known(curve).range.flatMap { BoxSearch.usualRange($0, isDays: curve.timeUnit == "d", step: known(curve).step) }
     }
     /// The middle of a dip, if one was found with this period, or half or twice of it.
     func usualEpoch(of curve: LightCurve) -> Double {

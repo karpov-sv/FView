@@ -47,17 +47,29 @@ public struct Periodogram: Sendable {
 
     // MARK: What to look for
 
+    /// Between times in increasing order, the shortest first, and whether most of them are the same.
+    private static func steps(_ sorted: [Double]) -> (steps: [Double], areEqual: Bool) {
+        let steps = zip(sorted.dropFirst(), sorted).map { $0 - $1 }.filter { $0 > 0 }.sorted()
+        guard !steps.isEmpty else { return ([], false) }
+        let middle = steps[steps.count / 2]
+        return (steps, steps.lazy.filter { abs($0 - middle) < 0.1 * middle }.count * 2 >= steps.count)
+    }
+
+    /// The step between the times, if it is the same for most of them.
+    public static func equalStep(_ times: [Double]) -> Double? {
+        let (steps, areEqual) = steps(times.filter(\.isFinite).sorted())
+        return areEqual ? steps[steps.count / 2] : nil
+    }
+
     /// The periods that the times allow to look for. Nil if there are too few of them.
     /// - Parameter isDays: Whether the times are in days.
     public static func usualRange(times: [Double], isDays: Bool) -> ClosedRange<Double>? {
         let sorted = times.filter(\.isFinite).sorted()
         guard sorted.count >= leastPoints, let first = sorted.first, let last = sorted.last, last > first else { return nil }
-        let steps = zip(sorted.dropFirst(), sorted).map { $0 - $1 }.filter { $0 > 0 }.sorted(), middle = steps[steps.count / 2], span = last - first
-        var least = 2 * middle
+        let (steps, areEqual) = steps(sorted), span = last - first
+        var least = 2 * steps[steps.count / 2]
         // Times at random tell shorter periods apart than those at equal steps
-        if steps.lazy.filter({ abs($0 - middle) < 0.1 * middle }).count * 2 < steps.count {
-            least = min(least, isDays ? 0.1 : 2 * steps[steps.count / 10])
-        }
+        if !areEqual { least = min(least, isDays ? 0.1 : 2 * steps[steps.count / 10]) }
         least = max(least, samplesPerPeak * span / Double(maxFrequencies(1)) * 1.001)
         return least < span ? least...span : nil
     }

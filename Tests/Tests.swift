@@ -1620,8 +1620,17 @@ final class Tests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(BoxSearch(bands, periods: 2.2...2.5)).peaks[0].period, 2.3456, accuracy: 0.01)
         XCTAssertNil(BoxSearch(LightCurve(bands: [.init(name: "", times: t, values: t.map { _ in 5 }, errors: nil)], timeUnit: "d", areMagnitudes: true), periods: 1...2))
         XCTAssertNil(BoxSearch(LightCurve(bands: [], timeUnit: nil, areMagnitudes: false), periods: 1...2))
-        XCTAssertNil(BoxSearch.usualRange(1...1.5, isDays: true))
-        XCTAssertEqual(BoxSearch.usualRange(0.1...10, isDays: true), 0.2...5)
+        XCTAssertNil(BoxSearch.usualRange(1...1.5, isDays: true, step: nil))
+        XCTAssertEqual(BoxSearch.usualRange(0.1...10, isDays: true, step: nil), 0.2...5)
+        // Not a few of the equal steps, in any units
+        XCTAssertEqual(BoxSearch.usualRange(0.02...10, isDays: true, step: 0.01), 0.2...5)
+        XCTAssertEqual(BoxSearch.usualRange(0.125...10, isDays: false, step: 0.0625), 0.625...5)
+        XCTAssertEqual(BoxSearch.usualRange(0.1...10, isDays: false, step: nil), 0.1...5)
+        XCTAssertNil(BoxSearch.usualRange(2...10, isDays: false, step: 1))
+        let steady = (0..<100).reversed().map { (i: Int) -> Double in Double(i) * 0.5 + (i < 50 ? 0 : 7) }
+        XCTAssertEqual(try XCTUnwrap(Periodogram.equalStep(steady + [Double.nan])), 0.5, accuracy: 1e-9)
+        XCTAssertNil(Periodogram.equalStep(t))
+        XCTAssertNil(Periodogram.equalStep([1, 1]))
         // Above the running median, by the scatter
         let steps = BoxSearch.efficiency((0..<1000).map { Double($0 / 500) * 10 + Double($0 % 2) + ($0 == 250 ? 50 : 0) })
         XCTAssertEqual(steps.max(), steps[250])
