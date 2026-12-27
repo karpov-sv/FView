@@ -26,8 +26,17 @@ final class HDUOptions {
     @ObservationIgnored var view: (middle: CGPoint, scale: CGFloat)?
     /// Rows of the catalogue selected then.
     @ObservationIgnored var seenRows = IndexSet()
+    /// The plane of an image, what there is a profile of, and the part of it seen.
+    @ObservationIgnored var plane: Int?
+    @ObservationIgnored var cut: Cut?
+    @ObservationIgnored let profileZoom = PlotZoom()
     /// Of a spectrum.
     @ObservationIgnored let plotZoom = PlotZoom()
+    /// The same when it was plotted with others of its group, and the range to spread them for.
+    @ObservationIgnored var groupZoom: (zoom: PlotZoom, spreadRange: ClosedRange<Double>?)?
+    /// The line fitted in a spectrum, with the number of its series.
+    @ObservationIgnored var fitted: (series: Int, range: ClosedRange<Double>)?
+    @ObservationIgnored var lineShape = LineFit.Shape.gaussian
     /// Of the next line and of the next circle: the last ones used.
     @ObservationIgnored var lineWidth = 1
     @ObservationIgnored var apertureRadius = 20.0
@@ -52,6 +61,8 @@ final class OpenFile: Identifiable {
     /// By HDU. Stay when going from one to another.
     @ObservationIgnored private var rowSelections: [Int: RowSelection] = [:]
     @ObservationIgnored private var options: [Int: HDUOptions] = [:]
+    /// Those shown so far, with their plots, filters and order.
+    @ObservationIgnored private var tables: [Int: TableModel] = [:]
     /// The HDU shown last, to come back to.
     @ObservationIgnored var selection: Int?
     /// Whether its HDUs are seen in the list.
@@ -103,6 +114,15 @@ final class OpenFile: Identifiable {
         let selection = RowSelection()
         rowSelections[hdu.index] = selection
         return selection
+    }
+
+    /// Nil if it is not a table.
+    func table(of hdu: FITSHDU) -> TableModel? {
+        if let known = tables[hdu.index] { return known }
+        guard case .table(let rows, let columns) = hdu.content else { return nil }
+        let new = TableModel(hdu: hdu, rowCount: rows, columns: columns, reader: reader, selection: rowSelection(of: hdu))
+        tables[hdu.index] = new
+        return new
     }
 
     func options(of hdu: FITSHDU) -> HDUOptions {

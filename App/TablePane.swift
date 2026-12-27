@@ -43,6 +43,8 @@ final class TableModel {
     @ObservationIgnored var onPlotRemoved: (() -> Void)?
     /// As marked in the header.
     @ObservationIgnored var sortDescriptors: [NSSortDescriptor] = []
+    /// Where the view was when last seen, with the rows selected then.
+    @ObservationIgnored var seen: (corner: NSPoint, rows: IndexSet)?
     private(set) var message = ""
 
     /// Called with the rows that have changed.
@@ -269,6 +271,8 @@ struct TablePane: View {
     let model: TableModel
     @State private var filter: String
     @AppStorage("showsCutouts") private var showsCutouts = true
+    @AppStorage("tablePlotHeight") private var plotHeight = 300.0
+    @AppStorage("cutoutsHeight") private var cutoutsHeight = 240.0
 
     init(viewer: ViewerModel, model: TableModel) {
         self.viewer = viewer
@@ -319,14 +323,17 @@ struct TablePane: View {
             .padding(8)
             Divider()
             if let widths = model.widths {
-                VSplitView {
+                VStack(spacing: 0) {
                     DataTable(model: model, widths: widths).frame(minHeight: 80, maxHeight: .infinity)
                     if showsCutouts, !model.imageColumns.isEmpty {
-                        CutoutsPane(model: model).frame(minHeight: 180, idealHeight: 240, maxHeight: 300)
+                        PaneDivider(height: $cutoutsHeight, range: 180...300)
+                        CutoutsPane(model: model).frame(minHeight: 100, maxHeight: cutoutsHeight).layoutPriority(1)
                     }
                     if let plot = model.plot, !model.isPlotDetached {
+                        PaneDivider(height: $plotHeight, range: 160...1000)
                         ColumnPlotPane(viewer: viewer, model: plot, isDetached: false) { viewer.togglePlotWindow(of: model) }
-                            .frame(minHeight: 280, maxHeight: .infinity)
+                            // Less only if there is no place for it
+                            .frame(minHeight: 160, maxHeight: plotHeight).layoutPriority(1)
                     }
                 }
             } else {
@@ -411,8 +418,18 @@ private struct DataTable: NSViewRepresentable {
             table?.selectRowIndexes([row], byExtendingSelection: false)
             table?.scrollRowToVisible(row)
         }
+        if let seen = model.seen {
+            // Once it has its size
+            DispatchQueue.main.async { [weak scroll] in
+                guard let scroll else { return }
+                scroll.contentView.scroll(to: seen.corner)
+                scroll.reflectScrolledClipView(scroll.contentView)
+            }
+        }
         return scroll
     }
+
+    static func dismantleNSView(_ view: NSScrollView, coordinator: Coordinator) { coordinator.keepPlace(view) }
 
     func updateNSView(_ view: NSScrollView, context: Context) {
         // Reading it here is what makes SwiftUI call this when it changes
@@ -421,7 +438,9 @@ private struct DataTable: NSViewRepresentable {
         // Once it has its place in the window, and the model may be changed
         DispatchQueue.main.async { [model] in
             guard model.selection.rows != coordinator.known else { return }
+            let isBack = !coordinator.hasShown && model.seen?.rows == model.selection.rows
             coordinator.show(in: table)
+            if isBack { return }
             if let first = table.selectedRowIndexes.first { table.scrollRowToVisible(first) } else if !model.selection.rows.isEmpty { model.tellHidden() }
         }
     }
@@ -433,12 +452,16 @@ private struct DataTable: NSViewRepresentable {
         /// The rows of the file that are selected in the view, or that it was asked to select.
         private(set) var known = IndexSet()
         private var isShowing = false
+        /// Whether the rows selected were shown in the view.
+        private(set) var hasShown = false
+
+        func keepPlace(_ view: NSScrollView) { model.seen = (view.contentView.bounds.origin, model.selection.rows) }
 
         init(_ model: TableModel) { self.model = model }
 
         /// Selects the rows of the model in the view.
         func show(in table: NSTableView, after change: () -> Void = {}) {
-            isShowing = true
+            (isShowing, hasShown) = (true, true)
             defer { isShowing = false }
             table.deselectAll(nil)
             change()

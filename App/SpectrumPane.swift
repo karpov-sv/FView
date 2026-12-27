@@ -23,16 +23,25 @@ final class SpectrumModel {
     let marks: LineMarks
     let options: HDUOptions
     /// Of the line to fit, with the number of its series.
-    private var fitted: (series: Int, range: ClosedRange<Double>)?
+    private var fitted: (series: Int, range: ClosedRange<Double>)? {
+        didSet { options.fitted = fitted }
+    }
     private(set) var fit: LineFit?
     var shape = LineFit.Shape.gaussian {
-        didSet { refit() }
+        didSet {
+            options.lineShape = shape
+            refit()
+        }
     }
 
     init(_ plot: Plot, marks: LineMarks, options: HDUOptions) {
         self.plot = plot
         self.options = options
         self.marks = marks
+        // It may have been shown before
+        let known = (options.fitted, options.lineShape)
+        (fitted, shape) = known
+        refit()
     }
 
     /// Nil for the spectrum to be alone.

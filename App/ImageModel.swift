@@ -86,6 +86,7 @@ final class ImageModel {
     var plane: Int {
         didSet {
             if plane != oldValue {
+                options.plane = plane
                 load()
                 readProfile()
                 readSharedProfile()
@@ -97,6 +98,7 @@ final class ImageModel {
     var cut: Cut? {
         didSet {
             guard cut != oldValue else { return }
+            options.cut = cut
             readProfile()
             if cut == nil { onPlotRemoved?() }
         }
@@ -104,7 +106,7 @@ final class ImageModel {
     /// Whether the plot of the profile is in a window of its own.
     var isPlotDetached = false
     @ObservationIgnored var onPlotRemoved: (() -> Void)?
-    @ObservationIgnored let plotZoom = PlotZoom()
+    var plotZoom: PlotZoom { options.profileZoom }
     private(set) var profile: CutProfile?
     /// The point of the profile under the pointer.
     var marked: Int?
@@ -156,12 +158,17 @@ final class ImageModel {
         height = axes[1]
         let planes = axes.dropFirst(2).reduce(1, *)
         planeCount = planes
-        plane = planes / 2
+        plane = options.plane ?? planes / 2
         sky = SkyCoordinates(hdu.header)
         plain = .plain(sky, width: axes[0], height: axes[1])
         northUp = sky.flatMap { .northUp($0, width: axes[0], height: axes[1]) }
         spectral = sky == nil ? SpectralAxis.ofImage(hdu, primary: primary) : nil
         load()
+        // It may have been shown before
+        if let known = options.cut {
+            cut = known
+            readProfile()
+        }
     }
 
     /// Reads the current plane, skipping those passed by while the slider was moving.

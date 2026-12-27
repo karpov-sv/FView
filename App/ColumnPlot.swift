@@ -49,7 +49,7 @@ final class ColumnPlotModel {
     /// Of the columns plotted, for all the rows of the file.
     @ObservationIgnored private var values: [Int: [Double]] = [:]
     @ObservationIgnored private var generation = 0
-    /// Nil once another HDU is selected, which may be while a column is still being read.
+    /// Nil once the file is closed, which may be while a column is still being read.
     private weak var table: TableModel?
     private let hdu: FITSHDU
     private let reader: FileReader
@@ -112,8 +112,12 @@ final class ColumnPlotModel {
         }
     }
 
+    /// Reads the lists of another row, if it is another one.
+    func followRow() { if isOfLists, row != askedRow { load() } }
+
     private func loadLists() {
         values = [:]
+        askedRow = row
         guard let row, let table else {
             plot = nil
             return
@@ -167,6 +171,8 @@ final class ColumnPlotModel {
     private var typicalRange: ClosedRange<Double>?
     /// The one that the lists plotted are of.
     private var shownRow = 0
+    /// The one that they were asked of last.
+    @ObservationIgnored private var askedRow: Int?
     /// Whether there are values with no place on a logarithmic scale.
     private var hasNonPositive = (x: false, y: false)
 
@@ -274,7 +280,8 @@ struct ColumnPlotPane: View {
             }
             .padding(.trailing, 8)
         }
-        .onChange(of: model.row) { if model.isOfLists { model.load() } }
+        // It may have changed while the plot was out of sight
+        .onChange(of: model.row, initial: true) { model.followRow() }
     }
 
     @ViewBuilder

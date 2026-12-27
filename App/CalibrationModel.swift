@@ -145,7 +145,8 @@ final class CalibrationModel {
                 try Task.checkCancellation()
                 self.input = input
                 basis = Basis(band: band, source: source, columns: columns, objects: its, name: name, colour: colour, catalogue: catalogue, aperture: objects.radius)
-                (result, self.closest, showsPlot) = (new, closest, true)
+                (result, self.closest) = (new, closest)
+                viewer.showCalibrationPlot(true, of: image)
                 viewer.publishCalibration(of: image, isNew: true)
             } catch {
                 // The last one is still there, to go back to what it was found with

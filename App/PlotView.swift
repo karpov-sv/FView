@@ -190,6 +190,11 @@ final class PlotView: NSView {
         data = new
         self.isLogarithmic = isLogarithmic
         let xs = new.series.lazy.flatMap(\.x).filter(\.isFinite)
+        // Still being read, maybe to be the same as before: the zoom is to stay
+        if new.xRange == nil, xs.isEmpty {
+            hovered = nil
+            return layoutAxes()
+        }
         let high = xs.max() ?? 1
         // Only the positive ones have a place on a logarithmic axis
         let low = (new.isLogarithmicX && high > 0 ? xs.filter { $0 > 0 }.min() : xs.min()) ?? 0

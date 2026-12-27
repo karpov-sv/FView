@@ -302,7 +302,7 @@ struct CircleView: View {
                 }
                 .inspectorValues()
                 HStack {
-                    Toggle("Plot", isOn: Binding(get: { viewer.showsCirclePlot }, set: { viewer.showCirclePlot($0, of: model) })).toggleStyle(.button)
+                    Toggle("Plot", isOn: Binding(get: { viewer.isSeen(.profile, of: model) }, set: { viewer.showCirclePlot($0, of: model) })).toggleStyle(.button)
                         .help("Show the radial profile. The circle and what is measured in it stay without it")
                     Spacer()
                     Button("Clear") { viewer.removeCut(of: model) }.help("Remove the circle and its plot")

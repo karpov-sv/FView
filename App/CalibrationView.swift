@@ -144,7 +144,8 @@ struct CalibrationView: View {
         ForEach(result.notes, id: \.self) { warning($0) }
         if let closest = model.closest { warning("The colour term is large. The filter seems to be closer to \(closest.band.rawValue): \(Self.measured(closest.band.rawValue, closest.band.colourName, closest.colourTerm))") }
         HStack {
-            Toggle("Plot", isOn: Binding(get: { model.showsPlot }, set: { viewer.showCalibrationPlot($0, of: image) })).toggleStyle(.button)
+            Toggle("Plot", isOn: Binding(get: { viewer.isSeen(.calibration, of: image) }, set: { viewer.showCalibrationPlot($0, of: image) })).toggleStyle(.button)
+                .help("Show the plots of the calibration")
             Menu("Mark") {
                 Button("Stars of the Catalogue") { viewer.markCalibration(of: image) }
                 Button("All Objects, with Magnitudes") { viewer.markCalibration(of: image, allObjects: true) }
@@ -360,7 +361,7 @@ struct CalibrationPane: View {
     private func residuals(_ calibration: Calibration, _ parts: [[Int]], isByColour: Bool) -> PlotData {
         let stars = calibration.stars
         func x(_ i: Int) -> Double { isByColour ? stars[i].colour : stars[i].magnitude }
-        var data = PlotData(series: [], xLabel: isByColour ? model.basis?.colour ?? "Colour" : "\(name), mag", yLabel: "Measured − catalogue, mag")
+        var data = PlotData(series: [], xLabel: isByColour ? model.basis?.colour ?? "Colour" : "\(name), mag", yLabel: "Residual, mag")
         for (part, rows) in zip(Self.states, parts) {
             data.series.append(.init(x: rows.map(x), y: rows.map { stars[$0].residual }, style: .points, error: rows.map { stars[$0].error }, symbol: part.state == .used ? .disc : .circle,
                                      colour: part.colour, isFlagged: part.state == .masked, name: part.name))

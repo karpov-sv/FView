@@ -179,11 +179,44 @@ struct ContentView: View {
     }
 }
 
+/// Over a pane at the bottom, to change its height.
+struct PaneDivider: View {
+    @Binding var height: Double
+    let range: ClosedRange<Double>
+    @State private var heightBeforeDrag: Double?
+
+    var body: some View {
+        Divider().overlay {
+            Color.clear.frame(height: 8).contentShape(Rectangle())
+                .onHover { $0 ? NSCursor.resizeUpDown.push() : NSCursor.pop() }
+                .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global).onChanged { drag in
+                    let start = heightBeforeDrag ?? height
+                    heightBeforeDrag = start
+                    height = min(max(start - drag.translation.height, range.lowerBound), range.upperBound)
+                }.onEnded { _ in heightBeforeDrag = nil })
+        }
+    }
+}
+
+/// Between the plots under an image.
+private struct PlotTabs: View {
+    @Binding var selection: ImagePlot
+    let profile: String
+
+    var body: some View {
+        Picker("Plot", selection: $selection) {
+            Text(profile).tag(ImagePlot.profile)
+            Text("Calibration").tag(ImagePlot.calibration)
+        }
+        .pickerStyle(.segmented).labelsHidden().controlSize(.small).fixedSize()
+        .frame(maxWidth: .infinity).frame(height: 26)
+    }
+}
+
 struct ImagePane: View {
     @Bindable var viewer: ViewerModel
     @Bindable var model: ImageModel
     @AppStorage("plotHeight") private var plotHeight = 200.0
-    @State private var heightBeforeDrag: Double?
 
     /// Also while the plot is hidden.
     private struct Measuring: Equatable {
@@ -201,13 +234,22 @@ struct ImagePane: View {
             Divider()
             let tiles = viewer.tiles
             if !tiles.isEmpty { TileGrid(viewer: viewer, tiles: tiles).frame(minHeight: 100) } else { canvas }
-            if viewer.showsProfile(of: model), !model.isPlotDetached {
-                Divider().overlay { plotResizer }
-                ProfilePane(viewer: viewer, model: model).id(model.id).frame(height: plotHeight)
-            }
-            if model.options.calibration.showsPlot, !model.options.calibration.isPlotDetached, model.options.calibration.result != nil {
-                Divider().overlay { plotResizer }
-                CalibrationPane(viewer: viewer, image: model, model: model.options.calibration).id(model.id).frame(height: plotHeight)
+            let plots = viewer.plots(of: model)
+            if let first = plots.first {
+                PaneDivider(height: $plotHeight, range: 120...600)
+                VStack(spacing: 0) {
+                    if plots.count > 1 {
+                        PlotTabs(selection: $viewer.frontPlot, profile: model.cut?.aperture == nil ? "Profile" : "Radial Profile")
+                        Divider()
+                    }
+                    switch plots.contains(viewer.frontPlot) ? viewer.frontPlot : first {
+                    case .profile: ProfilePane(viewer: viewer, model: model).id(model.id)
+                    case .calibration: CalibrationPane(viewer: viewer, image: model, model: model.options.calibration).id(model.id)
+                    }
+                }
+                .frame(height: plotHeight)
+                // The one that the pointer was over goes away without telling that it left
+                .onChange(of: viewer.frontPlot) { model.marked = nil }
             }
             Divider()
             HStack {
@@ -255,16 +297,6 @@ struct ImagePane: View {
     }
 
     /// A strip over the divider, to drag it by.
-    private var plotResizer: some View {
-        Color.clear.frame(height: 8).contentShape(Rectangle())
-            .onHover { $0 ? NSCursor.resizeUpDown.push() : NSCursor.pop() }
-            .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global).onChanged { drag in
-                let start = heightBeforeDrag ?? plotHeight
-                heightBeforeDrag = start
-                plotHeight = min(max(start - drag.translation.height, 120), 600)
-            }.onEnded { _ in heightBeforeDrag = nil })
-    }
-
     private var controls: some View {
         VStack(spacing: 6) {
             HStack {

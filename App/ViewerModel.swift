@@ -43,11 +43,10 @@ final class ViewerModel: Identifiable {
     }
     /// Counts the changes of the selection, for only the last one to have a say.
     @ObservationIgnored private var request = 0
-    /// Plots in windows of their own by HDU, with the models they are of, for these to stay when another HDU is selected.
+    /// Plots in windows of their own by HDU, with the models of images they are of, for these to stay when another HDU is selected.
     private struct PlotWindow {
         let controller: PlotWindowController
         let image: ImageModel?
-        let table: TableModel?
     }
     private struct PlotKey: Hashable {
         let hdu: HDUReference
@@ -86,6 +85,8 @@ final class ViewerModel: Identifiable {
     var showsPlotGrid = AppSettings.shared.showsPlotGrid
     /// Off to measure in circles without the plot, until the circle is removed.
     private(set) var showsCirclePlot = true
+    /// Which plot of an image is seen when it has both.
+    var frontPlot = ImagePlot.profile
     /// Of the coordinates on the sky.
     var showsGrid = AppSettings.shared.showsGrid
     /// Where north and east are.
@@ -370,6 +371,8 @@ final class ViewerModel: Identifiable {
     }
 
     private func leaveGroup() {
+        // For coming back to it
+        spectrum?.options.groupZoom = (overplotZoom, spreadRange)
         images = [:]
         spectra = [:]
         overplotZoom = PlotZoom()
@@ -552,8 +555,13 @@ final class ViewerModel: Identifiable {
         }
         if !showsData { clear() }
         spectra = known
-        if isSameGroup { (overplotZoom, spreadRange) = (zoom, range) }
         let options = current.options(of: current.hdus[selection.index])
+        if isSameGroup {
+            (overplotZoom, spreadRange) = (zoom, range)
+            before?.options.groupZoom = nil
+        } else if let known = options.groupZoom {
+            (overplotZoom, spreadRange) = known
+        }
         // Plotted together, they have the same axes whichever is selected
         if isSameGroup, isOverplotting, let before { options.isLogarithmic = before.options.isLogarithmic }
         let model = spectra[selection] ?? SpectrumModel(plot, marks: lineMarks, options: options)
@@ -595,9 +603,8 @@ final class ViewerModel: Identifiable {
         guard image == nil, table == nil, let selection, let hdu = selected, hdu.hasData else { return }
         if hdu.isImage {
             clear(for: imageModel(of: hdu, selection), keepingSpectrum: true)
-        } else if case .table(let rows, let columns) = hdu.content {
-            table = plotWindows[PlotKey(hdu: selection)]?.table
-                ?? TableModel(hdu: hdu, rowCount: rows, columns: columns, reader: current.reader, selection: current.rowSelection(of: hdu))
+        } else {
+            table = current.table(of: hdu)
         }
     }
 
@@ -624,7 +631,7 @@ final class ViewerModel: Identifiable {
         let content = ColumnPlotPane(viewer: self, model: plot, isDetached: true) { [weak self, weak table] in
             if let table { self?.togglePlotWindow(of: table) }
         }
-        openPlotWindow(of, content, table: table) { [weak table] in
+        openPlotWindow(of, content) { [weak table] in
             guard let table, table.isPlotDetached else { return }
             table.isPlotDetached = false
             if table.plot != nil { table.togglePlot() }
@@ -636,6 +643,7 @@ final class ViewerModel: Identifiable {
         let of = reference(of: image.reader, image.hdu)
         if closePlotWindow(of) {
             image.isPlotDetached = false
+            frontPlot = .profile
             return
         }
         guard image.cut != nil else { return }
@@ -648,13 +656,26 @@ final class ViewerModel: Identifiable {
         }
     }
 
-    func showsProfile(of image: ImageModel) -> Bool { image.cut != nil && (showsCirclePlot || image.cut?.aperture == nil) }
+    private func showsProfile(of image: ImageModel) -> Bool { image.cut != nil && (showsCirclePlot || image.cut?.aperture == nil) }
+
+    /// Those under the image, which share the place there. The ones in windows of their own are not among them.
+    func plots(of image: ImageModel) -> [ImagePlot] {
+        let calibration = image.options.calibration
+        return (showsProfile(of: image) && !image.isPlotDetached ? [.profile] : []) + (calibration.showsPlot && !calibration.isPlotDetached && calibration.result != nil ? [.calibration] : [])
+    }
+
+    /// Whether a plot can be seen now, here or in its window.
+    func isSeen(_ plot: ImagePlot, of image: ImageModel) -> Bool {
+        let plots = plots(of: image), isDetached = plot == .profile ? image.isPlotDetached : image.options.calibration.isPlotDetached
+        return isDetached || plots.contains(plot) && (plots.count == 1 || frontPlot == plot)
+    }
 
     /// Shows the plot of the circle, or closes it wherever it is. The circle stays.
     func showCirclePlot(_ shows: Bool, of image: ImageModel) {
         if !shows, image.isPlotDetached { togglePlotWindow(of: image) }
         image.marked = nil
         showsCirclePlot = shows
+        if shows { frontPlot = .profile }
     }
 
     /// With its plot. The next one is plotted again.
@@ -667,6 +688,7 @@ final class ViewerModel: Identifiable {
         let of = reference(of: image.reader, image.hdu), model = image.options.calibration
         if closePlotWindow(of, isCalibration: true) {
             model.isPlotDetached = false
+            frontPlot = .calibration
             return
         }
         guard model.result != nil else { return }
@@ -682,6 +704,7 @@ final class ViewerModel: Identifiable {
         let model = image.options.calibration
         if !shows, model.isPlotDetached { toggleCalibrationWindow(of: image) }
         model.showsPlot = shows
+        if shows { frontPlot = .calibration }
     }
 
     /// The reader is what a model knows its file by.
@@ -689,7 +712,7 @@ final class ViewerModel: Identifiable {
         (files.first { $0.reader === reader } ?? current).reference(hdu.index)
     }
 
-    private func openPlotWindow(_ of: HDUReference, _ content: some View, isCalibration: Bool = false, image: ImageModel? = nil, table: TableModel? = nil,
+    private func openPlotWindow(_ of: HDUReference, _ content: some View, isCalibration: Bool = false, image: ImageModel? = nil,
                                 onClose: @escaping () -> Void) {
         guard let file = files.first(where: { $0.id == of.file }) else { return }
         let key = PlotKey(hdu: of, isCalibration: isCalibration)
@@ -698,7 +721,7 @@ final class ViewerModel: Identifiable {
             self?.plotWindows[key] = nil
             onClose()
         }
-        plotWindows[key] = PlotWindow(controller: controller, image: image, table: table)
+        plotWindows[key] = PlotWindow(controller: controller, image: image)
         controller.showWindow(nil)
     }
 
@@ -714,6 +737,10 @@ final class ViewerModel: Identifiable {
     func closePlotWindows(of file: OpenFile) {
         for (of, window) in plotWindows where of.hdu.file == file.id { window.controller.close() }
     }
+}
+
+enum ImagePlot {
+    case profile, calibration
 }
 
 extension FITSHDU {

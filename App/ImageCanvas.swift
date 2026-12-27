@@ -524,7 +524,7 @@ final class ImageCanvas: MTKView {
         }
         placeCuts()
         // The first line appears in the model only when done, as the plot then takes a part of this view
-        if model.cut != nil { model.cut = line.map(Cut.line) }
+        if model.cut != nil { show(line.map(Cut.line)) }
     }
 
     private func beginCircleDrag(_ event: NSEvent) {
@@ -566,7 +566,13 @@ final class ImageCanvas: MTKView {
         model.options.apertureRadius = new.radius
         aperture = new
         placeCuts()
-        if model.cut != nil { model.cut = .radial(new) }
+        if model.cut != nil { show(.radial(new)) }
+    }
+
+    private func show(_ cut: Cut?) {
+        // Its plot stays behind if it only goes to another source, or is moved
+        if cut != nil, (model.cut?.aperture == nil) != (cut?.aperture == nil) || model.cut == nil { viewer.frontPlot = .profile }
+        model.cut = cut
     }
 
     private func endCircleDrag() {
@@ -575,7 +581,7 @@ final class ImageCanvas: MTKView {
         if !drag.hasMoved, isInside(drag.start) {
             aperture = newAperture(at: drag.start, isExact: drag.isExact, radius: model.options.apertureRadius)
         }
-        if let aperture { model.cut = .radial(aperture) }
+        if let aperture { show(.radial(aperture)) }
         // The model may have it centred already
         aperture = model.centeredAperture
         placeCuts()
@@ -603,7 +609,7 @@ final class ImageCanvas: MTKView {
         endCircleDrag()
         guard lineDrag != nil else { return }
         lineDrag = nil
-        if let line { model.cut = .line(line) }
+        if let line { show(.line(line)) }
     }
 
     override func keyDown(with event: NSEvent) {
