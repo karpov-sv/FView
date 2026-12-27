@@ -18,6 +18,11 @@ final class PeriodModel {
     /// What to look for.
     var method = Method.waves
 
+    /// Whether slow changes are taken off before looking for the period, and when folded.
+    var removesTrend = false
+    /// How slow they are. Nil for the usual.
+    var window: Double?
+
     /// Only one of these is there.
     private(set) var periodogram: Periodogram? {
         didSet { (curve, expected) = (periodogram.map(Self.curve), nil) }
@@ -52,6 +57,7 @@ final class PeriodModel {
     @ObservationIgnored private var expected: (period: Double, power: [Double])?
     /// Of the light curve with this fingerprint.
     @ObservationIgnored private var usual: (range: ClosedRange<Double>?, epoch: Double?, of: Int)?
+    @ObservationIgnored private var flat: (curve: LightCurve, trends: [Trend?], window: Double, of: Int)?
     /// The one that the periodogram is of.
     private var searched: Int?
 
@@ -67,6 +73,29 @@ final class PeriodModel {
         return new
     }
 
+    func usualWindow(of curve: LightCurve) -> Double {
+        let times = curve.times.filter(\.isFinite), span = (times.max() ?? 0) - (times.min() ?? 0)
+        return min(LightCurve.day(curve.timeUnit) ?? .infinity, span / 10)
+    }
+
+    /// The window of the trends to be taken off. Nil if they stay.
+    func trendWindow(of curve: LightCurve) -> Double? { removesTrend ? window ?? usualWindow(of: curve) : nil }
+
+    /// The points to look in, and the trends taken off its bands. These are nil if they stay.
+    func flattened(_ curve: LightCurve) -> (curve: LightCurve, trends: [Trend?]?) {
+        guard let window = trendWindow(of: curve) else { return (curve, nil) }
+        if let flat, flat.of == curve.fingerprint, flat.window == window { return (flat.curve, flat.trends) }
+        let new = curve.withoutTrends(window: window)
+        flat = (new.curve, new.trends, window, curve.fingerprint)
+        return new
+    }
+
+    /// Whether what was found is not much faster than the trend, which may have a part of it then.
+    func isInTrend(of curve: LightCurve) -> Bool {
+        guard let window = trendWindow(of: curve), let length = dip?.duration ?? period else { return false }
+        return length > window / 3
+    }
+
     func usualRange(of curve: LightCurve) -> ClosedRange<Double>? {
         method == .waves ? known(curve).range : known(curve).range.flatMap { BoxSearch.usualRange($0, isDays: curve.timeUnit == "d") }
     }
@@ -78,7 +107,7 @@ final class PeriodModel {
     /// That with the period chosen.
     var dip: BoxSearch.Peak? { boxes?.peaks.first { $0.period == period } }
     /// Whether the periodogram is of other points, as when there is another filter or band.
-    func isOutdated(for curve: LightCurve) -> Bool { isFound && searched != curve.fingerprint }
+    func isOutdated(for curve: LightCurve) -> Bool { isFound && searched != flattened(curve).curve.fingerprint }
 
     func find(in curve: LightCurve) {
         cancel()
@@ -88,6 +117,7 @@ final class PeriodModel {
             problem = usual == nil && (self.least == nil || self.longest == nil) ? "There are too few points" : "The shortest period has to be above zero, and less than the longest one"
             return
         }
+        let curve = flattened(curve).curve
         isWorking = true
         asked += 1
         let number = asked, harmonics = harmonics, method = method
@@ -186,7 +216,7 @@ final class PeriodModel {
             if expected?.period != period { expected = (period, periodogram.expected(for: period).reversed()) }
             data.series.append(.init(x: curve.periods, y: expected!.power, colour: .systemOrange.withAlphaComponent(0.8), isReadable: false))
         }
-        if showsAliases, let day = Self.day(unit) {
+        if showsAliases, let day = LightCurve.day(unit) {
             let k = periodogram.strongest(of: period), part = k == 1 ? "" : "P/\(k) "
             data.markers += periodogram.aliases(of: period / Double(k), day: day).map { .init(x: $0.period, label: part + Periodogram.name($0.shift, "d"), isDimmed: true) }
             data.markers += periodogram.sampling(day: day).map { .init(x: $0.period, label: $0.name, isDimmed: true) }
@@ -194,13 +224,10 @@ final class PeriodModel {
         return data
     }
 
-    /// In the units of the times. Nil if these are not known.
-    private static func day(_ unit: String?) -> Double? { unit.flatMap { ["d": 1, "h": 24, "min": 1440, "s": 86400][$0] } }
-
     /// What a peak is to the period chosen, if there is anything between them.
     func relation(_ peak: Periodogram.Peak, unit: String?) -> String? {
         guard let period, let periodogram, peak.period != period else { return nil }
-        return periodogram.relation(peak.period, to: period, day: Self.day(unit))
+        return periodogram.relation(peak.period, to: period, day: LightCurve.day(unit))
     }
 
     func relation(_ peak: BoxSearch.Peak) -> String? { period.flatMap { $0 == peak.period ? nil : boxes?.relation(peak, to: $0) } }
@@ -241,6 +268,14 @@ struct DatesToggle: View {
 }
 
 extension PlotData {
+    /// Lines over the points, once for each.
+    mutating func addTrends(_ trends: [Trend?], _ change: (scale: Double, shift: Double) = (1, 0)) {
+        var seen: Set<[Double]> = []
+        for line in trends.lazy.compactMap({ $0?.line }) where seen.insert([line.x[0], line.y[0], Double(line.x.count)]).inserted {
+            series.append(.init(x: line.x, y: line.y.map { $0 * change.scale + change.shift }, colour: .labelColor, isReadable: false))
+        }
+    }
+
     func with(_ dates: DateAxis?) -> PlotData {
         var data = self
         data.dates = dates
@@ -315,7 +350,8 @@ struct PeriodView<Bands: View>: View {
                 if let problem = model.problem { warning(problem) }
                 if let periodogram = model.periodogram { found(periodogram) }
                 if let boxes = model.boxes { found(boxes) }
-                if model.isOutdated(for: curve) { warning("The points have changed since. Find it again for these") }
+                if model.isOutdated(for: curve) { warning("The points have changed since, or the trend. Find it again for these") }
+                if model.isInTrend(of: curve) { warning(model.dip == nil ? "The period is not much shorter than the window of the trend, which may have taken a part of the changes" : "The dip is not much shorter than the window of the trend, which may have taken a part of it") }
                 Divider()
                 chosen
             }
@@ -357,6 +393,14 @@ struct PeriodView<Bands: View>: View {
             }
             .help("One is a sinusoid. More of them are for other shapes, as the sawtooth of a pulsating star or the two waves of a close binary")
         }
+        InspectorRow("Trend") {
+            Toggle("Remove", isOn: $model.removesTrend)
+            if model.removesTrend {
+                field("Window", Binding(get: { model.window }, set: { if $0.map({ $0 > 0 }) ?? true { model.window = $0 } }), usual: model.usualWindow(of: curve))
+                Text(verbatim: curve.timeUnit ?? "")
+            }
+        }
+        .help("Takes slow changes off, as those of the star itself or of the instrument, before looking for the period and when folded: a smooth curve with a knot every so often. This has to be several times longer than the period of waves, or than a dip, not to take a part of them")
         HStack {
             Button("Find") { model.find(in: curve) }.disabled(model.isWorking).help((model.method == .waves ? "Computes the periodogram (Lomb-Scargle), and takes the best of its peaks" : "Looks for a dip that repeats, of any duration (box least squares), and takes the best of the periods") + (curve.bands.count > 1 && model.method == .waves ? ". The \(curve.bands.count) bands are taken together, each about its own level and with a shape of its own" : ""))
             if model.isWorking {

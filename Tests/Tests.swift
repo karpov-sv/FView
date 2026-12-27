@@ -1452,6 +1452,57 @@ final class Tests: XCTestCase {
         XCTAssertEqual(RowPlot(x: x, y: y, error: nil, bands: nil, order: [3], xLabel: "", yLabel: "", time: nil).row(series: 0, index: 0), 0)
     }
 
+    func testTrends() throws {
+        // A slow wave under a fast one, seen all the time but for a gap
+        let t = (0..<1500).map { Double($0) * 0.02 + ($0 < 700 ? 0 : 5) }
+        func slow(_ t: Double) -> Double { 0.1 * sin(2 * .pi * t / 12) }
+        func fast(_ t: Double) -> Double { 0.02 * sin(2 * .pi * t / 0.31) }
+        func most(_ a: [Double], _ b: [Double]) -> Double { zip(a, b).map { abs($0 - $1) }.max()! }
+        var magnitudes = t.map { 14 + slow($0) + fast($0) }
+        // Far points are not followed
+        for i in stride(from: 50, to: 1500, by: 100) { magnitudes[i] += 2 }
+        let trend = try XCTUnwrap(Trend(times: t, values: magnitudes, window: 2, day: 1, areMagnitudes: true))
+        XCTAssertLessThan(most(trend.values, t.map { 14 + slow($0) }), 0.01)
+        XCTAssertEqual(trend.line.y.filter(\.isNaN).count, 1)
+        let left = trend.removed(from: magnitudes, errors: nil, at: t).values, level = Periodogram.median(trend.values)
+        XCTAssertEqual(left[50] - level, 2 + fast(t[50]), accuracy: 0.01)
+        // In any order, with values missing, and the same in seconds or in unknown units
+        let mixed = Array(t.indices.reversed()), missing = try XCTUnwrap(Trend(times: mixed.map { t[$0] } + [3, .nan], values: mixed.map { magnitudes[$0] } + [.nan, 1], window: 2, day: 1, areMagnitudes: true))
+        XCTAssertLessThan(most(missing.values, trend.values), 1e-9)
+        for (unit, day) in [(86400.0, 86400.0), (1, nil)] as [(Double, Double?)] {
+            XCTAssertLessThan(most(try XCTUnwrap(Trend(times: t.map { $0 * unit }, values: magnitudes, window: 2 * unit, day: day, areMagnitudes: true)).values, trend.values), 1e-6)
+        }
+        // Fluxes are divided, with their errors, and those about zero are not
+        let light = LightCurve(bands: [.init(name: "", times: t, values: t.map { 500 * (1 + slow($0)) * (1 + fast($0)) }, errors: t.map { _ in 5 }),
+                                       .init(name: "difference", times: t, values: t.map { slow($0) + fast($0) }, errors: nil)], timeUnit: "d", areMagnitudes: false)
+        let flat = light.withoutTrends(window: 2), its = flat.curve.bands[0].values, middle = Periodogram.median(its)
+        XCTAssertNotEqual(flat.curve.fingerprint, light.fingerprint)
+        XCTAssertLessThan(most(its.map { $0 / middle - 1 }, t.map(fast)), 0.01)
+        XCTAssertEqual(try XCTUnwrap(flat.curve.bands[0].errors)[0], 5 / (1 + slow(0)), accuracy: 0.15)
+        XCTAssertLessThan(most(flat.curve.bands[1].values.map { $0 - Periodogram.median(flat.curve.bands[1].values) }, t.map(fast)), 0.01)
+        // A few points of a night tell nothing but the level, and still fewer not even that
+        let night = (0..<30).map { 0.3 + Double($0) * 0.01 }
+        XCTAssertEqual(Set(try XCTUnwrap(Trend(times: night, values: night, window: 1, day: 1, areMagnitudes: true)).values).count, 1)
+        XCTAssertNil(Trend(times: Array(night[..<5]), values: Array(night[..<5]), window: 1, day: 1, areMagnitudes: true))
+        XCTAssertNil(Trend(times: night, values: night, window: 0, day: 1, areMagnitudes: true))
+        XCTAssertNotNil(Trend(times: night.map { _ in 1 }, values: night, window: 1, day: 1, areMagnitudes: true))
+        // Points with flags have the trend of the others, and each band its own
+        var plot = Plot.points(x: t, y: magnitudes, xLabel: "", yLabel: "")
+        plot.isLightCurve = true
+        var flagged = Plot.Series(x: [t[10]], y: [15 + slow(t[10])], error: nil)
+        flagged.isFlagged = true
+        plot.series.append(flagged)
+        var next = 0
+        let ofSeries = plot.trends([trend], from: &next)
+        XCTAssertEqual(next, 1)
+        XCTAssertEqual(plot.without(ofSeries).series[1].y[0], 1 + level, accuracy: 0.01)
+        XCTAssertEqual(plot.without(ofSeries).series[0].y, left)
+        // Bands plotted all together
+        let bands = RowBands(t.indices.map { $0 % 2 == 0 ? "g" : "r" }), rows = RowPlot(x: t, y: magnitudes, error: nil, bands: bands, order: nil, xLabel: "", yLabel: "", time: ("d", true))
+        let apart = try XCTUnwrap(rows.curve).withoutTrends(window: 2)
+        XCTAssertEqual(rows.without(apart.trends).series.map(\.y), apart.curve.bands.map(\.values))
+    }
+
     func testDips() throws {
         var state: UInt64 = 7
         func random() -> Double {

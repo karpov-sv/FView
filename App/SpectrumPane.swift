@@ -29,10 +29,14 @@ final class SpectrumModel {
         var added: [(member: Overplot.Member, series: Int)] = []
         /// What its values are changed by to be plotted with the others.
         var change = (scale: 1.0, shift: 0.0)
+        /// The same for all of them.
+        var changes: [HDUReference: (scale: Double, shift: Double)] = [:]
         var shifts: [HDUReference: String] = [:]
     }
     /// For the linear and for the logarithmic scale, made when needed.
     @ObservationIgnored private var compositions: [Bool: Composition] = [:]
+    /// The window of the trends taken off in these.
+    @ObservationIgnored private var composedWindow: Double?
     /// Nil until it is asked for.
     @ObservationIgnored private var knownCurve: LightCurve??
     var hovered: PlotPoint?
@@ -147,24 +151,39 @@ final class SpectrumModel {
 
     private func composition(isLogarithmic: Bool) -> Composition {
         // Asking for it is what makes the view follow it
-        let overplot = overplot
+        let overplot = overplot, window = isFolded ? curve.flatMap { period.trendWindow(of: $0) } : nil
+        if window != composedWindow { (compositions, composedWindow) = ([:], window) }
         if let known = compositions[isLogarithmic] { return known }
         let new = compose(overplot, isLogarithmic: isLogarithmic)
         compositions[isLogarithmic] = new
         return new
     }
 
+    /// The trends of the series, of its own and of those plotted with it. Nil if they are to stay.
+    private var trends: (own: [Trend?], others: [HDUReference: [Trend?]])? {
+        guard let curve, let all = period.flattened(curve).trends else { return nil }
+        var next = 0
+        let own = plot.trends(all, from: &next)
+        var others: [HDUReference: [Trend?]] = [:]
+        for member in overplot?.others ?? [] { others[member.id] = member.plot?.trends(all, from: &next) }
+        return (own, others)
+    }
+
     private func compose(_ overplot: Overplot?, isLogarithmic: Bool) -> Composition {
+        let trends = composedWindow == nil ? nil : trends, plot = trends.map { self.plot.without($0.own) } ?? self.plot
+        let flat = trends.map { trends in Dictionary(uniqueKeysWithValues: (overplot?.others ?? []).compactMap { member in member.plot.map { (member.id, $0.without(trends.others[member.id] ?? [])) } }) }
+        /// Of any of them, as it is to be plotted.
+        func its(_ member: Overplot.Member) -> Plot? { flat == nil ? member.plot : member.id == overplot?.selected ? plot : flat?[member.id] ?? member.plot }
         let others = overplot?.others ?? [], isNormalized = overplot?.isNormalized == true && !others.isEmpty
-        let common = isNormalized ? Plot.commonRange([plot] + others.compactMap(\.plot)) : nil
+        let common = isNormalized ? Plot.commonRange([plot] + others.compactMap(its)) : nil
         // From the top one to the bottom one
         let shown = others.isEmpty ? [] : overplot?.members.filter { $0.plot != nil } ?? []
-        var changes = Dictionary(uniqueKeysWithValues: shown.map { ($0.id, isNormalized ? $0.plot!.normalization(over: common) : (scale: 1, shift: 0)) })
+        var changes = Dictionary(uniqueKeysWithValues: shown.map { ($0.id, isNormalized ? its($0)!.normalization(over: common) : (scale: 1, shift: 0)) })
         var result = Composition(data: PlotData(series: [], xLabel: plot.xLabel, yLabel: plot.yLabel))
         if let overplot, overplot.isSpread, shown.count > 1 {
             let up = plot.invertedY ? -1.0 : 1.0
             let shifts = Spreading.shifts(shown.map { member in
-                let trusted = member.plot!.series.filter { !$0.isFlagged }, change = changes[member.id]!
+                let trusted = its(member)!.series.filter { !$0.isFlagged }, change = changes[member.id]!
                 return (trusted.flatMap(\.x), trusted.flatMap { $0.y.map { $0 * change.scale + change.shift } })
             }, over: overplot.range, isLogarithmic: isLogarithmic, isInverted: plot.invertedY)
             for (member, shift) in zip(shown, shifts) where shift != 0 {
@@ -174,6 +193,7 @@ final class SpectrumModel {
             }
         }
         result.change = overplot.flatMap { changes[$0.selected] } ?? (1, 0)
+        result.changes = changes
 
         var data = result.data
         data.series = plot.series.map { Self.series($0, of: plot, result.change) }
@@ -189,7 +209,7 @@ final class SpectrumModel {
             var ranges = [data.yRange ?? wholeRange(data.series)], isTypical = data.yRange != nil
             for i in data.series.indices { (data.series[i].name, data.series[i].colour) = (own.name, own.colour) }
             for member in others {
-                guard let plot = member.plot, let change = changes[member.id] else { continue }
+                guard let plot = its(member), let change = changes[member.id] else { continue }
                 let first = data.series.count
                 for (i, series) in plot.series.enumerated() where !series.isFlagged {
                     var new = Self.series(series, of: plot, change)
@@ -390,6 +410,10 @@ final class SpectrumModel {
         var data = composition.data
         // The lines fitted are of the time
         if isFolded, let curve { return period.folded(data, curve, measured: data.series.indices.filter { !data.series[$0].isFlagged }) }
+        if let trends {
+            let all = [(trends.own, composition.change)] + (overplot?.others ?? []).map { (trends.others[$0.id] ?? [], composition.changes[$0.id] ?? (1, 0)) }
+            for (trends, change) in all { data.addTrends(trends, change) }
+        }
         let together = selected.map(blend) ?? []
         if let fit {
             let low = fit.range.lowerBound, high = fit.range.upperBound

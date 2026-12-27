@@ -130,6 +130,7 @@
 		C1C2E5D4D85894A9DD51DC63 /* drvrnet.c in Sources */ = {isa = PBXBuildFile; fileRef = D453A036C171623E16D539D8 /* drvrnet.c */; };
 		C4237BA24CE99BE137776543 /* PhotometricCatalogue.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B263C0FAFAD898BBED0ED65 /* PhotometricCatalogue.swift */; };
 		C4A32B9B9841F19BCCC97FC7 /* quantize.c in Sources */ = {isa = PBXBuildFile; fileRef = E908F231E90AEEC28A806F1D /* quantize.c */; };
+		C500E4539736C79C87950CF5 /* Trend.swift in Sources */ = {isa = PBXBuildFile; fileRef = D9AA7E174A3AF2493B888967 /* Trend.swift */; };
 		C525AA414C5A9D5C7AB5620E /* background.c in Sources */ = {isa = PBXBuildFile; fileRef = C3B47316E4BD9F2796991423 /* background.c */; };
 		C660D80B79B44D285EEE09F5 /* extract.c in Sources */ = {isa = PBXBuildFile; fileRef = 0376C87C7E3678C98FF9011C /* extract.c */; };
 		C67127158706AED6C3CC4FEA /* HeaderSyntax.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F75A233614917A2F4F7975D /* HeaderSyntax.swift */; };
@@ -359,6 +360,7 @@
 		D434AC1BB2F44D2CB5BC54E7 /* imcompress.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = imcompress.c; sourceTree = "<group>"; };
 		D453A036C171623E16D539D8 /* drvrnet.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = drvrnet.c; sourceTree = "<group>"; };
 		D54F4FF40B3BB6A34DFE6548 /* zuncompress.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = zuncompress.c; sourceTree = "<group>"; };
+		D9AA7E174A3AF2493B888967 /* Trend.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Trend.swift; sourceTree = "<group>"; };
 		DC412803A25BE9EF2FA29C62 /* getcole.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = getcole.c; sourceTree = "<group>"; };
 		DC965CF03D1B2EAFE8FD5A9A /* putcolsb.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = putcolsb.c; sourceTree = "<group>"; };
 		DCA0F17194BE2F51AFCD137D /* putcolj.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = putcolj.c; sourceTree = "<group>"; };
@@ -492,6 +494,7 @@
 				2DBC5895B62F19C099B20CFB /* TAP.swift */,
 				C6543FF97C74F1BC78A762B8 /* TextTable.swift */,
 				12D399A1C693833CD3C6F5EA /* Tiling.swift */,
+				D9AA7E174A3AF2493B888967 /* Trend.swift */,
 				7EF5FF7F790E3661416EB637 /* VizieR.swift */,
 				AD4791CDB74201D9B89AA8CD /* VOTable.swift */,
 			);
@@ -1074,6 +1077,7 @@
 				0D7D11A59EC8CC17EFCCC8A6 /* Table.swift in Sources */,
 				0E2ADCD661DE4F3A2B091528 /* TextTable.swift in Sources */,
 				60E47FBE2BEDD5813E0D516C /* Tiling.swift in Sources */,
+				C500E4539736C79C87950CF5 /* Trend.swift in Sources */,
 				5738F6DC067F078927230E11 /* VOTable.swift in Sources */,
 				6E5288F0EB9C9FF82111157D /* VizieR.swift in Sources */,
 			);

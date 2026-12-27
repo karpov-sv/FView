@@ -41,7 +41,9 @@ final class ColumnPlotModel {
     var isFlippedX = false
     var isLogarithmicX = false
     var isLogarithmicY = false
-    private(set) var plot: Plot?
+    private(set) var plot: Plot? {
+        didSet { flat = nil }
+    }
     private(set) var pointCount = 0
     private(set) var problem: String?
     var hovered: PlotPoint?
@@ -218,6 +220,24 @@ final class ColumnPlotModel {
     }
 
     private var typicalRange: ClosedRange<Double>?
+    /// The plot without the trends taken off with this window.
+    @ObservationIgnored private var flat: (plot: Plot, range: ClosedRange<Double>?, window: Double)?
+
+    /// The trends of the series plotted. Nil if they are to stay.
+    private var trends: [Trend?]? {
+        guard let curve, let plot, let all = period.flattened(curve).trends else { return nil }
+        guard isOfLists else { return all }
+        return plot.series.indices.map { i in i < parts.count ? curve.bands.firstIndex { $0.name == parts[i].band }.flatMap { all[$0] } : nil }
+    }
+
+    /// What is plotted when folded.
+    private func flattened(_ plot: Plot, _ curve: LightCurve) -> (plot: Plot, range: ClosedRange<Double>?) {
+        guard let window = period.trendWindow(of: curve), let trends else { return (plot, typicalRange) }
+        if let flat, flat.window == window { return (flat.plot, flat.range) }
+        let new = isOfLists ? plot.without(trends) : rows?.without(trends) ?? plot
+        flat = (new, new.typicalRange, window)
+        return (new, new.typicalRange)
+    }
     /// The one that the lists plotted are of.
     private var shownRow = 0
     /// The one that they were asked of last.
@@ -226,7 +246,9 @@ final class ColumnPlotModel {
     private var hasNonPositive = (x: false, y: false)
 
     var data: PlotData {
-        guard let plot else { return PlotData(series: [], xLabel: "", yLabel: "") }
+        guard var plot else { return PlotData(series: [], xLabel: "", yLabel: "") }
+        var typicalRange = typicalRange
+        if isFolded, let curve { (plot, typicalRange) = flattened(plot, curve) }
         var data = PlotData(series: plot.series.map { .init(x: $0.x, y: $0.y, style: .points, error: isOfLists ? $0.error : nil) }, xLabel: plot.xLabel, yLabel: plot.yLabel)
         data.isPlane = true
         if isOfLists {
@@ -254,7 +276,10 @@ final class ColumnPlotModel {
         if isOfLists, plot.pointCount < 1000 { data.pointSize = 5 }
         data.isFlippedX = isFlippedX
         data.isLogarithmicX = isLogarithmicX
-        guard isFolded, let curve else { return data }
+        guard isFolded, let curve else {
+            if let trends { data.addTrends(trends) }
+            return data
+        }
         (data.isLogarithmicX, data.isFlippedX) = (false, false)
         // Alerts have too few points for medians
         return period.folded(data, curve, measured: isOfLists ? [] : Array(plot.series.indices))

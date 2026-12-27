@@ -166,6 +166,8 @@ public struct RowPlot: Sendable {
     public let bands: [String]
     /// Where the points of each series are among the rows shown. Nil if they are all in one.
     private let places: [[Int]]?
+    /// The same for the bands of the light curve, also if they are plotted all together.
+    private let split: [[Int]]
     /// Nil unless it is asked for.
     public let curve: LightCurve?
 
@@ -177,6 +179,7 @@ public struct RowPlot: Sendable {
         let xs = shown(x), ys = shown(y), errors = error.map(shown)
         plot = .points(x: xs, y: ys, xLabel: xLabel, yLabel: yLabel)
         let split = bands.map { $0.split(order ?? Array(x.indices)) } ?? []
+        self.split = split.map(\.places)
         var series = [Plot.Series(x: xs, y: ys, error: errors)]
         if split.count > 1 {
             series = split.map { name, places in
@@ -194,6 +197,18 @@ public struct RowPlot: Sendable {
         curve = time.map { [series] time in
             LightCurve(bands: series.map { .init(name: $0.band ?? "", times: $0.x, values: $0.y, errors: $0.error) }, timeUnit: time.unit, areMagnitudes: time.areMagnitudes)
         }
+    }
+
+    /// With the trends of the bands taken off.
+    public func without(_ trends: [Trend?]) -> Plot {
+        if places != nil || split.count < 2 { return plot.without(trends) }
+        var result = plot
+        for (its, trend) in zip(split, trends) {
+            guard let trend else { continue }
+            let left = trend.removed(from: its.map { plot.series[0].y[$0] }, errors: nil, at: its.map { plot.series[0].x[$0] }).values
+            for (i, value) in zip(its, left) { result.series[0].y[i] = value }
+        }
+        return result
     }
 
     /// The place of a point among the rows shown.
