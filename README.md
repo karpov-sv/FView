@@ -107,7 +107,7 @@ Spectra have markers of common lines, shifted by a velocity or a redshift, and o
 - **Several lines** fitted one after another are kept in a list, with their mean velocity, and **Table** makes them a table, to be saved as any other. Fitting the same line again replaces it.
 - **Overplot** (⌥⌘B) plots the spectra, or the light curves, of a group together, with the axis of the selected one: wavelengths are converted between units, and between vacuum and air. Groups are as those of images. **Normalise** divides each by its median. **Spread** puts them one above another, in the order of the list, by as much as those in sight need not to cross: shifted, or multiplied on a logarithmic scale.
 
-<img src="Screenshots/spectrum.png" width="49%" alt="Spectrum of a quasar with markers of spectral lines and a fit of H beta"> <img src="Screenshots/spectra.png" width="49%" alt="Spectra of five stars from A0 to M7 plotted together, spread apart, with the lines of hydrogen">
+<img src="Screenshots/spectrum.png" width="49%" alt="Spectrum of a quasar with markers of spectral lines, and the lines fitted listed in the inspector"> <img src="Screenshots/spectra.png" width="49%" alt="Spectra of five stars from A0 to M7 plotted together, spread apart, with the lines of hydrogen">
 
 ## Tables
 
