@@ -11,6 +11,8 @@ public struct Plot: Sendable {
         public var error: [Double]?
         /// Points the file marks as bad: shown dimmed, and not taken into account for the range.
         public var isFlagged = false
+        /// Of a light curve in several of them.
+        public var band: String?
 
         init(x: [Double], y: [Double], error: [Double]? = nil) {
             self.x = x
@@ -293,6 +295,7 @@ extension FITSFile {
         var result = Plot.Series(x: good.map { series.x[$0] }, y: good.map { series.y[$0] },
                                  error: series.error.map { error in good.map { error[$0] } })
         result.isFlagged = series.isFlagged
+        result.band = series.band
         return result
     }
 
@@ -530,15 +533,16 @@ extension FITSFile {
                             invertedY: flux.normalizedName.hasPrefix("mag"))
             plot.isLightCurve = true
             plot.timeUnit = Self.timeUnit(time, hdu.header)
-            if let quality = Self.find(["quality", "sap_quality"], in: scalars), let all = series.first {
-                separateFlagged(&plot, all, flags: try readColumn(quality, of: hdu, count: all.y.count))
+            if let all = series.first {
+                let flags = try Self.find(["quality", "sap_quality"], in: scalars).map { try readColumn($0, of: hdu, count: all.y.count) }
+                separate(&plot, all, flags: flags, bands: try FITSColumn.bandColumn(in: columns).flatMap { try readRowBands($0, of: hdu) })
             }
             return plot
         }
     }
 
     /// By the column, or its name, or the header. Kepler has the date that days are counted from in place of the unit.
-    static func timeUnit(_ column: FITSColumn, _ header: FITSHeader) -> String? {
+    public static func timeUnit(_ column: FITSColumn, _ header: FITSHeader) -> String? {
         func known(_ text: String) -> String? {
             let text = text.trimmingCharacters(in: .whitespaces).lowercased()
             switch text {
@@ -553,20 +557,29 @@ extension FITSFile {
         return column.normalizedName.contains("jd") || column.normalizedName == "barytime" ? "d" : header.string("TIMEUNIT").flatMap(known)
     }
 
-    /// Splits a light curve into good and bad points, by the flags of Kepler and TESS: zero is good.
-    private func separateFlagged(_ plot: inout Plot, _ series: Plot.Series, flags: [Double]) {
+    /// Splits a light curve into good and bad points, by the flags of Kepler and TESS: zero is good; and the good ones by their bands.
+    private func separate(_ plot: inout Plot, _ series: Plot.Series, flags: [Double]?, bands: RowBands?) {
         let measured = series.y.indices.filter { series.x[$0].isFinite && series.y[$0].isFinite }
-        let bad = measured.filter { flags[$0] != 0 }
+        var bad = flags.map { flags in measured.filter { flags[$0] != 0 } } ?? []
         // With most of the points flagged the column must mean something else
-        guard !bad.isEmpty, bad.count * 2 < measured.count else { return }
+        if bad.count * 2 >= measured.count { bad = [] }
+        let good = flags.map { flags in bad.isEmpty ? measured : measured.filter { flags[$0] == 0 } } ?? measured
+        let split = bands?.split(good) ?? []
+        guard !bad.isEmpty || split.count > 1 else { return }
 
         func part(_ indices: [Int]) -> Plot.Series {
             Plot.Series(x: indices.map { series.x[$0] }, y: indices.map { series.y[$0] },
                         error: series.error.map { error in indices.map { error[$0] } })
         }
+        plot.series = split.count > 1 ? split.map { name, places in
+            var series = part(places.map { good[$0] })
+            series.band = name
+            return series
+        } : [part(good)]
+        guard !bad.isEmpty else { return }
         var flagged = part(bad)
         flagged.isFlagged = true
-        plot.series = [flagged, part(measured.filter { flags[$0] == 0 })]
+        plot.series.insert(flagged, at: 0)
         plot.notes.append("\(bad.count) points with quality flags are dimmed")
     }
 

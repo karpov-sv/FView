@@ -33,6 +33,8 @@ final class SpectrumModel {
     }
     /// For the linear and for the logarithmic scale, made when needed.
     @ObservationIgnored private var compositions: [Bool: Composition] = [:]
+    /// Nil until it is asked for.
+    @ObservationIgnored private var knownCurve: LightCurve??
     var hovered: PlotPoint?
     let marks: LineMarks
     let options: HDUOptions
@@ -117,9 +119,22 @@ final class SpectrumModel {
     /// In km/s, as that of the marks.
     static func velocity(_ redshift: LineFit.Value) -> LineFit.Value { LineFit.Value(value: redshift.value * LineMarks.lightSpeed, error: redshift.error * LineMarks.lightSpeed) }
 
+    /// The points to look for the period in, with those of the others plotted together. Nil if this is not a light curve.
+    var curve: LightCurve? {
+        let overplot = overplot
+        if knownCurve == nil {
+            let others = overplot?.others.compactMap { member in member.plot.map { (name: member.name, plot: $0) } } ?? []
+            knownCurve = .some(LightCurve([(name: overplot?.own?.name ?? "", plot: plot)] + others))
+        }
+        return knownCurve!
+    }
+
+    /// The bands that it is in, unless there are colours of the files.
+    var bands: [String] { overplot?.others.isEmpty == false ? [] : plot.series.compactMap(\.band) }
+
     /// Nil for the spectrum to be alone.
     func show(_ new: Overplot?) {
-        compositions = [:]
+        (compositions, knownCurve) = ([:], nil)
         overplot = new
     }
 
@@ -163,6 +178,13 @@ final class SpectrumModel {
         var data = result.data
         data.series = plot.series.map { Self.series($0, of: plot, result.change) }
         data.yRange = typicalRange(plot, result.change)
+        if others.isEmpty, !bands.isEmpty {
+            for (i, series) in plot.series.enumerated() {
+                guard let band = series.band else { continue }
+                (data.series[i].name, data.series[i].colour) = (band, ColumnPlotModel.colour(of: band, bands.firstIndex(of: band) ?? 0))
+            }
+            data.legend = bands.enumerated().map { ($1.isEmpty ? "none" : $1, ColumnPlotModel.colour(of: $1, $0)) }
+        }
         if !others.isEmpty, let own = overplot?.own {
             var ranges = [data.yRange ?? wholeRange(data.series)], isTypical = data.yRange != nil
             for i in data.series.indices { (data.series[i].name, data.series[i].colour) = (own.name, own.colour) }
@@ -367,7 +389,7 @@ final class SpectrumModel {
         let composition = composition(isLogarithmic: isLogarithmic)
         var data = composition.data
         // The lines fitted are of the time
-        if isFolded { return folded(data) }
+        if isFolded, let curve { return period.folded(data, curve, measured: data.series.indices.filter { !data.series[$0].isFlagged }) }
         let together = selected.map(blend) ?? []
         if let fit {
             let low = fit.range.lowerBound, high = fit.range.upperBound
@@ -410,9 +432,10 @@ final class SpectrumModel {
         // Each of them is there twice when folded
         hovered = PlotPoint(series: hovered.series, index: hovered.index % series.x.count)
         var text = value(of: series, at: hovered.index)
-        if isFolded, let phase = phase(of: series.x[hovered.index]) { text += String(format: "   phase %.4f", phase) }
+        if let band = series.band { text += "   " + (band.isEmpty ? "no band" : band) }
+        if isFolded, let curve, let phase = period.phase(of: series.x[hovered.index], in: curve) { text += String(format: "   phase %.4f", phase) }
         if series.isFlagged { text += "   flagged" }
-        if plot.series.count > 1, !plot.series.contains(where: \.isFlagged) { text += "   spectrum \(hovered.series + 1)" }
+        if plot.series.count > 1, !plot.series.contains(where: { $0.isFlagged || $0.band != nil }) { text += "   spectrum \(hovered.series + 1)" }
         if !added.isEmpty, let own = overplot?.own { text += "   " + own.name }
         return text
     }
@@ -433,7 +456,7 @@ struct SpectrumPane: View {
 
     var body: some View {
         @Bindable var options = model.options
-        @Bindable var period = model.period
+        let period = model.period
         let isLogarithmic = options.isLogarithmic, isFolded = model.isFolded
         VStack(spacing: 0) {
             VStack(spacing: 6) {
@@ -451,8 +474,7 @@ struct SpectrumPane: View {
                     }
                     Spacer(minLength: 0)
                     if model.plot.isLightCurve {
-                        Toggle("Fold", isOn: $period.isFolded).disabled(period.period == nil)
-                            .help(period.period == nil ? "Find the period in the inspector first, or type it there" : "Plot the light curve against the phase, two cycles of it, with the medians")
+                        FoldToggle(model: period)
                     }
                     Toggle("Overplot", isOn: $viewer.isOverplotting).disabled(viewer.group.isEmpty)
                         .help("Plot the others of the group too. They have filled circles in the list on the left: click them to change that")
@@ -470,7 +492,11 @@ struct SpectrumPane: View {
                      tool: isFolded && viewer.plotTool == .fit ? .zoom : viewer.plotTool,
                      onSelect: { model.fit($0) }, onHover: { model.hovered = $0 }, onRange: model.overplot == nil || isFolded ? nil : { viewer.spread(over: $0) })
             Divider()
-            SpectrumReadout(model: model)
+            HStack {
+                SpectrumReadout(model: model)
+                BandLegend(bands: model.bands)
+            }
+            .padding(.trailing, model.bands.isEmpty ? 0 : 8)
             if model.plot.isLightCurve, period.showsPlot, period.periodogram != nil {
                 PaneDivider(height: $periodogramHeight, range: 120...600)
                 PeriodogramPane(viewer: viewer, model: period, unit: model.plot.timeUnit).frame(maxHeight: periodogramHeight)

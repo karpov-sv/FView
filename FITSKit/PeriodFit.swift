@@ -1,17 +1,19 @@
 import Foundation
 
-/// Harmonics of a frequency fitted to a light curve together with its level, for the peaks of a periodogram to be told apart and to have errors.
+/// Harmonics of a frequency fitted to a light curve together with its level, for each band by itself, for the peaks of a periodogram to be told apart and to have errors.
 ///
 /// The same as `refine_peaks` in the period search of lcserver, without the trends.
 struct PeriodFit {
-    /// From the first point.
-    private let times: [Double]
-    /// About their weighted mean.
-    private let values: [Double], weights: [Double], total: Double
+    /// Those with enough points for their harmonics.
+    private let bands: [Band]
+    /// Of the others, which only have their levels.
+    private let rest: Double
     private let hasErrors: Bool
     private let harmonics: Int
+    /// Points above the number of the parameters.
+    private let freedom: Int
     let span: Double
-    /// About the mean.
+    /// About the means.
     let whole: Double
 
     /// Peaks with a scaled difference of chi-squared less than this cannot be told apart: five sigma.
@@ -30,74 +32,102 @@ struct PeriodFit {
         var sinusoid = 0.0
     }
 
-    /// - Parameter weights: One over the squares of the errors, or all the same if these are not known.
-    init(times: [Double], values: [Double], weights: [Double], hasErrors: Bool, harmonics: Int) {
-        (self.times, self.weights, self.hasErrors, self.harmonics) = (times, weights, hasErrors, harmonics)
-        total = weights.reduce(0, +)
-        let mean = zip(values, weights).reduce(0) { $0 + $1.0 * $1.1 } / total
-        self.values = values.map { $0 - mean }
+    /// - Parameter curves: With the times from the first point, and the values about the means.
+    init(_ curves: [LightCurve.Prepared], hasErrors: Bool, harmonics: Int) {
+        (self.hasErrors, self.harmonics) = (hasErrors, harmonics)
+        let all = curves.map(Band.init), enough = all.filter { $0.times.count - 1 > 2 * harmonics + 2 }
+        // Together, if each of them is too short
+        bands = enough.isEmpty ? [Band(.init(times: curves.flatMap(\.times), values: curves.flatMap(\.values), weights: curves.flatMap(\.weights)))] : enough
+        whole = all.reduce(0) { $0 + $1.whole }
+        rest = enough.isEmpty ? 0 : all.filter { $0.times.count - 1 <= 2 * harmonics + 2 }.reduce(0) { $0 + $1.whole }
+        let times = curves.flatMap(\.times)
+        freedom = max(times.count - curves.count - 2 * harmonics * bands.count, 1)
         span = (times.max() ?? 0) - (times.min() ?? 0)
-        whole = zip(self.values, weights).reduce(0) { $0 + $1.0 * $1.0 * $1.1 }
     }
 
     /// What differences of chi-squared are divided by, as errors in files are often too small.
     func scale(_ best: Fitted) -> Double {
-        let reduced = best.chi2 / Double(max(times.count - 2 * harmonics - 1, 1))
         // Of values that have no noise at all something is left by rounding
-        return max(reduced, hasErrors ? 1 : 1e-12 * whole / Double(times.count))
+        max(best.chi2 / Double(freedom), hasErrors ? 1 : 1e-12 * whole / Double(freedom))
     }
 
     // MARK: One frequency
 
-    /// Weighted means of the harmonics and their products, from which the level is taken out.
-    private func solve(_ frequency: Double, harmonics n: Int) -> (chi2: Double, coefficients: [Double], level: Double) {
-        let size = 2 * n
-        var a = [Double](repeating: 0, count: size * size), b = [Double](repeating: 0, count: size), means = b, h = b
-        times.withUnsafeBufferPointer { times in values.withUnsafeBufferPointer { values in weights.withUnsafeBufferPointer { weights in
-            a.withUnsafeMutableBufferPointer { a in b.withUnsafeMutableBufferPointer { b in means.withUnsafeMutableBufferPointer { means in h.withUnsafeMutableBufferPointer { h in
-                for i in times.indices {
-                    Self.fill(h, frequency * times[i], n)
-                    let w = weights[i], value = values[i]
-                    for p in 0..<size {
-                        let weighted = w * h[p]
-                        means[p] += weighted
-                        b[p] += weighted * value
-                        for q in 0...p { a[p * size + q] += weighted * h[q] }
-                    }
+    private struct Band {
+        let times, values, weights: [Double], total, whole: Double
+
+        init(_ curve: LightCurve.Prepared) {
+            (times, values, weights) = (curve.times, curve.values, curve.weights)
+            total = weights.reduce(0, +)
+            whole = zip(values, weights).reduce(0) { $0 + $1.0 * $1.0 * $1.1 }
+        }
+
+        /// What is left of each point, by its error.
+        func residuals(_ frequency: Double, harmonics: Int) -> [Double] {
+            let (_, coefficients, level) = solve(frequency, harmonics: harmonics)
+            var h = [Double](repeating: 0, count: 2 * harmonics)
+            return h.withUnsafeMutableBufferPointer { h in
+                times.indices.map { i -> Double in
+                    PeriodFit.fill(h, frequency * times[i], harmonics)
+                    var rest = values[i] - level
+                    for k in h.indices { rest -= h[k] * coefficients[k] }
+                    return rest * weights[i].squareRoot()
                 }
-            } } } }
-        } } }
-        for p in 0..<size { for q in 0...p { a[p * size + q] -= means[p] * means[q] / total } }
-        // By Cholesky, without what the times cannot tell from the rest
-        var isKept = [Bool](repeating: true, count: size), explained = 0.0
-        for p in 0..<size {
-            var pivot = a[p * size + p]
-            for k in 0..<p where isKept[k] { pivot -= a[p * size + k] * a[p * size + k] }
-            guard pivot > 1e-9 * total else {
-                isKept[p] = false
-                continue
             }
-            let root = pivot.squareRoot()
-            for k in 0..<p where isKept[k] { b[p] -= a[p * size + k] * b[k] }
-            b[p] /= root
-            explained += b[p] * b[p]
-            for r in p + 1..<max(size, p + 1) {
-                for k in 0..<p where isKept[k] { a[r * size + p] -= a[r * size + k] * a[p * size + k] }
-                a[r * size + p] /= root
+        }
+
+        /// Weighted means of the harmonics and their products, from which the level is taken out.
+        func solve(_ frequency: Double, harmonics n: Int) -> (chi2: Double, coefficients: [Double], level: Double) {
+            let size = 2 * n
+            var a = [Double](repeating: 0, count: size * size), b = [Double](repeating: 0, count: size), means = b, h = b
+            times.withUnsafeBufferPointer { times in values.withUnsafeBufferPointer { values in weights.withUnsafeBufferPointer { weights in
+                a.withUnsafeMutableBufferPointer { a in b.withUnsafeMutableBufferPointer { b in means.withUnsafeMutableBufferPointer { means in h.withUnsafeMutableBufferPointer { h in
+                    for i in times.indices {
+                        PeriodFit.fill(h, frequency * times[i], n)
+                        let w = weights[i], value = values[i]
+                        for p in 0..<size {
+                            let weighted = w * h[p]
+                            means[p] += weighted
+                            b[p] += weighted * value
+                            for q in 0...p { a[p * size + q] += weighted * h[q] }
+                        }
+                    }
+                } } } }
+            } } }
+            for p in 0..<size { for q in 0...p { a[p * size + q] -= means[p] * means[q] / total } }
+            // By Cholesky, without what the times cannot tell from the rest
+            var isKept = [Bool](repeating: true, count: size), explained = 0.0
+            for p in 0..<size {
+                var pivot = a[p * size + p]
+                for k in 0..<p where isKept[k] { pivot -= a[p * size + k] * a[p * size + k] }
+                guard pivot > 1e-9 * total else {
+                    isKept[p] = false
+                    continue
+                }
+                let root = pivot.squareRoot()
+                for k in 0..<p where isKept[k] { b[p] -= a[p * size + k] * b[k] }
+                b[p] /= root
+                explained += b[p] * b[p]
+                for r in p + 1..<max(size, p + 1) {
+                    for k in 0..<p where isKept[k] { a[r * size + p] -= a[r * size + k] * a[p * size + k] }
+                    a[r * size + p] /= root
+                }
+                a[p * size + p] = root
             }
-            a[p * size + p] = root
+            var coefficients = [Double](repeating: 0, count: size)
+            for p in stride(from: size - 1, through: 0, by: -1) where isKept[p] {
+                var value = b[p]
+                for r in p + 1..<max(size, p + 1) where isKept[r] { value -= a[r * size + p] * coefficients[r] }
+                coefficients[p] = value / a[p * size + p]
+            }
+            return (max(whole - explained, 0), coefficients, -zip(coefficients, means).reduce(0) { $0 + $1.0 * $1.1 } / total)
         }
-        var coefficients = [Double](repeating: 0, count: size)
-        for p in stride(from: size - 1, through: 0, by: -1) where isKept[p] {
-            var value = b[p]
-            for r in p + 1..<max(size, p + 1) where isKept[r] { value -= a[r * size + p] * coefficients[r] }
-            coefficients[p] = value / a[p * size + p]
-        }
-        return (max(whole - explained, 0), coefficients, -zip(coefficients, means).reduce(0) { $0 + $1.0 * $1.1 } / total)
     }
 
+    private func chi2(_ frequency: Double, harmonics: Int) -> Double { bands.reduce(rest) { $0 + $1.solve(frequency, harmonics: harmonics).chi2 } }
+
     /// The cosine and the sine of each harmonic.
-    private static func fill(_ h: UnsafeMutableBufferPointer<Double>, _ cycles: Double, _ n: Int) {
+    fileprivate static func fill(_ h: UnsafeMutableBufferPointer<Double>, _ cycles: Double, _ n: Int) {
         let angle = 2 * Double.pi * (cycles - cycles.rounded(.down)), c = cos(angle), s = sin(angle)
         var (re, im) = (c, s)
         for k in 0..<n {
@@ -111,7 +141,7 @@ struct PeriodFit {
         result.withUnsafeMutableBufferPointer { result in
             // Each of them has a place of its own
             nonisolated(unsafe) let result = result
-            DispatchQueue.concurrentPerform(iterations: frequencies.count) { result[$0] = solve(frequencies[$0], harmonics: harmonics).chi2 }
+            DispatchQueue.concurrentPerform(iterations: frequencies.count) { result[$0] = chi2(frequencies[$0], harmonics: harmonics) }
         }
         return result
     }
@@ -137,27 +167,19 @@ struct PeriodFit {
             let bend = found[i - 1] - 2 * found[i] + found[i + 1]
             guard bend > 0 else { break }
             let slope: Double = found[i - 1] - found[i + 1], between: Double = grid[i] + 0.5 * step * slope / bend
-            let its = solve(between, harmonics: harmonics).chi2
+            let its = chi2(between, harmonics: harmonics)
             if its < best.chi2 { (best.frequency, best.chi2) = (between, its) }
             best.error = step * (2 / bend).squareRoot()
             break
         }
         let redness = redness(best.frequency)
-        return Fitted(frequency: best.frequency, error: best.error.map { $0 * redness }, chi2: best.chi2, redness: redness, sinusoid: 1 - solve(best.frequency, harmonics: 1).chi2 / whole)
+        return Fitted(frequency: best.frequency, error: best.error.map { $0 * redness }, chi2: best.chi2, redness: redness, sinusoid: 1 - chi2(best.frequency, harmonics: 1) / whole)
     }
 
     /// The scatter of the means of the residuals over a tenth of a cycle, to that expected of white noise (Pont, Zucker & Queloz 2006). One if there are too few points to tell.
     private func redness(_ frequency: Double) -> Double {
-        let (_, coefficients, level) = solve(frequency, harmonics: harmonics)
-        var h = [Double](repeating: 0, count: 2 * harmonics)
-        var residuals = h.withUnsafeMutableBufferPointer { h in
-            times.indices.map { i -> Double in
-                Self.fill(h, frequency * times[i], harmonics)
-                var rest = values[i] - level
-                for k in h.indices { rest -= h[k] * coefficients[k] }
-                return rest * weights[i].squareRoot()
-            }
-        }
+        let times = bands.flatMap(\.times)
+        var residuals = bands.flatMap { $0.residuals(frequency, harmonics: harmonics) }
         let mean = residuals.reduce(0, +) / Double(residuals.count)
         for i in residuals.indices { residuals[i] -= mean }
         var bins: [Int: (sum: Double, squares: Double, count: Int)] = [:]

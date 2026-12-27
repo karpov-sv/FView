@@ -10,6 +10,8 @@ final class ColumnPlotModel {
     var x: Int {
         didSet {
             guard x != oldValue else { return }
+            // Of other times
+            ownPeriod.clear()
             // Those that do not go together bring the other one with them, which then loads both
             if columns[x].isAlong(columns[y]) { load() } else { y = partner(of: x) }
         }
@@ -46,8 +48,36 @@ final class ColumnPlotModel {
     var tool = PlotTool.zoom
     @ObservationIgnored let zoom = PlotZoom()
 
+    /// The points to look for a period in. Nil unless they are plotted against the time.
+    private(set) var curve: LightCurve?
+    /// The column with the bands of the rows, by its number in the table. Nil if they are not told apart.
+    var bandColumn: Int? { didSet { if bandColumn != oldValue { load() } } }
+    let bandColumns: [FITSColumn]
+    /// Why the rows are not by their bands.
+    private(set) var bandProblem: String?
+    /// The errors of the values, by the names of the columns.
+    private var errorColumn: Int? { isAgainstTime ? columns[y].errors(in: columns).flatMap { found in columns.firstIndex { $0.index == found.index } } : nil }
+    private var isAgainstTime: Bool { columns[x].isTimeOfPoints && x != y }
+    @ObservationIgnored private let ownPeriod = PeriodModel()
+    /// Of the lists in the rows seen, each being another object.
+    @ObservationIgnored private var periods: [Int: PeriodModel] = [:]
+    var period: PeriodModel {
+        guard isOfLists else { return ownPeriod }
+        if let known = periods[shownRow] { return known }
+        let new = PeriodModel()
+        periods[shownRow] = new
+        return new
+    }
+    var isFolded: Bool { curve != nil && period.isFolded && period.period != nil }
+    var showsPeriodogram: Bool { curve != nil && period.showsPlot && period.periodogram != nil }
+    private var timeUnit: String? { FITSFile.timeUnit(columns[x], hdu.header) }
+
     /// Of the columns plotted, for all the rows of the file.
     @ObservationIgnored private var values: [Int: [Double]] = [:]
+    /// The bands of all the rows, by the column that they are from.
+    @ObservationIgnored private var rowBands: (column: Int, bands: RowBands?)?
+    /// Which rows the points of each series are.
+    private var rows: RowPlot?
     @ObservationIgnored private var generation = 0
     /// Nil once the file is closed, which may be while a column is still being read.
     private weak var table: TableModel?
@@ -60,6 +90,8 @@ final class ColumnPlotModel {
         self.reader = reader
         let columns = table.plottable
         self.columns = columns
+        bandColumns = table.columns.filter(\.mayBeBand)
+        bandColumn = FITSColumn.bandColumn(in: table.columns)?.index
         // A light curve, or the first two that are likely to be measurements
         let numbers = columns.indices.filter { !columns[$0].isList }, first: (x: Int, y: Int)
         if let curve = FITSColumn.lightCurve(in: columns) {
@@ -90,22 +122,28 @@ final class ColumnPlotModel {
     func load() {
         generation += 1
         if isOfLists { return loadLists() }
-        (bands, parts) = ([], [])
-        let asked = generation, hdu = hdu, x = x, y = y
+        parts = []
+        let asked = generation, hdu = hdu, x = x, y = y, error = errorColumn, band = isAgainstTime ? bandColumns.first { $0.index == bandColumn } : nil
         Task {
             do {
-                values = values.filter { $0.key == x || $0.key == y }
-                for i in Set([x, y]) where values[i] == nil {
+                let wanted = Set([x, y] + (error.map { [$0] } ?? []))
+                values = values.filter { wanted.contains($0.key) }
+                for i in wanted where values[i] == nil {
                     let column = columns[i]
                     let new = try await reader.read { try $0.readValues(column, of: hdu) }
                     guard asked == generation else { return }
                     values[i] = new
                 }
+                if let band, rowBands?.column != band.index {
+                    let new = try await reader.read { try $0.readRowBands(band, of: hdu) }
+                    guard asked == generation else { return }
+                    rowBands = (band.index, new)
+                }
                 problem = nil
             } catch {
                 guard asked == generation else { return }
                 problem = "The column cannot be read"
-                plot = nil
+                (plot, curve, bands) = (nil, nil, [])
                 return
             }
             arrange()
@@ -119,7 +157,7 @@ final class ColumnPlotModel {
         values = [:]
         askedRow = row
         guard let row, let table else {
-            plot = nil
+            (plot, curve) = (nil, nil)
             return
         }
         let asked = generation, hdu = hdu, x = columns[x], y = columns[y], all = table.columns, withForced = showsForced, withLimits = showsLimits
@@ -133,13 +171,14 @@ final class ColumnPlotModel {
                 (bands, parts) = (new.bands, new.parts)
                 current = new.current.map { PlotPoint(series: $0.series, index: $0.index) }
                 shownRow = row
+                curve = x.isTimeOfPoints && x.index != y.index ? new.curve(timeUnit: timeUnit, areMagnitudes: y.isMagnitude) : nil
                 typicalRange = new.plot.typicalRange
                 pointCount = zip(new.plot.series, new.parts).filter { $1.kind == .detection }.map(\.0).reduce(0) { $0 + zip($1.x, $1.y).reduce(0) { $0 + ($1.0.isFinite && $1.1.isFinite ? 1 : 0) } }
                 hasNonPositive = (new.plot.series.contains { $0.x.contains { $0 <= 0 } }, new.plot.series.contains { $0.y.contains { $0 <= 0 } })
             } catch {
                 guard asked == generation else { return }
                 problem = "Row \(row + 1): \(error.localizedDescription)"
-                plot = nil
+                (plot, curve) = (nil, nil)
                 (bands, parts) = ([], [])
             }
         }
@@ -150,18 +189,24 @@ final class ColumnPlotModel {
         if isOfLists { return load() }
         // Still being read, and to come here once it is
         guard let table, let xs = values[x], let ys = values[y] else { return }
+        // It may be another column by now, with its errors still to be read
+        let error = errorColumn, errors = error.flatMap { values[$0] }, isAgainstTime = isAgainstTime
+        guard error == nil || errors != nil else { return }
+        let wanted = isAgainstTime ? bandColumn : nil, known = wanted.flatMap { rowBands?.column == $0 ? rowBands : nil }
+        guard wanted == nil || known != nil else { return }
         generation += 1
-        let asked = generation, order = table.order, xLabel = Self.title(columns[x]), yLabel = Self.title(columns[y])
+        let asked = generation, order = table.order, xLabel = Self.title(columns[x]), yLabel = Self.title(columns[y]), ofRows = known?.bands
+        let time = isAgainstTime ? (unit: timeUnit, areMagnitudes: columns[y].isMagnitude) : nil
+        bandProblem = known != nil && ofRows == nil ? "There are more than \(RowBands.most) different values, so these are not bands" : nil
         Task {
-            let (new, range, count, nonPositive) = await Task.detached { () -> (Plot, ClosedRange<Double>?, Int, (x: Bool, y: Bool)) in
-                let x = order.map { rows in rows.map { xs[$0] } } ?? xs, y = order.map { rows in rows.map { ys[$0] } } ?? ys
-                let plot = Plot.points(x: x, y: y, xLabel: xLabel, yLabel: yLabel)
-                return (plot, plot.typicalRange, zip(x, y).reduce(0) { $0 + ($1.0.isFinite && $1.1.isFinite ? 1 : 0) },
-                        (x: x.contains { $0 <= 0 }, y: y.contains { $0 <= 0 }))
+            let (new, range, count, nonPositive) = await Task.detached { () -> (RowPlot, ClosedRange<Double>?, Int, (x: Bool, y: Bool)) in
+                let new = RowPlot(x: xs, y: ys, error: errors, bands: ofRows, order: order, xLabel: xLabel, yLabel: yLabel, time: time), all = new.plot.series
+                return (new, new.plot.typicalRange, all.reduce(0) { $0 + zip($1.x, $1.y).reduce(0) { $0 + ($1.0.isFinite && $1.1.isFinite ? 1 : 0) } },
+                        (x: all.contains { $0.x.contains { $0 <= 0 } }, y: all.contains { $0.y.contains { $0 <= 0 } }))
             }.value
             guard asked == generation else { return }
             hovered = nil
-            plot = new
+            (plot, rows, bands, curve) = (new.plot, new, new.bands, new.curve)
             typicalRange = range
             pointCount = count
             hasNonPositive = nonPositive
@@ -178,7 +223,7 @@ final class ColumnPlotModel {
 
     var data: PlotData {
         guard let plot else { return PlotData(series: [], xLabel: "", yLabel: "") }
-        var data = PlotData(series: plot.series.map { .init(x: $0.x, y: $0.y, style: .points, error: $0.error) }, xLabel: plot.xLabel, yLabel: plot.yLabel)
+        var data = PlotData(series: plot.series.map { .init(x: $0.x, y: $0.y, style: .points, error: isOfLists ? $0.error : nil) }, xLabel: plot.xLabel, yLabel: plot.yLabel)
         data.isPlane = true
         if isOfLists {
             for (i, part) in parts.enumerated() where i < data.series.count {
@@ -195,13 +240,20 @@ final class ColumnPlotModel {
                 data.xRange = (low - (high - low) * 0.02)...(high + (high - low) * 0.02)
             }
         }
+        if !isOfLists, !bands.isEmpty {
+            for (i, band) in bands.enumerated() where i < data.series.count { (data.series[i].name, data.series[i].colour) = (band, Self.colour(of: band, i)) }
+            data.legend = bands.enumerated().map { ($1.isEmpty ? "none" : $1, Self.colour(of: $1, $0)) }
+        }
         data.yRange = typicalRange
         data.isInverted = isInverted
-        data.showsDensity = !isOfLists
+        data.showsDensity = !isOfLists && bands.isEmpty
         if isOfLists, plot.pointCount < 1000 { data.pointSize = 5 }
         data.isFlippedX = isFlippedX
         data.isLogarithmicX = isLogarithmicX
-        return data
+        guard isFolded, let curve else { return data }
+        (data.isLogarithmicX, data.isFlippedX) = (false, false)
+        // Alerts have too few points for medians
+        return period.folded(data, curve, measured: isOfLists ? [] : Array(plot.series.indices))
     }
 
     /// The usual ones for the filters, those of ZTF being numbers, and any for others.
@@ -212,14 +264,29 @@ final class ColumnPlotModel {
         return own[band.count == 1 ? band.lowercased() : String(band.suffix(1)).lowercased()] ?? others[i % others.count]
     }
 
-    func select(_ point: PlotPoint) { if !isOfLists { table?.onSelect?(point.index) } }
+    /// Each point is there twice when folded.
+    private func original(_ point: PlotPoint) -> PlotPoint? {
+        guard let plot, point.series < plot.series.count, !plot.series[point.series].x.isEmpty else { return nil }
+        let count = plot.series[point.series].x.count
+        return point.index < count * (isFolded ? 2 : 1) ? PlotPoint(series: point.series, index: point.index % count) : nil
+    }
+
+    func select(_ point: PlotPoint) {
+        if !isOfLists, let point = original(point), let row = rows?.row(series: point.series, index: point.index) { table?.onSelect?(row) }
+    }
+
+    private func phase(of time: Double) -> String {
+        guard isFolded, let curve, let phase = period.phase(of: time, in: curve) else { return "" }
+        return String(format: "   phase %.4f", phase)
+    }
 
     var readout: String {
         if let problem { return problem }
         guard let plot, let table else { return "" }
+        let hovered = hovered.flatMap(original)
         if isOfLists {
             let row = "row \(shownRow + 1)   "
-            guard let hovered, hovered.series < plot.series.count, hovered.index < plot.series[hovered.series].x.count else {
+            guard let hovered else {
                 func count(_ kind: FITSFile.ListPlot.Kind) -> Int { zip(plot.series, parts).reduce(0) { $0 + ($1.1.kind == kind ? $1.0.x.count : 0) } }
                 let forced = count(.forced), limits = count(.limit)
                 return row + (plot.pointCount == 0 ? "nothing in the lists" : "\(pointCount) point\(pointCount == 1 ? "" : "s")"
@@ -228,16 +295,36 @@ final class ColumnPlotModel {
             }
             let series = plot.series[hovered.series], i = hovered.index, part = hovered.series < parts.count ? parts[hovered.series] : nil
             let error = series.error.flatMap { $0[i].isFinite ? String(format: " ± %.3g", $0[i]) : nil } ?? ""
-            return row + String(format: "%@ = %.10g   %@ %@ %.8g", columns[x].name, series.x[i], columns[y].name, part?.kind == .limit ? ">" : "=", series.y[i]) + error
+            return row + String(format: "%@ = %.10g   %@ %@ %.8g", columns[x].name, series.x[i], columns[y].name, part?.kind == .limit ? ">" : "=", series.y[i]) + error + phase(of: series.x[i])
                 + (part.map { $0.band.isEmpty ? "" : "   " + $0.band } ?? "")
                 + (part?.kind == .forced ? "   forced" : part?.kind == .limit ? "   not detected" : hovered == current ? "   this alert" : "")
         }
-        guard let i = hovered?.index, i < plot.series[0].x.count else {
+        guard let hovered, let row = rows?.row(series: hovered.series, index: hovered.index) else {
             return "\(pointCount) points" + (typicalRange == nil || isLogarithmicY ? "" : "   far values are out of the range")
                 + (isLogarithmicX && hasNonPositive.x || isLogarithmicY && hasNonPositive.y ? "   values not above zero are not shown" : "")
         }
-        return String(format: "%@ = %.8g   %@ = %.8g   row %d", columns[x].name, plot.series[0].x[i], columns[y].name, plot.series[0].y[i],
-                      table.fileRow(i) + 1)
+        let series = plot.series[hovered.series], time = series.x[hovered.index]
+        return String(format: curve == nil ? "%@ = %.8g   %@ = %.8g" : "%@ = %.10g   %@ = %.8g", columns[x].name, time, columns[y].name, series.y[hovered.index])
+            + phase(of: time) + (series.band.map { "   " + ($0.isEmpty ? "no band" : $0) } ?? "") + "   row \(table.fileRow(row) + 1)"
+    }
+}
+
+/// Which column of a table tells the bands of its rows.
+struct BandPicker: View {
+    @Bindable var model: ColumnPlotModel
+
+    var body: some View {
+        if !model.isOfLists, !model.bandColumns.isEmpty {
+            InspectorRow("Bands") {
+                Picker("Bands", selection: $model.bandColumn) {
+                    Text("None").tag(Int?.none)
+                    ForEach(model.bandColumns, id: \.index) { Text(verbatim: $0.name).tag(Int?.some($0.index)) }
+                }
+                .labelsHidden()
+            }
+            .help("The column that tells which band each row is in. The bands are searched together, each with its own level and shape")
+            if let problem = model.bandProblem { Text(problem).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+        }
     }
 }
 
@@ -246,6 +333,7 @@ struct ColumnPlotPane: View {
     @Bindable var model: ColumnPlotModel
     let isDetached: Bool
     let toggleWindow: () -> Void
+    @AppStorage("periodogramHeight") private var periodogramHeight = 200.0
 
     var body: some View {
         VStack(spacing: 0) {
@@ -262,24 +350,23 @@ struct ColumnPlotPane: View {
                 if model.hasForced { Toggle("Forced", isOn: $model.showsForced).toggleStyle(.button).help("Forced photometry, as open circles") }
                 if model.hasLimits { Toggle("Limits", isOn: $model.showsLimits).toggleStyle(.button).help("Limiting magnitudes where there was no detection, as arrows") }
                 Spacer(minLength: 0)
+                if model.curve != nil { FoldToggle(model: model.period) }
                 Toggle("Grid", isOn: $viewer.showsPlotGrid)
                 PlotWindowButton(isDetached: isDetached, action: toggleWindow)
             }
             .controlSize(.small)
             .padding(8)
-            PlotPane(data: model.data, zoom: model.zoom, isLogarithmic: model.isLogarithmicY, showsGrid: viewer.showsPlotGrid, tool: model.tool,
+            PlotPane(data: model.data, zoom: model.isFolded ? model.period.foldedZoom : model.zoom, isLogarithmic: model.isLogarithmicY, showsGrid: viewer.showsPlotGrid, tool: model.tool,
                      onClick: { model.select($0) }, onHover: { model.hovered = $0 })
             HStack {
                 ColumnReadout(model: model)
-                ForEach(Array(model.bands.enumerated()), id: \.element) { i, band in
-                    HStack(spacing: 3) {
-                        Circle().fill(Color(nsColor: ColumnPlotModel.colour(of: band, i))).frame(width: 7, height: 7)
-                        Text(verbatim: band).font(.callout)
-                    }
-                    .fixedSize()
-                }
+                BandLegend(bands: model.bands)
             }
             .padding(.trailing, 8)
+            if model.showsPeriodogram {
+                PaneDivider(height: $periodogramHeight, range: 120...600)
+                PeriodogramPane(viewer: viewer, model: model.period, unit: model.curve?.timeUnit).frame(maxHeight: periodogramHeight)
+            }
         }
         // It may have changed while the plot was out of sight
         .onChange(of: model.row, initial: true) { model.followRow() }

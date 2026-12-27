@@ -1392,6 +1392,89 @@ final class Tests: XCTestCase {
         XCTAssertLessThan(try XCTUnwrap(Periodogram(times: t, values: t.map { waves($0, 0.1) }, errors: error, periods: 0.1...0.5)).peaks[0].period, 0.5)
     }
 
+    /// Three bands with levels and shapes of their own, none of them enough by itself.
+    private func bands() -> LightCurve {
+        let (t, _, error) = variable(60, period: 0.567, span: 60), noise = variable(60, period: 1e9, span: 60).y.map { $0 - 15.1 }
+        let shapes: [(name: String, level: Double, height: Double, second: Double)] = [("g", 16, 0.25, 0.1), ("r", 15.2, 0.18, -0.05), ("i", 14.9, 0.12, 0)]
+        return LightCurve(bands: shapes.enumerated().map { n, shape in
+            let rows = t.indices.filter { $0 % 3 == n }
+            return .init(name: shape.name, times: rows.map { t[$0] }, values: rows.map { i in
+                let phase = 2 * Double.pi * (t[i] - 2_460_000) / 0.567
+                return shape.level + shape.height * sin(phase) + shape.second * cos(2 * phase) + noise[i]
+            }, errors: rows.map { error[$0] })
+        }, timeUnit: "d", areMagnitudes: true)
+    }
+
+    func testPeriodOfBands() throws {
+        let curve = bands(), best = try XCTUnwrap(Periodogram(curve, periods: 0.1...20)).peaks[0]
+        XCTAssertLessThan(abs(best.period - 0.567), 5 * (try XCTUnwrap(best.error)))
+        XCTAssertGreaterThan(best.explained, 0.9)
+        // With their levels taken for changes there is no such peak
+        let mixed = try XCTUnwrap(Periodogram(times: curve.times, values: curve.bands.flatMap(\.values), errors: curve.bands.flatMap { $0.errors! }, periods: 0.1...20)).peaks[0]
+        XCTAssertLessThan(mixed.power, 0.5)
+        // The levels do not matter, nor the scale of fluxes, nor where the errors are missing
+        func changed(_ areMagnitudes: Bool, _ change: (Int, Double) -> Double, errors: Bool = true) -> LightCurve {
+            LightCurve(bands: curve.bands.enumerated().map { n, band in
+                .init(name: band.name, times: band.times, values: band.values.map { change(n, $0) }, errors: errors || n > 0 ? band.errors : nil)
+            }, timeUnit: "d", areMagnitudes: areMagnitudes)
+        }
+        XCTAssertEqual(try XCTUnwrap(Periodogram(changed(true, { Double($0) * 100 + $1 }), periods: 0.1...20)).peaks[0].period, best.period, accuracy: 1e-8)
+        XCTAssertEqual(try XCTUnwrap(Periodogram(changed(true, { $1 }, errors: false), periods: 0.1...20)).peaks[0].period, 0.567, accuracy: 0.001)
+        let fluxes = LightCurve(bands: curve.bands.enumerated().map { n, band in
+            .init(name: band.name, times: band.times, values: band.values.map { pow(10, 0.4 * (25 - $0)) * pow(100, Double(n)) }, errors: nil)
+        }, timeUnit: "d", areMagnitudes: false)
+        XCTAssertEqual(try XCTUnwrap(Periodogram(fluxes, periods: 0.1...20)).peaks[0].period, 0.567, accuracy: 0.001)
+        // A band of a few points more changes nothing much, and all of them may be such
+        let more = LightCurve(bands: curve.bands + [.init(name: "z", times: [2_460_001, 2_460_002.1, 2_460_005.3], values: [14, 14.1, 13.9], errors: [0.02, 0.02, 0.02]), .init(name: "y", times: [2_460_003], values: [9], errors: [0.01])], timeUnit: "d", areMagnitudes: true)
+        XCTAssertEqual(try XCTUnwrap(Periodogram(more, periods: 0.1...20)).peaks[0].period, 0.567, accuracy: 0.001)
+        let short = LightCurve(bands: curve.bands.map { .init(name: $0.name, times: Array($0.times.prefix(6)), values: Array($0.values.prefix(6)), errors: nil) }, timeUnit: "d", areMagnitudes: true)
+        XCTAssertNotNil(Periodogram(short, periods: 0.3...20))
+        XCTAssertNil(Periodogram(LightCurve(bands: curve.bands.map { .init(name: $0.name, times: $0.times, values: $0.times.map { _ in 0.1 }, errors: nil) }, timeUnit: "d", areMagnitudes: false), periods: 0.1...20))
+        XCTAssertNil(Periodogram(LightCurve(bands: [], timeUnit: nil, areMagnitudes: false), periods: 0.1...20))
+        XCTAssertEqual(curve.fingerprint, bands().fingerprint)
+        XCTAssertNotEqual(curve.fingerprint, more.fingerprint)
+    }
+
+    func testRowBands() throws {
+        let names = ["zr", "zg", "", "zr", "zi", "zg"], bands = try XCTUnwrap(RowBands(names))
+        XCTAssertEqual(bands.names, ["zg", "zr", "zi", ""])
+        XCTAssertNil(RowBands((0..<20).map { "\($0)" }))
+        let x = [1.0, 2, 3, 4, 5, 6], y = x.map { $0 * 10 }
+        let many = Array(repeating: 1.0, count: RowPlot.mostApart + 1), crowded = RowPlot(x: many, y: many, error: nil, bands: RowBands(many.indices.lazy.map { "\($0 % 2)" }), order: nil, xLabel: "", yLabel: "", time: (unit: nil, areMagnitudes: false))
+        XCTAssertEqual([crowded.plot.series.count, crowded.bands.count, crowded.curve?.bands.count], [1, 0, 2])
+        let new = RowPlot(x: x, y: y, error: y, bands: bands, order: [5, 3, 1, 0], xLabel: "", yLabel: "", time: (unit: "d", areMagnitudes: true))
+        XCTAssertEqual(new.bands, ["zg", "zr"])
+        XCTAssertEqual(new.plot.series.map(\.x), [[6, 2], [4, 1]])
+        XCTAssertEqual([new.row(series: 0, index: 1), new.row(series: 1, index: 0), new.row(series: 1, index: 5)], [2, 1, nil])
+        XCTAssertEqual(try XCTUnwrap(new.curve).bands.map(\.errors), [[60, 20], [40, 10]])
+        // All of one band, or without them
+        XCTAssertEqual(RowPlot(x: x, y: y, error: nil, bands: bands, order: [1, 5], xLabel: "", yLabel: "", time: nil).bands, [])
+        XCTAssertEqual(RowPlot(x: x, y: y, error: nil, bands: nil, order: [3], xLabel: "", yLabel: "", time: nil).row(series: 0, index: 0), 0)
+    }
+
+    func testBandsOfTables() throws {
+        var text = "hjd,mag,magerr,filtercode,exptime,n_bands\n"
+        for i in 0..<30 { text += "\(2460000 + Double(i) * 0.7),\(15 + Double(i % 3)),0.0\(i % 5 + 1),\(["zg", "zr", "zi"][i % 3]),30.0,3\n" }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("bands-\(UUID().uuidString).csv")
+        try Data(text.utf8).write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let file = try FITSFile(url: url), hdu = try XCTUnwrap(file.hdus.first { if case .table = $0.content { return true } else { return false } })
+        guard case .table(_, let columns) = hdu.content else { return XCTFail("No table") }
+        XCTAssertEqual(columns.map(\.isTimeOfPoints), [true, false, false, false, false, false])
+        XCTAssertEqual(columns[1].errors(in: columns)?.name, "magerr")
+        let column = try XCTUnwrap(FITSColumn.bandColumn(in: columns))
+        XCTAssertEqual(column.name, "filtercode")
+        XCTAssertEqual(try file.readRowBands(column, of: hdu)?.names, ["zg", "zr", "zi"])
+        XCTAssertEqual(try file.readRowBands(columns[5], of: hdu)?.names, ["3"])
+        // It is a light curve by itself, in three bands
+        let plot = try XCTUnwrap(file.plot(for: hdu))
+        XCTAssertEqual(plot.series.map(\.band), ["zg", "zr", "zi"])
+        XCTAssertEqual(plot.series.map { Set($0.y) }, [[15], [16], [17]])
+        let curve = try XCTUnwrap(LightCurve([(name: "", plot: plot)]))
+        XCTAssertEqual(curve.bands.map(\.name), ["zg", "zr", "zi"])
+        XCTAssertEqual(curve.bands.map(\.times.count), [10, 10, 10])
+    }
+
     func testAliases() throws {
         let (t, y, error) = variable(300, period: 0.567, span: 60)
         let found = try XCTUnwrap(Periodogram(times: t, values: y, errors: error, periods: 0.1...20)), own = 1 / 0.567

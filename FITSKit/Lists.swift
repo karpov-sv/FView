@@ -20,6 +20,8 @@ extension FITSColumn {
     public var isMagnitude: Bool { unit?.lowercased().hasPrefix("mag") == true || has("mag") && !has("image", "flux") }
     private var isError: Bool { has("err", "sig", "unc") }
     private var isTime: Bool { has("jd", "time", "tai") && !isError }
+    /// Whether these are the times of the points, and not of how long something took.
+    public var isTimeOfPoints: Bool { isNumeric && (isTime && !has("exp", "dead", "live", "timedel", "zero") || ["t", "date", "epoch"].contains(ownName) && isReal) }
     private var isBrightness: Bool { (has("flux") || isMagnitude) && !isError && !has("lim", "ratio", "zp", "flag") }
 
     // MARK: Light curves in the cells
@@ -41,13 +43,15 @@ extension FITSColumn {
 
     /// The errors of the values in this column: csigflux of cflux, sigmapsf of magpsf, psfFluxErr of psfFlux.
     public func errors(in columns: [FITSColumn]) -> FITSColumn? {
-        guard isList, !isError else { return nil }
+        guard isNumeric, !isError else { return nil }
         let own = ownName.replacing("_", with: ""), short = own.replacing("mag", with: "")
         func has(_ name: String, _ column: FITSColumn) -> Bool {
             let other = column.ownName.replacing("_", with: "")
             return ["uncertainty", "error", "err", "sigma", "sig", "unc"].contains { other.contains($0) && other.replacing($0, with: "") == name }
         }
-        let others = columns.filter { $0.isList && $0.isError && isAlong($0) }
+        // Such as e_mag of VizieR and dm of ATLAS
+        if !isList, let found = columns.first(where: { $0.isNumber && ["e", "d"].contains($0.ownName.prefix(1)) && $0.ownName.dropFirst().replacing("_", with: "") == own }) { return found }
+        let others = columns.filter { $0.isNumeric && $0.isError && isAlong($0) }
         return others.first { has(own, $0) } ?? (short.isEmpty || short == own ? nil : others.first { has(short, $0) })
     }
 
@@ -109,8 +113,6 @@ extension FITSColumn {
 extension FITSFile {
     private static let longestList = 1_000_000
     private static let largestFile = 100_000_000
-    /// More of them are something else.
-    private static let mostBands = 12
 
     func readList(_ column: FITSColumn, of hdu: FITSHDU, row: Int) throws -> [Double] {
         try readColumn(column, of: hdu, row: row, count: min(cellLength(column, of: hdu, row: row), Self.longestList))
@@ -214,9 +216,8 @@ extension FITSFile {
             points += try readForced(of: hdu, row: row, forced, columns: columns).filter { $0.kind == .forced || withLimits && !known.contains($0.x) }
         }
 
-        func place(_ band: String) -> Int { band.lowercased().last.flatMap { Array("ugrizy").firstIndex(of: $0) } ?? 6 }
-        var bands = Array(Set(points.map(\.band))).sorted { (place($0), $0) < (place($1), $1) }
-        let isByBand = bands.count <= Self.mostBands
+        var bands = RowBands.sorted(Set(points.map(\.band)))
+        let isByBand = bands.count <= RowBands.most
         if !isByBand { bands = [""] }
         func title(_ column: FITSColumn) -> String { column.name + (column.unit.map { ", \($0)" } ?? "") }
         var result = ListPlot(plot: .points(x: [], y: [], xLabel: title(x), yLabel: title(y)), parts: [], bands: bands.filter { !$0.isEmpty })

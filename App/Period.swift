@@ -36,42 +36,41 @@ final class PeriodModel {
     @ObservationIgnored private var curve: (periods: [Double], power: [Double])?
     /// What is expected of a period alone, as in `curve`.
     @ObservationIgnored private var expected: (period: Double, power: [Double])?
-    @ObservationIgnored private var usual: (range: ClosedRange<Double>?, epoch: Double?)?
+    /// Of the light curve with this fingerprint.
+    @ObservationIgnored private var usual: (range: ClosedRange<Double>?, epoch: Double?, of: Int)?
+    /// The one that the periodogram is of.
+    private var searched: Int?
 
     private static func curve(of periodogram: Periodogram) -> (periods: [Double], power: [Double]) {
         (periodogram.power.indices.reversed().map { 1 / periodogram.frequency($0) }, periodogram.power.reversed())
     }
 
-    private func known(_ plot: Plot) -> (range: ClosedRange<Double>?, epoch: Double?) {
-        if let usual { return usual }
-        let times = plot.series.filter { !$0.isFlagged }.flatMap(\.x)
-        let new = (Periodogram.usualRange(times: times, isDays: plot.timeUnit == "d"), times.lazy.filter(\.isFinite).min())
+    private func known(_ curve: LightCurve) -> (range: ClosedRange<Double>?, epoch: Double?, of: Int) {
+        if let usual, usual.of == curve.fingerprint { return usual }
+        let times = curve.times
+        let new = (Periodogram.usualRange(times: times, isDays: curve.timeUnit == "d"), times.lazy.filter(\.isFinite).min(), curve.fingerprint)
         usual = new
         return new
     }
 
-    func usualRange(of plot: Plot) -> ClosedRange<Double>? { known(plot).range }
-    func usualEpoch(of plot: Plot) -> Double { known(plot).epoch ?? 0 }
+    func usualRange(of curve: LightCurve) -> ClosedRange<Double>? { known(curve).range }
+    func usualEpoch(of curve: LightCurve) -> Double { known(curve).epoch ?? 0 }
+    /// Whether the periodogram is of other points, as when there is another filter or band.
+    func isOutdated(for curve: LightCurve) -> Bool { periodogram != nil && searched != curve.fingerprint }
 
-    func find(in plot: Plot) {
+    func find(in curve: LightCurve) {
         cancel()
         problem = nil
-        let usual = usualRange(of: plot), least = least ?? usual?.lowerBound ?? 0, longest = longest ?? usual?.upperBound ?? 0
+        let usual = usualRange(of: curve), least = least ?? usual?.lowerBound ?? 0, longest = longest ?? usual?.upperBound ?? 0
         guard least > 0, longest > least else {
             problem = usual == nil && (self.least == nil || self.longest == nil) ? "There are too few points" : "The shortest period has to be above zero, and less than the longest one"
             return
         }
-        var times: [Double] = [], values: [Double] = [], errors: [Double] = []
-        for series in plot.series where !series.isFlagged {
-            times += series.x
-            values += series.y
-            errors += series.error ?? [Double](repeating: .nan, count: series.x.count)
-        }
         isWorking = true
         asked += 1
         let number = asked, harmonics = harmonics
-        let worker = Task.detached(priority: .userInitiated) { [times, values, errors] in
-            Periodogram(times: times, values: values, errors: errors, periods: least...longest, harmonics: harmonics)
+        let worker = Task.detached(priority: .userInitiated) {
+            Periodogram(curve, periods: least...longest, harmonics: harmonics)
         }
         self.worker = worker
         Task {
@@ -85,6 +84,7 @@ final class PeriodModel {
             hovered = nil
             (zoom.x, zoom.y) = (nil, nil)
             periodogram = new
+            searched = curve.fingerprint
             showsPlot = true
             choose(new.peaks.first?.period)
         }
@@ -119,6 +119,30 @@ final class PeriodModel {
     func clear() {
         cancel()
         (periodogram, period, epoch, problem, hovered, isFolded) = (nil, nil, nil, nil, nil, false)
+    }
+
+    func phase(of time: Double, in curve: LightCurve) -> Double? { period.map { Periodogram.phases([time], period: $0, epoch: epoch ?? usualEpoch(of: curve))[0] } }
+
+    /// What is plotted against the phase, twice for the shape to be seen wherever it begins, with the medians of the series that are of the light curve.
+    func folded(_ data: PlotData, _ curve: LightCurve, measured: [Int]) -> PlotData {
+        guard let period else { return data }
+        var data = data
+        let epoch = epoch ?? usualEpoch(of: curve)
+        for i in data.series.indices {
+            var series = data.series[i]
+            let phases = Periodogram.phases(series.x, period: period, epoch: epoch)
+            if measured.contains(i) {
+                let medians = Periodogram.medians(phases: phases, values: series.y)
+                data.series.append(.init(x: medians.phases + medians.phases.map { $0 + 1 }, y: medians.values + medians.values, style: .points,
+                                         error: medians.errors + medians.errors, pointSize: 5, colour: .labelColor, isReadable: false))
+            }
+            series.x = phases + phases.map { $0 + 1 }
+            series.y += series.y
+            series.error = series.error.map { $0 + $0 }
+            data.series[i] = series
+        }
+        (data.xRange, data.xLabel) = (-0.02...2.02, "Phase, with a period of " + Self.text(period) + (curve.timeUnit.map { " " + $0 } ?? ""))
+        return data
     }
 
     /// The periodogram, against the period.
@@ -161,28 +185,29 @@ final class PeriodModel {
 extension SpectrumModel {
     var period: PeriodModel { options.period }
     var isFolded: Bool { plot.isLightCurve && period.isFolded && period.period != nil }
-    private var epoch: Double { period.epoch ?? period.usualEpoch(of: plot) }
+}
 
-    func phase(of time: Double) -> Double? { period.period.map { Periodogram.phases([time], period: $0, epoch: epoch)[0] } }
+/// The names of the bands in their colours.
+struct BandLegend: View {
+    let bands: [String]
 
-    /// What is plotted against the phase, twice for the shape to be seen wherever it begins, with the medians.
-    func folded(_ data: PlotData) -> PlotData {
-        guard let period = period.period else { return data }
-        var data = data
-        let own = data.series.prefix(plot.series.count).filter { !$0.isFlagged }
-        for i in data.series.indices {
-            var series = data.series[i]
-            let phases = Periodogram.phases(series.x, period: period, epoch: epoch)
-            series.x = phases + phases.map { $0 + 1 }
-            series.y += series.y
-            series.error = series.error.map { $0 + $0 }
-            data.series[i] = series
+    var body: some View {
+        ForEach(Array(bands.enumerated()), id: \.element) { i, band in
+            HStack(spacing: 3) {
+                Circle().fill(Color(nsColor: ColumnPlotModel.colour(of: band, i))).frame(width: 7, height: 7)
+                Text(verbatim: band.isEmpty ? "none" : band).font(.callout)
+            }
+            .fixedSize()
         }
-        let medians = Periodogram.medians(phases: Periodogram.phases(own.flatMap(\.x), period: period, epoch: epoch), values: own.flatMap(\.y))
-        data.series.append(.init(x: medians.phases + medians.phases.map { $0 + 1 }, y: medians.values + medians.values, style: .points,
-                                 error: medians.errors + medians.errors, pointSize: 5, colour: .labelColor, isReadable: false))
-        (data.xRange, data.xLabel) = (-0.02...2.02, "Phase, with a period of " + PeriodModel.text(period) + (plot.timeUnit.map { " " + $0 } ?? ""))
-        return data
+    }
+}
+
+struct FoldToggle: View {
+    @Bindable var model: PeriodModel
+
+    var body: some View {
+        Toggle("Fold", isOn: $model.isFolded).disabled(model.period == nil)
+            .help(model.period == nil ? "Find the period in the inspector first, or type it there" : "Plot the light curve against the phase, two cycles of it, with the medians")
     }
 }
 
@@ -225,17 +250,21 @@ private struct PeriodogramReadout: View {
 }
 
 /// Of a light curve, in the inspector.
-struct PeriodView: View {
-    let plot: Plot
+struct PeriodView<Bands: View>: View {
+    let curve: LightCurve
     @Bindable var model: PeriodModel
+    /// To choose them, if that is possible.
+    @ViewBuilder let bands: Bands
     @AppStorage("showsPeriod") private var isExpanded = true
 
     var body: some View {
         DisclosureGroup(isExpanded: $isExpanded) {
             VStack(alignment: .leading, spacing: 6) {
+                bands
                 search
                 if let problem = model.problem { warning(problem) }
                 if let periodogram = model.periodogram { found(periodogram) }
+                if model.isOutdated(for: curve) { warning("The points have changed since. Find it again for these") }
                 Divider()
                 chosen
             }
@@ -258,8 +287,8 @@ struct PeriodView: View {
 
     @ViewBuilder
     private var search: some View {
-        let usual = model.usualRange(of: plot)
-        InspectorRow(PeriodModel.label("From", plot.timeUnit)) {
+        let usual = model.usualRange(of: curve)
+        InspectorRow(PeriodModel.label("From", curve.timeUnit)) {
             field("Shortest", $model.least, usual: usual?.lowerBound)
             Text("to")
             field("Longest", $model.longest, usual: usual?.upperBound)
@@ -271,7 +300,7 @@ struct PeriodView: View {
         }
         .help("One is a sinusoid. More of them are for other shapes, as the sawtooth of a pulsating star or the two waves of a close binary")
         HStack {
-            Button("Find") { model.find(in: plot) }.disabled(model.isWorking).help("Computes the periodogram (Lomb-Scargle), and takes its highest peak")
+            Button("Find") { model.find(in: curve) }.disabled(model.isWorking).help("Computes the periodogram (Lomb-Scargle), and takes the best of its peaks" + (curve.bands.count > 1 ? ". The \(curve.bands.count) bands are taken together, each about its own level and with a shape of its own" : ""))
             if model.isWorking {
                 ProgressView().controlSize(.small)
                 Button("Cancel") { model.cancel() }
@@ -290,7 +319,7 @@ struct PeriodView: View {
                 Button { model.choose(peak.period) } label: {
                     HStack(spacing: 6) {
                         Text(verbatim: PeriodModel.text(peak.period))
-                        if let relation = model.relation(peak, unit: plot.timeUnit) {
+                        if let relation = model.relation(peak, unit: curve.timeUnit) {
                             Text(verbatim: relation).foregroundStyle(.secondary).help("What it is to the period chosen, P: its harmonic or multiple, or an alias of these, which differs by this many cycles per day or per year")
                         }
                         Spacer(minLength: 0)
@@ -318,7 +347,7 @@ struct PeriodView: View {
 
     @ViewBuilder
     private var chosen: some View {
-        InspectorRow(PeriodModel.label("Period", plot.timeUnit)) {
+        InspectorRow(PeriodModel.label("Period", curve.timeUnit)) {
             field("Period", Binding(get: { model.period }, set: { new in
                 // Written with fewer digits than there are, when nothing was typed
                 if let new, let old = model.period, abs(new / old - 1) < 1e-9 { return }
@@ -336,7 +365,7 @@ struct PeriodView: View {
             }
             .inspectorValues()
         }
-        InspectorRow("Phase 0 at") { field("Phase 0 at", $model.epoch, usual: model.usualEpoch(of: plot), digits: 10) }.help("The time when the phase is 0. If left empty, it is that of the first point")
+        InspectorRow("Phase 0 at") { field("Phase 0 at", $model.epoch, usual: model.usualEpoch(of: curve), digits: 10) }.help("The time when the phase is 0. If left empty, it is that of the first point")
         Toggle("Fold", isOn: $model.isFolded).disabled(model.period == nil).help("Plot the light curve against the phase, two cycles of it, with the medians")
     }
 }

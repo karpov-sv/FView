@@ -67,20 +67,21 @@ public struct Periodogram: Sendable {
     ///   - harmonics: How many of them to fit at each frequency.
     /// - Returns: Nil if there are too few points, they are all the same, or the task was cancelled.
     public init?(times: [Double], values: [Double], errors: [Double]?, periods: ClosedRange<Double>, harmonics: Int = 1) {
+        self.init(LightCurve(bands: [.init(name: "", times: times, values: values, errors: errors)], timeUnit: nil, areMagnitudes: false), periods: periods, harmonics: harmonics)
+    }
+
+    /// Of all the bands together, each about its own level. The peaks are then fitted with a shape of its own for each.
+    public init?(_ curve: LightCurve, periods: ClosedRange<Double>, harmonics: Int = 1) {
         guard periods.lowerBound > 0, periods.lowerBound < periods.upperBound, (1...Self.maxHarmonics).contains(harmonics) else { return nil }
-        var kept = times.indices.filter { times[$0].isFinite && values[$0].isFinite }, weights = [Double](repeating: 1, count: kept.count), hasErrors = false
-        if let errors {
-            let known = kept.filter { errors[$0].isFinite && errors[$0] > 0 }
-            if known.count * 2 > kept.count { (kept, weights, hasErrors) = (known, known.map { 1 / (errors[$0] * errors[$0]) }, true) }
-        }
-        guard kept.count >= max(Self.leastPoints, 2 * harmonics + 2) else { return nil }
-        let total = weights.reduce(0, +), given = weights
-        for i in weights.indices { weights[i] /= total }
-        let start = kept.lazy.map { times[$0] }.min()!, t = kept.map { times[$0] - start }, span = t.max()!
-        let mean = zip(kept, weights).reduce(0) { $0 + values[$1.0] * $1.1 }, y = kept.map { values[$0] - mean }
+        var (bands, hasErrors) = curve.prepared()
+        let start = bands.lazy.flatMap(\.times).min() ?? 0
+        for i in bands.indices { bands[i].times = bands[i].times.map { $0 - start } }
+        let t = bands.flatMap(\.times), y = bands.flatMap(\.values), given = bands.flatMap(\.weights), total = given.reduce(0, +), weights = given.map { $0 / total }
+        guard t.count >= max(Self.leastPoints, 2 * harmonics + 2), let span = t.max() else { return nil }
         let variance = zip(y, weights).reduce(0) { $0 + $1.0 * $1.0 * $1.1 }
         // Rounding makes some of it even if they are all the same
-        guard span > 0, variance > 1e-20 * mean * mean else { return nil }
+        let level = bands.map { abs($0.level) }.max()!
+        guard span > 0, variance > 1e-20 * level * level else { return nil }
 
         let low = 1 / periods.upperBound, high = 1 / periods.lowerBound, wanted = (Self.samplesPerPeak * span * (high - low)).rounded(.up)
         let limit = Self.maxFrequencies(harmonics), count = Int(min(max(wanted, 100), Double(limit)))
@@ -107,7 +108,7 @@ public struct Periodogram: Sendable {
         // A sinusoid alone, for the peaks that come only of the other harmonics to be told apart
         let single = harmonics == 1 ? [] : Self.highest(Self.solve(ofWeights, ofValues, count: count, harmonics: 1)).prefix(3)
         let (first, step) = (first, step), deviation = Self.deviation(t, weights)
-        let fit = PeriodFit(times: t, values: y, weights: given, hasErrors: hasErrors, harmonics: max(harmonics, Self.leastFitted))
+        let fit = PeriodFit(bands, hasErrors: hasErrors, harmonics: max(harmonics, Self.leastFitted))
         guard let ranked = fit.rank(highest.map { first + step * Double($0) }, others: single.map { first + step * Double($0) }, within: low...high), let best = ranked.first?.fit else { return nil }
         let scale = fit.scale(best)
         peaks = ranked.map { peak, its in
@@ -115,7 +116,7 @@ public struct Periodogram: Sendable {
             let height = power[peak.map { highest[$0] } ?? (max(i - 2, 0)...min(i + 2, power.count - 1)).max { power[$0] < power[$1] }!]
             return Peak(period: 1 / its.frequency, error: its.error.map { $0 * scale.squareRoot() / (its.frequency * its.frequency) }, explained: 1 - its.chi2 / fit.whole,
                         isAmbiguous: its.frequency != best.frequency && its.sinusoid > best.sinusoid / 2 && (its.chi2 - best.chi2) / scale < PeriodFit.ambiguous, power: height,
-                        falseAlarm: harmonics == 1 ? Self.falseAlarm(height, points: t.count, highest: high, deviation: deviation) : nil)
+                        falseAlarm: harmonics == 1 ? Self.falseAlarm(height, points: t.count - bands.count + 1, highest: high, deviation: deviation) : nil)
         }
     }
 

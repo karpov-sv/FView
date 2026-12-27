@@ -272,6 +272,7 @@ struct TablePane: View {
     @State private var filter: String
     @AppStorage("showsCutouts") private var showsCutouts = true
     @AppStorage("tablePlotHeight") private var plotHeight = 300.0
+    @AppStorage("periodogramHeight") private var periodogramHeight = 200.0
     @AppStorage("cutoutsHeight") private var cutoutsHeight = 240.0
 
     init(viewer: ViewerModel, model: TableModel) {
@@ -333,7 +334,7 @@ struct TablePane: View {
                         PaneDivider(height: $plotHeight, range: 160...1000)
                         ColumnPlotPane(viewer: viewer, model: plot, isDetached: false) { viewer.togglePlotWindow(of: model) }
                             // Less only if there is no place for it
-                            .frame(minHeight: 160, maxHeight: plotHeight).layoutPriority(1)
+                            .frame(minHeight: 160, maxHeight: plotHeight + (plot.showsPeriodogram ? periodogramHeight : 0)).layoutPriority(1)
                     }
                 }
             } else {
