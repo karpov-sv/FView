@@ -292,4 +292,64 @@ extension FITSFile {
         let box = PixelBox(x: left, y: bottom, width: right - left, height: top - bottom, values: pixels)
         return RadialProfile(box, around: point, radius: radius, reach: reach)
     }
+
+    /// The light in a circle, as that of the objects detected: of the pixels before smoothing, without the background around.
+    ///
+    /// - Parameters:
+    ///   - gain: Electrons per unit, for the noise of the light itself. Nil or zero if not known.
+    public func readAperture(_ hdu: FITSHDU, plane: Int, around center: CGPoint, radius: Double, gain: Double?, corrected correction: ImageCorrection? = nil) throws -> AperturePhotometry? {
+        guard case .image(let axes, _) = hdu.content, axes.count >= 2 else { throw FITSError("Not an image") }
+        let half = AperturePhotometry.outer * radius + 2, x = Double(center.x), y = Double(center.y)
+        let left = max(0, Int(x - half)), right = min(axes[0], Int(x + half) + 1), bottom = max(0, Int(y - half)), top = min(axes[1], Int(y + half) + 1)
+        guard left < right, bottom < top else { return nil }
+        var plain = correction
+        plain?.smoothing = .none
+        var pixels = [Double](repeating: .nan, count: (right - left) * (top - bottom))
+        try select(hdu)
+        try readRectangle(axes, plane: plane, x: left, y: bottom, width: right - left, height: top - bottom, into: &pixels, corrected: plain)
+        return AperturePhotometry(PixelBox(x: left, y: bottom, width: right - left, height: top - bottom, values: pixels), around: center, radius: radius, gain: gain)
+    }
+}
+
+/// The light in a circle.
+public struct AperturePhotometry: Sendable, Equatable {
+    /// Without the background, which is that of a pixel.
+    public let flux, error, background: Double
+    /// The ring for the background, in radii of the circle.
+    static let inner = 2.5, outer = 4.0
+    /// Parts of the side of a pixel to be in the circle or out of it.
+    private static let parts = 10
+
+    /// Nil if some of the pixels are missing.
+    init?(_ box: PixelBox, around center: CGPoint, radius: Double, gain: Double?) {
+        let x = Double(center.x), y = Double(center.y)
+        var ring: [Double] = []
+        box.forEach(within: Self.outer * radius, of: center) { _, distance, value in if distance >= Self.inner * radius, value.isFinite { ring.append(value) } }
+        guard ring.count >= 10 else { return nil }
+        // Without the neighbours
+        var middle = median(ring), scatter = 1.4826 * median(ring.map { abs($0 - middle) })
+        for _ in 0..<3 where scatter > 0 {
+            ring = ring.filter { abs($0 - middle) < 3 * scatter }
+            middle = median(ring)
+            scatter = 1.4826 * median(ring.map { abs($0 - middle) })
+        }
+        var sum = 0.0, area = 0.0
+        for row in Int((y - radius).rounded(.down))...Int((y + radius).rounded(.down)) {
+            for column in Int((x - radius).rounded(.down))...Int((x + radius).rounded(.down)) {
+                var inside = 0
+                for i in 0..<Self.parts * Self.parts {
+                    let dx = Double(column) + (Double(i % Self.parts) + 0.5) / Double(Self.parts) - x, dy = Double(row) + (Double(i / Self.parts) + 0.5) / Double(Self.parts) - y
+                    if dx * dx + dy * dy <= radius * radius { inside += 1 }
+                }
+                guard inside > 0 else { continue }
+                guard column >= box.x, row >= box.y, column < box.x + box.width, row < box.y + box.height, box[column, row].isFinite else { return nil }
+                let part = Double(inside) / Double(Self.parts * Self.parts)
+                sum += part * box[column, row]
+                area += part
+            }
+        }
+        let light = sum - area * middle, own = gain.map { $0 > 0 ? max(light, 0) / $0 : 0 } ?? 0
+        (flux, background) = (light, middle)
+        error = (area * scatter * scatter + own + pow(area * scatter, 2) / Double(ring.count)).squareRoot()
+    }
 }

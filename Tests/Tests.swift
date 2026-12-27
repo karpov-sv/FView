@@ -2465,6 +2465,18 @@ final class Tests: XCTestCase {
         let wrong = try Calibration(found, by: .init(ra: ra, dec: dec, magnitudes: (0..<count).map { magnitudes[($0 * 71 + 13) % count] }), scale: 1 / 3600)
         XCTAssert(wrong.notes.contains { $0.contains("do not follow") })
 
+        // The zero point grows to the right, and the stars of the catalogue are where the objects are
+        let map = result.map(of: .zeroPoint, width: 2000, height: 2000), fitted = result.map(of: .model, width: 2000, height: 2000)
+        XCTAssertEqual(map.values.count, map.columns * map.rows)
+        XCTAssertEqual(map.values[map.columns - 1] - map.values[0], 0.1 * 2 * (1 - 1 / Double(map.columns)), accuracy: 0.02)
+        XCTAssertEqual(try XCTUnwrap(fitted.values.first), 24.9, accuracy: 0.005)
+        XCTAssertEqual(try XCTUnwrap(result.map(of: .separation, width: 2000, height: 2000).values.filter(\.isFinite).max()), 0, accuracy: 1e-6)
+
+        // All of them, with the zero point of the place
+        let objects = try found.table(name: "calibrated", calibration: result), its = try XCTUnwrap(objects.hdus.last)
+        guard case .table(_, let names) = its.content, let calibrated = names.first(where: { $0.name == "MAG_CAL" }) else { return XCTFail() }
+        XCTAssertEqual(try objects.readValues(calibrated, of: its)[0], magnitudes[0] - 0.15 * colours[0], accuracy: 0.02)
+
         let table = try result.table(name: "calibration"), hdu = try XCTUnwrap(table.hdus.last)
         guard case .table(let rows, let columns) = hdu.content else { return XCTFail() }
         XCTAssertEqual(rows, count)
@@ -2472,6 +2484,42 @@ final class Tests: XCTestCase {
         XCTAssertEqual(try table.readValues(state, of: hdu).filter { $0 == 1 }.count, 20)
         // The usual names are known, and not those of other bands
         XCTAssertNil(PhotometricCatalogue.columns(for: .r, in: columns).magnitude)
+    }
+
+    func testAperturePhotometry() throws {
+        let sigma = 1.5, peak = 10000 / (2 * Double.pi * sigma * sigma)
+        var seed: UInt64 = 1
+        let url = try write("aperture") { fptr, status in
+            var pixels = [Double](repeating: 0, count: 100 * 100)
+            for i in pixels.indices {
+                // The noise has the deviation of 1, and is the same each time; the star has the flux of 10000, and there is another one in the ring
+                let x = Double(i % 100) + 0.5, y = Double(i / 100) + 0.5
+                pixels[i] = 100
+                for _ in 0..<12 {
+                    seed = seed &* 6364136223846793005 &+ 1442695040888963407
+                    pixels[i] += Double(seed >> 40) / Double(1 << 24) - 0.5
+                }
+                for (sx, sy) in [(50.3, 49.8), (68.0, 50.0)] {
+                    let square = pow(x - sx, 2) + pow(y - sy, 2)
+                    pixels[i] += peak * exp(-square / (2 * sigma * sigma))
+                }
+            }
+            image(fptr, [100, 100], pixels, [], &status)
+        }
+        let file = try FITSFile(url: url)
+        func measure(_ x: Double, _ y: Double, gain: Double? = nil) throws -> AperturePhotometry? {
+            try file.readAperture(file.hdus[0], plane: 0, around: CGPoint(x: x, y: y), radius: 5, gain: gain)
+        }
+        let found = try XCTUnwrap(try measure(50.3, 49.8))
+        XCTAssertEqual(found.flux, 10000 * (1 - exp(-25 / (2 * sigma * sigma))), accuracy: 30)
+        XCTAssertEqual(found.error, (25 * Double.pi).squareRoot(), accuracy: 1.5)
+        XCTAssertEqual(try XCTUnwrap(try measure(50.3, 49.8, gain: 2)).error, (pow(found.error, 2) + found.flux / 2).squareRoot(), accuracy: 0.01)
+        // As the objects are measured
+        var detection = Detection()
+        (detection.radius, detection.isRadiusInWidths) = (5, false)
+        let objects = try file.detectionArea(of: file.hdus[0], plane: 0, corrected: nil, cell: 64).detect(detection)
+        XCTAssertEqual(try XCTUnwrap(objects.objects.first { abs($0.x - 50.8) < 0.1 }).circle.flux, found.flux, accuracy: 60)
+        XCTAssertNil(try measure(3, 50))
     }
 
     func testCrowdedStars() throws {

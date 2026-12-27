@@ -35,7 +35,21 @@ struct PlotData {
         var isDimmed = false
     }
 
+    /// Values over a plane, shown as cells of colours under the rest.
+    struct Map {
+        let columns, rows: Int
+        /// By rows, from the bottom. Not a number where there are none.
+        let values: [Double]
+        /// What the cells cover, with the same scale along both axes.
+        let x, y: ClosedRange<Double>
+        /// Of the values, for the first and the last colour.
+        let range: ClosedRange<Double>
+        let colormap: Colormap
+        let label: String
+    }
+
     var series: [Series]
+    var map: Map?
     /// Nil for that of the data.
     var xRange: ClosedRange<Double>?
     /// Of what is shown at first, on a linear scale. Nil for that of the data.
@@ -237,7 +251,12 @@ final class PlotView: NSView {
 
     /// The area of the data, leaving place for the labels.
     private var plotArea: CGRect {
-        CGRect(x: 70, y: 32, width: max(bounds.width - 84, 1), height: max(bounds.height - 40, 1))
+        var area = CGRect(x: 70, y: 32, width: max(bounds.width - 84, 1), height: max(bounds.height - 40, 1))
+        guard let map = data.map else { return area }
+        // With the scale of the colours next to it
+        let aspect = (map.x.upperBound - map.x.lowerBound) / (map.y.upperBound - map.y.lowerBound), width = max(area.width - Self.scaleWidth, 1)
+        if area.height * aspect > width { area.size = CGSize(width: width, height: max(width / aspect, 1)) } else { area.size.width = max(area.height * aspect, 1) }
+        return area
     }
 
     private func place(_ x: Double, _ y: Double) -> CGPoint {
@@ -476,6 +495,7 @@ final class PlotView: NSView {
         bounds.fill()
         let area = plotArea
         if data.showsDensity, shading == nil, let series = data.series.first { shading = shade(series, area) }
+        drawMap(area, context)
         drawAxes(area, context)
         drawScale(area, context)
 
@@ -537,6 +557,44 @@ final class PlotView: NSView {
         }
         return Shading(image: Self.image(pixels, width: density.columns, height: density.rows), size: area.size, highest: highest,
                        isExceeded: (density.counts.max() ?? 0) > highest)
+    }
+
+    /// For the colours of a map and the labels of them.
+    private static let scaleWidth = 90.0
+
+    private func drawMap(_ area: CGRect, _ context: CGContext) {
+        guard let map = data.map else { return }
+        let colours = map.colormap.table, span = map.range.upperBound - map.range.lowerBound
+        func fill(_ part: Double, _ rect: CGRect) {
+            let i = min(max(Int(part * 255), 0), 255) * 4
+            context.setFillColor(CGColor(srgbRed: Double(colours[i]) / 255, green: Double(colours[i + 1]) / 255, blue: Double(colours[i + 2]) / 255, alpha: 1))
+            context.fill(rect)
+        }
+        context.saveGState()
+        context.clip(to: area)
+        // Without seams between them
+        context.setShouldAntialias(false)
+        let width = (map.x.upperBound - map.x.lowerBound) / Double(map.columns), height = (map.y.upperBound - map.y.lowerBound) / Double(map.rows)
+        for (i, value) in map.values.enumerated() where value.isFinite {
+            let x = map.x.lowerBound + Double(i % map.columns) * width, y = map.y.lowerBound + Double(i / map.columns) * height
+            let from = place(x, y), to = place(x + width, y + height)
+            fill(span > 0 ? (value - map.range.lowerBound) / span : 0.5, CGRect(x: from.x, y: from.y, width: to.x - from.x, height: to.y - from.y))
+        }
+        context.restoreGState()
+
+        let attributes: [NSAttributedString.Key: Any] = [.font: Self.font, .foregroundColor: NSColor.secondaryLabelColor]
+        let bar = CGRect(x: area.maxX + 14, y: area.minY, width: 10, height: area.height), steps = 64
+        context.saveGState()
+        context.setShouldAntialias(false)
+        for i in 0..<steps { fill((Double(i) + 0.5) / Double(steps), CGRect(x: bar.minX, y: bar.minY + bar.height * Double(i) / Double(steps), width: bar.width, height: bar.height / Double(steps) + 1)) }
+        context.restoreGState()
+        let axis = PlotAxis(map.range)
+        for tick in axis.ticks(count: max(2, Int(area.height / 27))) {
+            let y = bar.minY + axis.position(tick.value) * bar.height, size = (tick.label as NSString).size(withAttributes: attributes)
+            (tick.label as NSString).draw(at: CGPoint(x: bar.maxX + 4, y: y - size.height / 2), withAttributes: attributes)
+        }
+        let label = NSAttributedString(string: map.label + (axis.exponent == 0 ? "" : " × 1e\(axis.exponent)"), attributes: attributes)
+        label.draw(at: CGPoint(x: bar.minX, y: 2))
     }
 
     /// What the colours of the density mean, next to the title of the horizontal axis.

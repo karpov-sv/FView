@@ -52,12 +52,18 @@ final class CalibrationModel {
     private(set) var problem: String?
 
     // Of the plot
-    enum Abscissa: String, CaseIterable {
+    enum View: String, CaseIterable {
+        /// Residuals against these.
         case magnitude = "Magnitude", colour = "Colour"
+        /// Over the image, and the signal over the noise of all the objects.
+        case map = "Map", depth = "Depth"
     }
     var showsPlot = false
-    var abscissa = Abscissa.magnitude
-    @ObservationIgnored let zooms = [Abscissa.magnitude: PlotZoom(), .colour: PlotZoom()]
+    /// Whether it is in a window of its own.
+    var isPlotDetached = false
+    var view = View.magnitude
+    var quantity = Calibration.Quantity.residual
+    @ObservationIgnored let zooms = Dictionary(uniqueKeysWithValues: View.allCases.map { ($0, PlotZoom()) })
 
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var refitting: Task<Void, Never>?
@@ -68,7 +74,6 @@ final class CalibrationModel {
         /// Of a catalogue with all of its bands, to look for the closest one.
         let stars: (PhotometricCatalogue, ReferenceStars)?
         let scale: Double
-        let name: String
         weak var image: ImageModel?
         weak var viewer: ViewerModel?
     }
@@ -86,6 +91,12 @@ final class CalibrationModel {
         guard let basis else { return false }
         return basis.band != band || basis.source != source || basis.columns != columns || basis.objects != image.source
     }
+
+    /// Whether it is good for what is measured in the image now, whatever is chosen to calibrate by next.
+    func isValid(for image: ImageModel) -> Bool { result != nil && basis?.objects == image.source }
+
+    /// Those that the zero point was found with.
+    var objects: DetectedObjects? { result == nil ? nil : input?.objects }
 
     func cancel() { task?.cancel() }
 
@@ -109,7 +120,8 @@ final class CalibrationModel {
                     guard let file = OpenFiles.shared.files.first(where: { $0.id == table.file }), file.hdus.indices.contains(table.index) else { throw VizieR.Failure("The table was closed") }
                     status = "Reading the table…"
                     (reference, name, colour) = try await Self.read(file, file.hdus[table.index], columns, band: band)
-                    catalogue = file.name(of: file.hdus[table.index])
+                    let its = file.name(of: file.hdus[table.index])
+                    catalogue = its == file.name ? its : "\(file.name) – \(its)"
                 } else {
                     guard let band else { throw VizieR.Failure("Choose the band") }
                     let found = try await self.stars(band, source, region)
@@ -121,13 +133,13 @@ final class CalibrationModel {
 
                 status = "Fitting…"
                 refitting?.cancel()
-                let input = Input(objects: objects, reference: reference, stars: stars, scale: scale, name: "\((viewer.current.name as NSString).deletingPathExtension) calibration", image: image, viewer: viewer)
+                let input = Input(objects: objects, reference: reference, stars: stars, scale: scale, image: image, viewer: viewer)
                 let (new, closest) = try await Self.fit(input, options, band)
                 try Task.checkCancellation()
                 self.input = input
                 basis = Basis(band: band, source: source, columns: columns, objects: its, name: name, colour: colour, catalogue: catalogue, aperture: objects.radius)
                 (result, self.closest, showsPlot) = (new, closest, true)
-                viewer.mark(new, "Calibration", as: input.name, on: image)
+                viewer.markCalibration(of: image)
             } catch {
                 // The last one is still there, to go back to what it was found with
                 problem = Task.isCancelled ? nil : error.localizedDescription
@@ -156,7 +168,10 @@ final class CalibrationModel {
                 guard !Task.isCancelled else { return }
                 (result, self.closest, problem) = (new, closest, nil)
                 // Unless something else is marked by now
-                if let viewer = input.viewer, let image = input.image, let marked = viewer.catalogue?.made as? Calibration, marked.id == old { viewer.mark(new, "Calibration", as: input.name, on: image) }
+                if let viewer = input.viewer, let image = input.image, let marked = viewer.catalogue?.made, viewer.image === image {
+                    if (marked as? Calibration)?.id == old { viewer.markCalibration(of: image) }
+                    if (marked as? CalibratedObjects)?.calibration.id == old { viewer.markCalibration(of: image, allObjects: true) }
+                }
             } catch {
                 if !Task.isCancelled { problem = error.localizedDescription }
             }

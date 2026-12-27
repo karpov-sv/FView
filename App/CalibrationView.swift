@@ -124,6 +124,7 @@ struct CalibrationView: View {
                 row("Scatter", String(format: "%.3f", result.scatter)).help("Deviation of the stars used from the fit")
                 row("Stars", "\(result.count(.used)) of \(result.stars.count)" + (result.count(.clipped) > 0 ? ", \(result.count(.clipped)) thrown out" : ""))
                 if let depth = result.depth { row("Depth", String(format: "%.2f", depth) + " at S/N = 5").help("In the same aperture, for a star without the colour term") }
+                row("Aperture", image.text(length: basis.aperture)).help("Radius of the circles that the fluxes are measured in, as chosen in Objects")
                 row("By", basis.catalogue)
             }
             .font(.callout.monospacedDigit())
@@ -134,13 +135,19 @@ struct CalibrationView: View {
         ForEach(result.notes, id: \.self) { warning($0) }
         if let closest = model.closest { warning("The colour term is large. The filter seems to be closer to \(closest.band.rawValue): \(Self.measured(closest.band.rawValue, closest.band.colourName, closest.colourTerm))") }
         HStack {
-            Toggle("Plot", isOn: $model.showsPlot).toggleStyle(.button)
-            if (viewer.catalogue?.made as? Calibration)?.id == result.id {
-                Button("Show Table") { viewer.showCatalogueTable() }
-            } else {
-                Button("Mark Stars") { viewer.mark(result, "Calibration", as: "\((viewer.current.name as NSString).deletingPathExtension) calibration", on: image) }
+            Toggle("Plot", isOn: Binding(get: { model.showsPlot }, set: { viewer.showCalibrationPlot($0, of: image) })).toggleStyle(.button)
+            Menu("Mark") {
+                Button("Stars of the Catalogue") { viewer.markCalibration(of: image) }
+                Button("All Objects, with Magnitudes") { viewer.markCalibration(of: image, allObjects: true) }
             }
+            .fixedSize()
+            if isMarked(result) { Button("Show Table") { viewer.showCatalogueTable() } }
         }
+    }
+
+    private func isMarked(_ result: Calibration) -> Bool {
+        let made = viewer.catalogue?.made
+        return (made as? Calibration)?.id == result.id || (made as? CalibratedObjects)?.calibration.id == result.id
     }
 
     /// Not known for the tables.
@@ -226,40 +233,57 @@ private struct CalibrationOptionsView: View {
     }
 }
 
-/// How the stars fit the calibration.
+/// How the stars fit the calibration, and how deep the image is.
 struct CalibrationPane: View {
     @Bindable var viewer: ViewerModel
+    let image: ImageModel
     @Bindable var model: CalibrationModel
-    let calibration: Calibration
-    @State private var hovered: Int?
+    @State private var hovered: PlotPoint?
 
     private static let states: [(state: Calibration.Star.State, name: String, colour: NSColor)] = [
         (.used, "Used", .controlAccentColor), (.clipped, "Thrown out", .systemOrange), (.masked, "Not good enough", .secondaryLabelColor),
     ]
+    private static let selected = NSColor(red: 1, green: 0.75, blue: 0, alpha: 1)
 
     var body: some View {
-        // The points of each series, by their places among the stars
-        let hasColour = calibration.stars.contains { $0.colour.isFinite }, isByColour = hasColour && model.abscissa == .colour
-        let parts = Self.states.map { part in calibration.stars.indices.filter { calibration.stars[$0].state == part.state } }
+        if let calibration = model.result { content(calibration) }
+    }
+
+    @ViewBuilder
+    private func content(_ calibration: Calibration) -> some View {
+        let hasColour = calibration.stars.contains { $0.colour.isFinite }, view = model.view == .colour && !hasColour ? .magnitude : model.view
+        // The points of each series, by their places among the stars, or the objects
+        let parts = view == .depth ? [] : Self.states.filter { view != .map || $0.state == .used }.map { part in calibration.stars.indices.filter { calibration.stars[$0].state == part.state } }
         VStack(spacing: 0) {
             HStack {
-                Text(verbatim: readout).textSelection(.enabled)
+                Text(verbatim: readout(calibration, view, parts)).textSelection(.enabled)
                 Spacer()
-                ForEach(Array(Self.states.enumerated()), id: \.offset) { i, part in
-                    if !parts[i].isEmpty {
-                        HStack(spacing: 3) {
-                            Circle().fill(Color(nsColor: part.colour)).frame(width: 7, height: 7)
-                            Text(verbatim: "\(part.name) \(parts[i].count)")
+                if view != .map {
+                    ForEach(Array(parts.enumerated()), id: \.offset) { i, rows in
+                        if !rows.isEmpty {
+                            HStack(spacing: 3) {
+                                Circle().fill(Color(nsColor: Self.states[i].colour)).frame(width: 7, height: 7)
+                                Text(verbatim: "\(Self.states[i].name) \(rows.count)")
+                            }
+                            .fixedSize()
                         }
-                        .fixedSize()
                     }
+                } else {
+                    Picker("Of", selection: $model.quantity) {
+                        Text("Residuals").tag(Calibration.Quantity.residual)
+                        Text("Zero point").tag(Calibration.Quantity.zeroPoint)
+                        Text("Zero point of the fit").tag(Calibration.Quantity.model)
+                        Text("Distance to the catalogue").tag(Calibration.Quantity.separation)
+                    }
+                    .labelsHidden()
+                    .fixedSize()
                 }
-                if hasColour {
-                    Picker("Against", selection: $model.abscissa) { ForEach(CalibrationModel.Abscissa.allCases, id: \.self) { Text($0.rawValue) } }
-                        .pickerStyle(.segmented).labelsHidden().fixedSize()
-                }
+                Picker("Plot", selection: $model.view) { ForEach(CalibrationModel.View.allCases.filter { hasColour || $0 != .colour }, id: \.self) { Text($0.rawValue) } }
+                    .pickerStyle(.segmented).labelsHidden().fixedSize()
+                    .help("The residuals against the magnitude and the colour, or over the image, and the signal over the noise of everything found")
                 Toggle("Grid", isOn: $viewer.showsPlotGrid)
-                Button { model.showsPlot = false } label: { Image(systemName: "xmark") }
+                PlotWindowButton(isDetached: model.isPlotDetached) { viewer.toggleCalibrationWindow(of: image) }
+                Button { viewer.showCalibrationPlot(false, of: image) } label: { Image(systemName: "xmark") }
                     .buttonStyle(.borderless)
                     .help("Close the plot")
             }
@@ -268,52 +292,120 @@ struct CalibrationPane: View {
             .controlSize(.small)
             .padding(.horizontal, 8)
             .frame(height: 24)
-            PlotPane(data: data(parts, isByColour: isByColour), zoom: model.zooms[isByColour ? .colour : .magnitude], showsGrid: viewer.showsPlotGrid,
-                     onClick: { point in if let star = star(point, parts) { select(star) } }, onHover: { hovered = $0.flatMap { star($0, parts) } })
+            PlotPane(data: view == .depth ? depth(calibration) : view == .map ? map(calibration, parts) : residuals(calibration, parts, isByColour: view == .colour),
+                     zoom: model.zooms[view], isLogarithmic: view == .depth, showsGrid: viewer.showsPlotGrid,
+                     onClick: { select($0, view, parts) }, onHover: { hovered = $0 })
+                .id(view)
         }
+        .onChange(of: view) { hovered = nil }
     }
 
-    private func star(_ point: PlotPoint, _ parts: [[Int]]) -> Int? {
-        parts.indices.contains(point.series) && parts[point.series].indices.contains(point.index) ? parts[point.series][point.index] : nil
+    // MARK: Selection
+
+    private func star(_ point: PlotPoint?, _ parts: [[Int]]) -> Int? {
+        guard let point, parts.indices.contains(point.series), parts[point.series].indices.contains(point.index) else { return nil }
+        return parts[point.series][point.index]
     }
 
-    /// The marks, if they are of these stars.
-    private var marked: CatalogueModel? { viewer.catalogue.flatMap { ($0.made as? Calibration)?.id == calibration.id ? $0 : nil } }
-
-    private func select(_ star: Int) {
-        if marked == nil, let image = viewer.image { viewer.mark(calibration, "Calibration", as: "\((viewer.current.name as NSString).deletingPathExtension) calibration", on: image) }
-        marked?.selection.rows = [star]
+    /// The rows selected, if the marks are the stars, or everything found.
+    private func rows(_ calibration: Calibration, ofObjects: Bool) -> IndexSet {
+        guard let catalogue = viewer.catalogue else { return [] }
+        let isTheirs = ofObjects ? (catalogue.made as? CalibratedObjects)?.calibration.id == calibration.id : (catalogue.made as? Calibration)?.id == calibration.id
+        return isTheirs ? catalogue.selection.rows : []
     }
 
-    private var readout: String {
-        guard let i = hovered ?? marked?.selection.rows.first, calibration.stars.indices.contains(i) else { return "Measured − catalogue" }
-        let star = calibration.stars[i], name = model.basis?.name ?? "Magnitude"
-        return String(format: "\(name) = %.3f", star.magnitude) + (star.colour.isFinite ? String(format: "   colour %.3f", star.colour) : "") + String(format: "   residual %+.3f ± %.3f", star.residual, star.error)
+    private func select(_ point: PlotPoint, _ view: CalibrationModel.View, _ parts: [[Int]]) {
+        guard let result = model.result, viewer.image === image else { return }
+        let isOfObjects = view == .depth
+        guard let row = isOfObjects ? (point.series == 0 ? point.index : nil) : star(point, parts) else { return }
+        let made = viewer.catalogue?.made
+        if (isOfObjects ? (made as? CalibratedObjects)?.calibration.id : (made as? Calibration)?.id) != result.id { viewer.markCalibration(of: image, allObjects: isOfObjects) }
+        viewer.catalogue?.selection.rows = [row]
     }
 
-    private func data(_ parts: [[Int]], isByColour: Bool) -> PlotData {
+    // MARK: What is shown
+
+    private var name: String { model.basis?.name ?? "Magnitude" }
+
+    private func readout(_ calibration: Calibration, _ view: CalibrationModel.View, _ parts: [[Int]]) -> String {
+        if view == .depth {
+            guard let objects = model.objects else { return "" }
+            guard let i = hovered.flatMap({ $0.series == 0 ? $0.index : nil }) ?? rows(calibration, ofObjects: true).first, objects.measurements.indices.contains(i) else {
+                return calibration.depth.map { String(format: "\(name) = %.2f at S/N = 5", $0) } ?? "\(objects.count) objects"
+            }
+            let its = objects.measurements[i]
+            return String(format: "\(name) = %.3f   S/N %.3g   x %.1f  y %.1f", its.magnitude + calibration.zeroPoint(x: its.x, y: its.y).value, its.ratio, its.x, its.y)
+        }
+        guard let i = star(hovered, parts) ?? rows(calibration, ofObjects: false).first, calibration.stars.indices.contains(i) else { return view == .map ? "Medians of the stars used" : "Measured − catalogue" }
+        let star = calibration.stars[i]
+        return String(format: "\(name) = %.3f", star.magnitude) + (star.colour.isFinite ? String(format: "   colour %.3f", star.colour) : "")
+            + String(format: "   residual %+.3f ± %.3f", star.residual, star.error) + (view == .map ? String(format: "   zero point %.3f   %.2f″ away", calibration.value(of: .zeroPoint, for: star), star.separation) : "")
+    }
+
+    private func residuals(_ calibration: Calibration, _ parts: [[Int]], isByColour: Bool) -> PlotData {
         let stars = calibration.stars
         func x(_ i: Int) -> Double { isByColour ? stars[i].colour : stars[i].magnitude }
-        var data = PlotData(series: [], xLabel: "", yLabel: "Measured − catalogue, mag")
-        if let basis = model.basis { data.xLabel = isByColour ? basis.colour ?? "Colour" : "\(basis.name), mag" }
+        var data = PlotData(series: [], xLabel: isByColour ? model.basis?.colour ?? "Colour" : "\(name), mag", yLabel: "Measured − catalogue, mag")
         for (part, rows) in zip(Self.states, parts) {
             data.series.append(.init(x: rows.map(x), y: rows.map { stars[$0].residual }, style: .points, error: rows.map { stars[$0].error }, symbol: part.state == .used ? .disc : .circle,
                                      colour: part.colour, isFlagged: part.state == .masked, name: part.name))
             data.legend.append((part.name, part.colour))
         }
-        let xs = stars.indices.map(x).filter(\.isFinite)
-        if let low = xs.min(), let high = xs.max(), low < high {
-            let range = (low - (high - low) * 0.03)...(high + (high - low) * 0.03)
+        if let range = Self.range(stars.indices.map(x)) {
             data.xRange = range
             data.series.append(.init(x: [range.lowerBound, range.upperBound], y: [0, 0], colour: .secondaryLabelColor, isBehind: true, isReadable: false))
         }
-        if let rows = marked?.selection.rows.filter({ stars.indices.contains($0) }), !rows.isEmpty {
-            data.series.append(.init(x: rows.map(x), y: rows.map { stars[$0].residual }, style: .points, symbol: .ring, colour: NSColor(red: 1, green: 0.75, blue: 0, alpha: 1), isReadable: false))
-        }
+        let rows = rows(calibration, ofObjects: false).filter { stars.indices.contains($0) }
+        if !rows.isEmpty { data.series.append(ring(rows.map(x), rows.map { stars[$0].residual })) }
         // Those far away would leave no place for the others
         let most = stars.filter { $0.state == .used }.map { abs($0.residual) }.max() ?? 0
         if most > 0 { data.yRange = -1.5 * most...1.5 * most }
         data.pointSize = stars.count < 1000 ? 5 : 3
         return data
+    }
+
+    private func map(_ calibration: Calibration, _ parts: [[Int]]) -> PlotData {
+        let quantity = model.quantity, map = calibration.map(of: quantity, width: image.width, height: image.height), known = map.values.filter(\.isFinite)
+        var low = known.min() ?? 0, high = known.max() ?? 1
+        // With no residual in the middle, and no distance at the start
+        if quantity == .residual { (low, high) = (-max(abs(low), abs(high)), max(abs(low), abs(high))) }
+        if quantity == .separation { low = 0 }
+        if !(high - low > 1e-4) { (low, high) = (low - 0.005, high + 0.005) }
+        let x = 0.5...Double(image.width) + 0.5, y = 0.5...Double(image.height) + 0.5, rows = parts.first ?? []
+        var data = PlotData(series: [.init(x: rows.map { calibration.stars[$0].x }, y: rows.map { calibration.stars[$0].y }, style: .points, symbol: .circle, colour: .labelColor)], xLabel: "x, pixels", yLabel: "y, pixels")
+        data.map = PlotData.Map(columns: map.columns, rows: map.rows, values: map.values, x: x, y: y, range: low...high, colormap: quantity == .residual ? .coolwarm : .viridis,
+                                label: quantity == .separation ? "arcsec" : "mag")
+        (data.xRange, data.yRange, data.pointSize) = (x, y, 2)
+        let selected = self.rows(calibration, ofObjects: false).filter { calibration.stars.indices.contains($0) }
+        if !selected.isEmpty { data.series.append(ring(selected.map { calibration.stars[$0].x }, selected.map { calibration.stars[$0].y })) }
+        return data
+    }
+
+    private func depth(_ calibration: Calibration) -> PlotData {
+        var data = PlotData(series: [], xLabel: "\(name), mag", yLabel: "S/N")
+        guard let objects = model.objects else { return data }
+        let all = objects.measurements, magnitudes = all.map { $0.magnitude + calibration.zeroPoint(x: $0.x, y: $0.y).value }
+        data.series = [.init(x: magnitudes, y: all.map(\.ratio), style: .points)]
+        data.pointSize = all.count < 1000 ? 5 : 3
+        guard let noise = objects.noise else { return data }
+        func limit(_ ratio: Double) -> Double { calibration.zeroPoint - 2.5 * log10(noise.flux(ratio: ratio)) }
+        data.markers = [10, 5, 3].map { .init(x: limit($0), label: String(format: "S/N %.0f: %.2f", $0, limit($0)), isDimmed: $0 != 5) }
+        if let range = Self.range(magnitudes + [limit(3)]) {
+            data.xRange = range
+            let line = (0...200).map { range.lowerBound + Double($0) / 200 * (range.upperBound - range.lowerBound) }
+            data.series.append(.init(x: line, y: line.map { noise.ratio(flux: pow(10, -0.4 * ($0 - calibration.zeroPoint))) }, colour: .secondaryLabelColor, isReadable: false))
+        }
+        let rows = rows(calibration, ofObjects: true).filter { all.indices.contains($0) }
+        if !rows.isEmpty { data.series.append(ring(rows.map { magnitudes[$0] }, rows.map { all[$0].ratio })) }
+        return data
+    }
+
+    private func ring(_ x: [Double], _ y: [Double]) -> PlotData.Series { .init(x: x, y: y, style: .points, symbol: .ring, colour: Self.selected, isReadable: false) }
+
+    /// With some place at the ends.
+    private static func range(_ values: [Double]) -> ClosedRange<Double>? {
+        let known = values.filter(\.isFinite)
+        guard let low = known.min(), let high = known.max(), low < high else { return nil }
+        return (low - (high - low) * 0.03)...(high + (high - low) * 0.03)
     }
 }

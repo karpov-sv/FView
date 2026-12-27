@@ -195,9 +195,9 @@ struct ImagePane: View {
                 Divider().overlay { plotResizer }
                 ProfilePane(viewer: viewer, model: model).id(model.id).frame(height: plotHeight)
             }
-            if model.options.calibration.showsPlot, let calibration = model.options.calibration.result {
+            if model.options.calibration.showsPlot, !model.options.calibration.isPlotDetached, model.options.calibration.result != nil {
                 Divider().overlay { plotResizer }
-                CalibrationPane(viewer: viewer, model: model.options.calibration, calibration: calibration).id(model.id).frame(height: plotHeight)
+                CalibrationPane(viewer: viewer, image: model, model: model.options.calibration).id(model.id).frame(height: plotHeight)
             }
             Divider()
             HStack {
@@ -421,6 +421,10 @@ struct InspectorView: View {
                     OverviewView(model: model)
                     Divider()
                     if let image = model.image {
+                        if image.cut?.aperture != nil {
+                            CircleView(model: image).id(ObjectIdentifier(image))
+                            Divider()
+                        }
                         CorrectionsView(model: image).id(ObjectIdentifier(image))
                         Divider()
                         ObjectsView(viewer: model, model: image).id(ObjectIdentifier(image))

@@ -49,7 +49,15 @@ final class ViewerModel: Identifiable {
         let image: ImageModel?
         let table: TableModel?
     }
-    @ObservationIgnored private var plotWindows: [HDUReference: PlotWindow] = [:]
+    private struct PlotKey: Hashable {
+        let hdu: HDUReference
+        /// Of its calibration, and not of its data.
+        var isCalibration = false
+    }
+    @ObservationIgnored private var plotWindows: [PlotKey: PlotWindow] = [:]
+
+    /// The model that a window of a plot is of.
+    private func detachedImage(of hdu: HDUReference) -> ImageModel? { plotWindows[PlotKey(hdu: hdu)]?.image ?? plotWindows[PlotKey(hdu: hdu, isCalibration: true)]?.image }
     /// For the window to be of the current file.
     @ObservationIgnored var onFileChange: (() -> Void)?
     /// What the list of the files asks of the window.
@@ -258,7 +266,7 @@ final class ViewerModel: Identifiable {
         // Asked for twice, or no longer of the same group
         if let known = images[hdu] { return known }
         guard !isPlot, frame === first else { return nil }
-        let image = plotWindows[hdu]?.image ?? ImageModel(hdu: its, primary: file.hdus.first, reader: file.reader, options: file.options(of: its))
+        let image = detachedImage(of: hdu) ?? ImageModel(hdu: its, primary: file.hdus.first, reader: file.reader, options: file.options(of: its))
         images[hdu] = image
         return image
     }
@@ -283,7 +291,7 @@ final class ViewerModel: Identifiable {
         guard let image else { return }
         for hdu in group where hdu != selection {
             guard let file = files.first(where: { $0.id == hdu.file }) else { continue }
-            if let known = images[hdu] ?? plotWindows[hdu]?.image {
+            if let known = images[hdu] ?? detachedImage(of: hdu) {
                 known.use(image.display, cuts: image.cuts)
             } else {
                 let options = file.options(of: file.hdus[hdu.index])
@@ -297,7 +305,7 @@ final class ViewerModel: Identifiable {
         guard let image else { return }
         for hdu in group where hdu != selection {
             guard let file = files.first(where: { $0.id == hdu.file }) else { continue }
-            if let known = images[hdu] ?? plotWindows[hdu]?.image {
+            if let known = images[hdu] ?? detachedImage(of: hdu) {
                 known.corrections = image.corrections
             } else {
                 file.options(of: file.hdus[hdu.index]).corrections = image.corrections
@@ -576,7 +584,7 @@ final class ViewerModel: Identifiable {
     }
 
     private func imageModel(of hdu: FITSHDU, _ reference: HDUReference) -> ImageModel {
-        plotWindows[reference]?.image ?? ImageModel(hdu: hdu, primary: current.hdus.first, reader: current.reader, options: current.options(of: hdu))
+        detachedImage(of: reference) ?? ImageModel(hdu: hdu, primary: current.hdus.first, reader: current.reader, options: current.options(of: hdu))
     }
 
     private func openData() {
@@ -586,7 +594,7 @@ final class ViewerModel: Identifiable {
         if hdu.isImage {
             clear(for: imageModel(of: hdu, selection), keepingSpectrum: true)
         } else if case .table(let rows, let columns) = hdu.content {
-            table = plotWindows[selection]?.table
+            table = plotWindows[PlotKey(hdu: selection)]?.table
                 ?? TableModel(hdu: hdu, rowCount: rows, columns: columns, reader: current.reader, selection: current.rowSelection(of: hdu))
         }
     }
@@ -638,34 +646,56 @@ final class ViewerModel: Identifiable {
         }
     }
 
+    func toggleCalibrationWindow(of image: ImageModel) {
+        let of = reference(of: image.reader, image.hdu), model = image.options.calibration
+        if closePlotWindow(of, isCalibration: true) {
+            model.isPlotDetached = false
+            return
+        }
+        guard model.result != nil else { return }
+        (model.showsPlot, model.isPlotDetached) = (true, true)
+        openPlotWindow(of, CalibrationPane(viewer: self, image: image, model: model), isCalibration: true, image: image) { [weak model] in
+            guard let model, model.isPlotDetached else { return }
+            (model.showsPlot, model.isPlotDetached) = (false, false)
+        }
+    }
+
+    /// Shows the plot of the calibration, or closes it wherever it is.
+    func showCalibrationPlot(_ shows: Bool, of image: ImageModel) {
+        let model = image.options.calibration
+        if !shows, model.isPlotDetached { toggleCalibrationWindow(of: image) }
+        model.showsPlot = shows
+    }
+
     /// The reader is what a model knows its file by.
     private func reference(of reader: FileReader, _ hdu: FITSHDU) -> HDUReference {
         (files.first { $0.reader === reader } ?? current).reference(hdu.index)
     }
 
-    private func openPlotWindow(_ of: HDUReference, _ content: some View, image: ImageModel? = nil, table: TableModel? = nil,
+    private func openPlotWindow(_ of: HDUReference, _ content: some View, isCalibration: Bool = false, image: ImageModel? = nil, table: TableModel? = nil,
                                 onClose: @escaping () -> Void) {
         guard let file = files.first(where: { $0.id == of.file }) else { return }
-        let controller = PlotWindowController(viewer: self, fileName: file.name, name: file.name(of: file.hdus[of.index]), content) { [weak self] in
+        let key = PlotKey(hdu: of, isCalibration: isCalibration)
+        let controller = PlotWindowController(viewer: self, fileName: file.name, name: file.name(of: file.hdus[of.index]) + (isCalibration ? " calibration" : ""), content) { [weak self] in
             // First, for removing the plot not to close the window once more
-            self?.plotWindows[of] = nil
+            self?.plotWindows[key] = nil
             onClose()
         }
-        plotWindows[of] = PlotWindow(controller: controller, image: image, table: table)
+        plotWindows[key] = PlotWindow(controller: controller, image: image, table: table)
         controller.showWindow(nil)
     }
 
     /// Whether there was one.
     @discardableResult
-    private func closePlotWindow(_ of: HDUReference) -> Bool {
-        guard let controller = plotWindows[of]?.controller else { return false }
+    private func closePlotWindow(_ of: HDUReference, isCalibration: Bool = false) -> Bool {
+        guard let controller = plotWindows[PlotKey(hdu: of, isCalibration: isCalibration)]?.controller else { return false }
         // What closes it may be a button in it
         DispatchQueue.main.async { controller.close() }
         return true
     }
 
     func closePlotWindows(of file: OpenFile) {
-        for (of, window) in plotWindows where of.file == file.id { window.controller.close() }
+        for (of, window) in plotWindows where of.hdu.file == file.id { window.controller.close() }
     }
 }
 

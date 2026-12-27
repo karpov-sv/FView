@@ -360,6 +360,54 @@ final class ImageModel {
         return (x * y).squareRoot()
     }
 
+    /// A length in pixels, and on the sky if it is known: in the middle of the image, unless a point is given.
+    func text(length: Double, at point: CGPoint? = nil) -> String {
+        String(format: "%.3g px", length) + (pixelScale(at: point ?? CGPoint(x: width / 2, y: height / 2)).map { ", " + ProfilePane.text(angle: $0 * length) } ?? "")
+    }
+
+    // MARK: Magnitude
+
+    /// What the light in the circle is measured for.
+    struct Measured: Equatable {
+        let center: CGPoint
+        let calibration: UUID
+        let plane, correctionNumber: Int
+        let gain: Double?
+    }
+    /// Of the source in the middle of the circle.
+    private(set) var magnitude: String?
+    /// What it is of, and the radius that this was measured in.
+    private(set) var light: (photometry: AperturePhotometry, radius: Double)?
+
+    /// Nil if there is nothing to measure, or to calibrate it by.
+    var measured: Measured? {
+        guard case .radial(_, let profile)? = profile, let result = options.calibration.result, options.calibration.isValid(for: self) else { return nil }
+        return Measured(center: profile.center, calibration: result.id, plane: plane, correctionNumber: correctionNumber, gain: detection.gain)
+    }
+
+    /// In the circle of the size that the zero point is for, and not in the one shown.
+    func measure() async {
+        guard let measured, let result = options.calibration.result, let basis = options.calibration.basis else {
+            (magnitude, light) = (nil, nil)
+            return
+        }
+        let found = try? await reader.read { [hdu, correction] in
+            try $0.readAperture(hdu, plane: measured.plane, around: measured.center, radius: basis.aperture, gain: measured.gain, corrected: correction)
+        }
+        guard measured == self.measured else { return }
+        guard let found else {
+            (magnitude, light) = (nil, nil)
+            return
+        }
+        light = (found, basis.aperture)
+        let zero = result.zeroPoint(x: measured.center.x + 0.5, y: measured.center.y + 0.5)
+        if found.flux > 0, found.flux >= 3 * found.error {
+            magnitude = String(format: "\(basis.name) = %.3f ± %.3f", zero.value - 2.5 * log10(found.flux), hypot(2.5 / log(10) * found.error / found.flux, zero.error))
+        } else {
+            magnitude = found.error > 0 ? String(format: "\(basis.name) > %.2f (3σ)", zero.value - 2.5 * log10(3 * found.error)) : nil
+        }
+    }
+
     // MARK: Objects
 
     var detection: Detection { didSet { options.detection = detection } }

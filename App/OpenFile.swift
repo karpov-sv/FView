@@ -13,7 +13,7 @@ final class HDUOptions {
     /// How to find objects in it.
     @ObservationIgnored var detection = Detection()
     /// Those found last, and in what.
-    @ObservationIgnored var found: FoundObjects?
+    var found: FoundObjects?
     @ObservationIgnored let calibration = CalibrationModel()
     /// Cuts set by hand, by the level that the corrections bring the values to.
     @ObservationIgnored var manualCuts: [Int: (low: Double, high: Double)] = [:]

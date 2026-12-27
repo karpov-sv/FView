@@ -51,6 +51,8 @@ public struct Calibration: Sendable {
         public let magnitude, colour: Double
         /// What is measured with the zero point and the colour, minus that of the catalogue. And the error of the difference.
         public let residual, error: Double
+        /// From the star of the catalogue, in arcseconds.
+        public let separation: Double
         public let state: State
     }
 
@@ -109,7 +111,7 @@ public struct Calibration: Sendable {
 
         self.fit = fit
         self.stars = its.indices.map { i in
-            Star(row: its[i].offset, x: its[i].element.x, y: its[i].element.y, ra: its[i].element.sky!.longitude, dec: its[i].element.sky!.latitude, magnitude: magnitudes[i], colour: colours?[i] ?? .nan, residual: -fit.residuals[i], error: fit.errors[i],
+            Star(row: its[i].offset, x: its[i].element.x, y: its[i].element.y, ra: its[i].element.sky!.longitude, dec: its[i].element.sky!.latitude, magnitude: magnitudes[i], colour: colours?[i] ?? .nan, residual: -fit.residuals[i], error: fit.errors[i], separation: pairs[i].2 * 3600,
                  state: fit.isUsed[i] ? .used : fit.isSound[i] ? .clipped : .masked)
         }
         let all = objects.map { fit.zeroPoint(x: $0.element.x, y: $0.element.y) }, values = all.map(\.value)
@@ -121,7 +123,7 @@ public struct Calibration: Sendable {
         scatter = (used.reduce(0) { $0 + ($1 - mean) * ($1 - mean) } / Double(used.count)).squareRoot()
         separation = median(pairs.map(\.2)) * 3600
         self.radius = radius * 3600
-        depth = found.faintest(ratio: 5).map { [zeroPoint] in $0 + zeroPoint }
+        depth = found.noise.map { [zeroPoint] in zeroPoint - 2.5 * log10($0.flux(ratio: 5)) }
 
         var notes = fit.notes
         // By chance, the closest ones would be at 0.7 of it
@@ -156,9 +158,70 @@ extension Calibration {
     }
 }
 
+extension Calibration {
+    /// What can be seen over the image.
+    public enum Quantity: String, CaseIterable, Sendable {
+        /// The one of each star, and that of the fit.
+        case zeroPoint, model, residual, separation
+    }
+
+    /// Medians of the stars used in cells of the image, a few of them in each.
+    public struct Map: Sendable {
+        public let columns, rows: Int
+        /// By rows, from the bottom. Not a number where there are no stars.
+        public let values: [Double]
+    }
+
+    public func map(of quantity: Quantity, width: Int, height: Int) -> Map {
+        let used = stars.filter { $0.state == .used }, width = Double(max(width, 1)), height = Double(max(height, 1))
+        // The fit is known everywhere
+        let count = quantity == .model ? (order == 0 ? 1 : 1600) : max(Double(used.count) / 4, 1), side = (width * height / count).squareRoot()
+        let columns = min(max(Int((width / side).rounded()), 1), 64), rows = min(max(Int((height / side).rounded()), 1), 64)
+        if quantity == .model {
+            let values = (0..<rows * columns).map { i in
+                zeroPoint(x: (Double(i % columns) + 0.5) * width / Double(columns) + 0.5, y: (Double(i / columns) + 0.5) * height / Double(rows) + 0.5).value
+            }
+            return Map(columns: columns, rows: rows, values: values)
+        }
+        var cells = [[Double]](repeating: [], count: rows * columns)
+        for star in used {
+            let column = min(max(Int((star.x - 0.5) / width * Double(columns)), 0), columns - 1), row = min(max(Int((star.y - 0.5) / height * Double(rows)), 0), rows - 1)
+            cells[row * columns + column].append(value(of: quantity, for: star))
+        }
+        return Map(columns: columns, rows: rows, values: cells.map(median))
+    }
+
+    public func value(of quantity: Quantity, for star: Star) -> Double {
+        switch quantity {
+        case .zeroPoint: zeroPoint(x: star.x, y: star.y).value - star.residual
+        case .model: zeroPoint(x: star.x, y: star.y).value
+        case .residual: star.residual
+        case .separation: star.separation
+        }
+    }
+}
+
+/// Fluxes with the noise that an image has in a circle of one size.
+public struct ApertureNoise: Sendable {
+    /// The square of the error is that of the noise of the background, and the light itself over the gain.
+    let background, slope: Double
+
+    /// The signal over the noise for a flux.
+    public func ratio(flux: Double) -> Double { flux / (background + slope * flux).squareRoot() }
+
+    /// The flux that is this many times its error.
+    public func flux(ratio: Double) -> Double {
+        let a = ratio * ratio * slope
+        return (a + (a * a + 4 * ratio * ratio * background).squareRoot()) / 2
+    }
+}
+
 extension DetectedObjects {
-    /// The instrumental magnitude of a star whose flux in the circle is this many times its error.
-    func faintest(ratio: Double) -> Double? {
+    /// Instrumental magnitudes in the circle, with the signal over the noise, and the positions: one for each object.
+    public var measurements: [(magnitude: Double, ratio: Double, x: Double, y: Double)] { objects.map { ($0.circle.magnitude, $0.circle.flux / $0.circle.error, $0.x, $0.y) } }
+
+    /// Nil if it is not known.
+    public var noise: ApertureNoise? {
         // The square of the error is that of the noise of the background, and the light itself over the gain
         let known = objects.map(\.circle).filter { $0.flux > 0 && $0.error > 0 && $0.flux.isFinite && $0.error.isFinite }
         guard !known.isEmpty else { return nil }
@@ -166,8 +229,7 @@ extension DetectedObjects {
         if let fit = RobustFit(known.map { [1 / ($0.error * $0.error), $0.flux / ($0.error * $0.error)] }, known.map { _ in 1 }), fit.parameters[0] > 0, fit.parameters[1] >= 0 {
             (noise, slope) = (fit.parameters[0], fit.parameters[1])
         }
-        let a = ratio * ratio * slope, flux = (a + (a * a + 4 * ratio * ratio * noise).squareRoot()) / 2
-        return flux > 0 ? -2.5 * log10(flux) : nil
+        return ApertureNoise(background: noise, slope: slope)
     }
 }
 

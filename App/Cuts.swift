@@ -100,7 +100,7 @@ struct ProfilePane: View {
         VStack(spacing: 0) {
             HStack {
                 Text(description).textSelection(.enabled)
-                    .help(model.cut?.aperture == nil ? description : description + "\n\nβ is that of the Moffat profile: the smaller, the stronger the wings")
+                    .help(model.cut?.aperture == nil ? description : CircleView.text(model.circleRows))
                 Spacer()
                 if let line = model.cut?.line {
                     let width = Binding(get: { line.width }, set: { width in
@@ -132,6 +132,7 @@ struct ProfilePane: View {
                     }
                 }
                 Toggle("Log", isOn: $options.isProfileLogarithmic)
+                Toggle("Grid", isOn: $viewer.showsPlotGrid)
                 PlotWindowButton(isDetached: model.isPlotDetached) { viewer.togglePlotWindow(of: model) }
                 Button { model.cut = nil } label: { Image(systemName: "xmark") }
                     .buttonStyle(.borderless)
@@ -142,8 +143,9 @@ struct ProfilePane: View {
             .controlSize(.small)
             .padding(.horizontal, 8)
             .frame(height: 24)
-            PlotPane(data: data, zoom: model.plotZoom, isLogarithmic: options.isProfileLogarithmic) { model.marked = $0?.index }
+            PlotPane(data: data, zoom: model.plotZoom, isLogarithmic: options.isProfileLogarithmic, showsGrid: viewer.showsPlotGrid) { model.marked = $0?.index }
         }
+        .task(id: model.measured) { await model.measure() }
     }
 
     private var data: PlotData {
@@ -165,6 +167,9 @@ struct ProfilePane: View {
             data.xLabel = "Radius, pixels"
             data.xRange = 0...aperture.radius
             data.series = [.init(x: profile.radii, y: changed(profile.values, change), style: .points, colour: own?.withAlphaComponent(0.5))]
+            // Half of the width is where the profile is at a half of its height
+            if let fit = profile.fit { data.markers.append(.init(x: fit.fwhm / 2, label: "FWHM / 2", isDimmed: true)) }
+            if model.measured != nil, let light = model.light { data.markers.append(.init(x: light.radius, label: "Aperture")) }
             // Of several images, each has a single line
             if own == nil || profile.fit == nil { data.series.append(.init(x: profile.medianRadii, y: changed(profile.medians, change), colour: own, isReadable: false)) }
             if let fit = profile.fit {
@@ -217,28 +222,103 @@ struct ProfilePane: View {
             return String(format: "Length %.1f px", line.length)
                 + (model.sky?.separation(from: line.from, to: line.to).map { ", " + Self.text(angle: $0) } ?? "")
         case .radial(let aperture, let profile):
-            var parts = [Self.text(profile.center, digits: 2)]
+            // Only what matters most, the rest being in the inspector
+            var parts: [String] = []
             if aperture.isCentering, !profile.isCentered { parts.append("no source found, centred as clicked") }
             if let fit = profile.fit {
-                let scale = model.pixelScale(at: profile.center)
-                parts.append(String(format: "FWHM %.2f px", fit.fwhm) + (scale.map { ", " + Self.text(angle: $0 * fit.fwhm) } ?? ""))
-                parts.append(fit.beta.isFinite ? String(format: "β %.2f", fit.beta) : "Gaussian")
-                parts.append(String(format: "peak %.4g", fit.amplitude))
-                parts.append(String(format: "bkg %.4g", fit.background))
+                parts.append(String(format: "FWHM %.2f px", fit.fwhm) + (model.pixelScale(at: profile.center).map { ", " + Self.text(angle: $0 * fit.fwhm) } ?? ""))
             } else {
                 parts.append("no fit")
             }
+            if let magnitude = model.magnitude, model.measured != nil { parts.append(magnitude) }
             return parts.joined(separator: "   ")
         case nil: return ""
         }
     }
 
     /// FITS has the centre of the first pixel at 1.
-    private static func text(_ position: CGPoint, digits: Int) -> String {
+    fileprivate static func text(_ position: CGPoint, digits: Int) -> String {
         String(format: "x %.\(digits)f  y %.\(digits)f", position.x + 0.5, position.y + 0.5)
     }
 
     static func text(angle: Double) -> String {
         angle < 1 / 60 ? String(format: "%.2f″", angle * 3600) : angle < 1 ? String(format: "%.2f′", angle * 60) : String(format: "%.3f°", angle)
+    }
+}
+
+extension ImageModel {
+    struct CircleRow {
+        let title, value: String
+        var help = ""
+    }
+
+    /// With two digits of the error at least, and all those before the point.
+    private static func text(_ value: Double, error: Double) -> String {
+        guard error > 0 else { return String(format: "%.6g", value) }
+        let digits = min(max(1 - Int(log10(error).rounded(.down)), 0), 12)
+        return String(format: "%.\(digits)f ± %.\(digits)f", value, error)
+    }
+
+    /// What is measured in the circle over it.
+    var circleRows: [CircleRow] {
+        guard case .radial(let aperture, let profile)? = profile else { return [] }
+        let center = profile.center
+        var rows = [CircleRow(title: "Centre", value: ProfilePane.text(center, digits: 2), help: aperture.isCentering && profile.isCentered ? "Of the source" : "As clicked")]
+        if let text = sky?.text(x: center.x + 0.5, y: center.y + 0.5) { rows.append(CircleRow(title: "Sky", value: text)) }
+        rows.append(CircleRow(title: "Radius", value: String(format: "%.4g px", aperture.radius)))
+        if let fit = profile.fit {
+            rows.append(CircleRow(title: "FWHM", value: String(format: "%.2f px", fit.fwhm) + (pixelScale(at: center).map { ", " + ProfilePane.text(angle: $0 * fit.fwhm) } ?? "")))
+            rows.append(CircleRow(title: "Profile", value: fit.beta.isFinite ? String(format: "Moffat, β %.2f", fit.beta) : "Gaussian", help: "β is that of the Moffat profile: the smaller, the stronger the wings"))
+            rows.append(CircleRow(title: "Peak", value: String(format: "%.5g", fit.amplitude), help: "Of the fit, over the background"))
+            rows.append(CircleRow(title: "Background", value: String(format: "%.5g", fit.background)))
+        } else {
+            rows.append(CircleRow(title: "Profile", value: aperture.isCentering && !profile.isCentered ? "no source found" : "no fit"))
+        }
+        if measured != nil, let light {
+            rows.append(CircleRow(title: "Aperture", value: text(length: light.radius, at: center), help: "Radius of the circle that the flux is measured in. It is that of the calibration, and not of the circle shown"))
+            rows.append(CircleRow(title: "Flux", value: Self.text(light.photometry.flux, error: light.photometry.error),
+                                  help: "In the aperture, without the background around"))
+            if let magnitude { rows.append(CircleRow(title: "Magnitude", value: magnitude, help: "Of this flux, by the calibration without its colour term")) }
+        }
+        return rows
+    }
+}
+
+/// What is in the circle over the image, in the inspector.
+struct CircleView: View {
+    let model: ImageModel
+    @AppStorage("showsCircle") private var isExpanded = true
+
+    static func text(_ rows: [ImageModel.CircleRow]) -> String { rows.map { "\($0.title)\t\($0.value)" }.joined(separator: "\n") }
+
+    var body: some View {
+        let rows = model.circleRows
+        DisclosureGroup(isExpanded: $isExpanded) {
+            Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 12, verticalSpacing: 3) {
+                ForEach(rows, id: \.title) { row in
+                    GridRow {
+                        Text(row.title).foregroundStyle(.secondary).fixedSize()
+                        Text(verbatim: row.value).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                    }
+                    .help(row.help)
+                }
+            }
+            .font(.callout.monospacedDigit())
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, 4)
+        } label: {
+            HStack {
+                Text("Circle").font(.headline)
+                Spacer()
+                Button {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(Self.text(rows), forType: .string)
+                } label: { Image(systemName: "doc.on.doc") }
+                    .buttonStyle(.borderless)
+                    .help("Copy all of it")
+                    .accessibilityLabel("Copy")
+            }
+        }
+        .padding(8)
     }
 }

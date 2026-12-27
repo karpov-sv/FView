@@ -200,7 +200,8 @@ public struct DetectedObjects: Sendable {
     public var count: Int { objects.count }
 
     /// As a table, for them to be used as any other. A new one each time, a file being for one thread.
-    public func table(name: String) throws -> FITSFile {
+    /// - Parameter calibration: To have the magnitudes in the system of the catalogue too.
+    public func table(name: String, calibration: Calibration? = nil) throws -> FITSFile {
         func column(_ name: String, _ unit: String? = nil, _ comment: String, isShort: Bool = true, _ value: (Object) -> Double) -> NewColumn {
             let column = NewColumn(name: name, unit: unit, comment: comment, kind: isShort ? .float : .real)
             for object in objects { column.append(value(object)) }
@@ -222,6 +223,13 @@ public struct DetectedObjects: Sendable {
             column("FLUXERR_APER", nil, "Error of FLUX_APER", \.circle.error),
             column("MAG_APER", "mag", "-2.5 log10 of FLUX_APER", \.circle.magnitude),
             column("MAGERR_APER", "mag", "Error of MAG_APER", \.circle.magnitudeError),
+        ]
+        if let calibration {
+            func zero(_ object: Object) -> (value: Double, error: Double) { calibration.zeroPoint(x: object.x, y: object.y) }
+            columns.append(column("MAG_CAL", "mag", calibration.colourTerm == nil ? "MAG_APER with the zero point" : "MAG_APER with the zero point, and no colour term") { $0.circle.magnitude + zero($0).value })
+            columns.append(column("MAGERR_CAL", "mag", "Error of MAG_CAL") { hypot($0.circle.magnitudeError, zero($0).error) })
+        }
+        columns += [
             column("SNR", nil, "FLUX_APER over its error") { $0.circle.flux / $0.circle.error },
             column("FLUX_AUTO", nil, "In an ellipse of 2.5 Kron radii, or of 3.5 A and B at least", \.whole.flux),
             column("FLUXERR_AUTO", nil, "Error of FLUX_AUTO", \.whole.error),

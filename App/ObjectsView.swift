@@ -8,7 +8,15 @@ protocol MadeTable: Sendable {
     func table(name: String) throws -> FITSFile
 }
 
-extension DetectedObjects: MadeTable {}
+/// With their magnitudes in the system of the catalogue.
+struct CalibratedObjects: MadeTable {
+    let objects: DetectedObjects
+    let calibration: Calibration
+
+    func table(name: String) throws -> FITSFile { try objects.table(name: name, calibration: calibration) }
+}
+
+extension DetectedObjects: MadeTable { func table(name: String) throws -> FITSFile { try table(name: name, calibration: nil) } }
 extension Calibration: MadeTable {}
 
 struct FoundObjects {
@@ -37,7 +45,10 @@ struct ObjectsView: View {
     @AppStorage("showsObjects") private var isExpanded = false
 
     /// Those marked now, if they are of this image.
-    private var found: DetectedObjects? { viewer.catalogue.flatMap { $0.detectedIn === model.options ? $0.made as? DetectedObjects : nil } }
+    private var marked: DetectedObjects? { viewer.catalogue.flatMap { $0.detectedIn === model.options ? $0.made as? DetectedObjects ?? ($0.made as? CalibratedObjects)?.objects : nil } }
+
+    /// Or else those found last, as to calibrate the image, unless something has changed since then.
+    private var found: DetectedObjects? { marked ?? model.options.found.flatMap { $0.source == model.source ? $0.objects : nil } }
 
     var body: some View {
         DisclosureGroup(isExpanded: $isExpanded) {
@@ -80,11 +91,15 @@ struct ObjectsView: View {
                     } else if let found {
                         Text(verbatim: "\(found.count) found").foregroundStyle(.secondary)
                         Spacer()
-                        Button("Show Table") { viewer.showCatalogueTable() }
+                        if marked != nil {
+                            Button("Show Table") { viewer.showCatalogueTable() }
+                        } else {
+                            Button("Mark") { viewer.markObjects(found, of: model) }.help("Mark them over the image")
+                        }
                     }
                 }
                 if !model.isDetecting, model.detectionProblem == nil, let found {
-                    Text(String(format: "Median FWHM %.3g px, aperture radius %.3g px", found.width, found.radius)).font(.caption).foregroundStyle(.secondary)
+                    Text("Median FWHM \(model.text(length: found.width))\nAperture radius \(model.text(length: found.radius))").font(.caption).foregroundStyle(.secondary)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -100,8 +115,30 @@ extension ViewerModel {
     /// Finds objects in the image shown, and marks them.
     func detectObjects() {
         guard let image, !image.isDetecting else { return }
-        let name = "\((current.name as NSString).deletingPathExtension) objects"
-        Task { if let objects = await image.detect() { mark(objects, "Objects", as: name, on: image) } }
+        Task { if let objects = await image.detect() { markObjects(objects, of: image) } }
+    }
+
+    /// With their magnitudes, if these are known.
+    func markObjects(_ objects: DetectedObjects, of image: ImageModel) {
+        let calibration = image.options.calibration
+        if let result = calibration.result, calibration.isValid(for: image) {
+            mark(CalibratedObjects(objects: objects, calibration: result), "Objects", as: nameOfObjects, on: image)
+        } else {
+            mark(objects, "Objects", as: nameOfObjects, on: image)
+        }
+    }
+
+    private var nameOfObjects: String { "\((current.name as NSString).deletingPathExtension) objects" }
+
+    /// Marks the stars that the image is calibrated by, or everything found in it.
+    func markCalibration(of image: ImageModel, allObjects: Bool = false) {
+        let model = image.options.calibration
+        guard let result = model.result else { return }
+        if allObjects, let objects = model.objects {
+            mark(CalibratedObjects(objects: objects, calibration: result), "Objects", as: nameOfObjects, on: image)
+        } else {
+            mark(result, "Calibration", as: "\((current.name as NSString).deletingPathExtension) calibration", on: image)
+        }
     }
 
     /// Marks what was made from an image, if it is still shown.
