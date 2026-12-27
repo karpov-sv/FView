@@ -70,6 +70,32 @@ public struct PlotAxis {
             : range.lowerBound + position * (range.upperBound - range.lowerBound)
     }
 
+    // MARK: Zooming
+
+    /// The range after zooming in by a factor, or out if it is less than one, with a position along the axis staying where it is.
+    /// Zooming out stops at the limits, which are what it gives then.
+    public func zoomed(by factor: Double, around position: Double, within limits: ClosedRange<Double>) -> ClosedRange<Double> {
+        let low = self.position(limits.lowerBound), high = self.position(limits.upperBound), span = 1 / factor
+        guard factor > 0, factor.isFinite, low.isFinite, high.isFinite else { return range }
+        var start = position - position * span
+        if factor < 1 {
+            guard span < (high - low) * (1 - 1e-9) else { return limits }
+            start = max(min(start, high - span), low)
+        } else if span < (high - low) * 1e-6 {
+            // Not closer than the points can be told apart
+            return range
+        }
+        return value(at: start)...value(at: start + span)
+    }
+
+    /// The range after moving what is in it by a part of its length, but not past the limits, unless it is there already.
+    public func moved(by shift: Double, within limits: ClosedRange<Double>) -> ClosedRange<Double> {
+        let low = position(limits.lowerBound), high = position(limits.upperBound)
+        guard shift.isFinite, low.isFinite, high.isFinite else { return range }
+        let shift = min(max(shift, min(1 - high, 0)), max(-low, 0))
+        return shift == 0 ? range : value(at: -shift)...value(at: 1 - shift)
+    }
+
     // MARK: Ticks
 
     public func ticks(count: Int) -> [Tick] {

@@ -59,7 +59,7 @@ How an image gets to the screen:
 - `Corrections` (`FITSKit/Corrections.swift`) are chosen for each image in the inspector (`CorrectionsView`), kept in `HDUOptions`, and made into an `ImageCorrection` for a plane, with the map of the background and the pixels of the dark and the flat (`CalibrationFrame`, which images share). It is applied in `FITSFile` to the pixels as they are read, before averaging, and `Smoothing` after it by `readRectangle`, which reads the pixels around too: everything that reads pixels of an image to show or measure them has to be given `ImageModel.correction`. `correctionNumber` tells what was made with an older one.
 - The readout is always from the file, as the pixels on the screen may be averaged.
 
-A plot of a table or of an image profile can move to a window of its own (`PlotWindowController`); `ViewerModel` then keeps the model it is of when another HDU is selected. The zoom is in `PlotZoom`, for it to stay as the view is made anew.
+A plot of a table or of an image profile can move to a window of its own (`PlotWindowController`); `ViewerModel` then keeps the model it is of when another HDU is selected. The zoom is in `PlotZoom`, for it to stay as the view is made anew. Gestures zoom both axes of a plot only if its `PlotData` is a plane (`isPlane`), or its height was chosen already.
 
 For the row selected in a table, `ColumnPlotModel` also plots lists in its cells against each other, with errors, bands, forced photometry and limits found by the names of the columns (`FITSKit/Lists.swift`), and `CutoutsPane` shows the images in its cells, each being a FITS file in memory.
 

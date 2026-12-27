@@ -179,6 +179,7 @@ final class ColumnPlotModel {
     var data: PlotData {
         guard let plot else { return PlotData(series: [], xLabel: "", yLabel: "") }
         var data = PlotData(series: plot.series.map { .init(x: $0.x, y: $0.y, style: .points, error: $0.error) }, xLabel: plot.xLabel, yLabel: plot.yLabel)
+        data.isPlane = true
         if isOfLists {
             for (i, part) in parts.enumerated() where i < data.series.count {
                 // The same for all that is of a band

@@ -78,6 +78,7 @@ Spectra have markers of common lines, shifted by a velocity or a redshift, and f
 - Filters in the [syntax of CFITSIO](https://heasarc.gsfc.nasa.gov/docs/software/fitsio/c/c_user/node101.html), such as `MAG < 18 && DEC > 0`. Names with spaces or signs in them go between dollar signs: `$B-V$ > 1`.
 - Statistics of the columns of numbers, for the rows that satisfy the filter, in the inspector.
 - Plots of any column against another, with logarithmic and flipped axes. Crowded points are coloured by their density.
+- All plots, those of spectra and images too, are zoomed by a pinch, ⌘-scroll or the wheel of a mouse, and moved by scrolling. In plots of columns that is along both axes; in the others the height follows what is in sight. Over the labels of an axis it is for that one only. Double-click to see everything.
 
 Tables of alerts have more for the selected row:
 

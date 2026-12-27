@@ -2819,6 +2819,25 @@ final class Tests: XCTestCase {
         XCTAssertEqual(try table.file.plotLists(of: hdu, row: 0, x: found.x, y: found.y, columns: columns, withForced: true).parts.map(\.kind), [.detection, .detection, .forced])
     }
 
+    func testZoomingOfAxes() {
+        let axis = PlotAxis(0...10)
+        XCTAssertEqual(axis.zoomed(by: 2, around: 0.2, within: 0...10), 1...6)
+        XCTAssertEqual(axis.zoomed(by: 0.5, around: 0.2, within: 0...10), 0...10)
+        XCTAssertEqual(axis.zoomed(by: 1e7, around: 0.5, within: 0...10), 0...10)
+        // Out by the side of the data
+        XCTAssertEqual(PlotAxis(1...6).zoomed(by: 0.625, around: 1, within: 0...10), 0...8)
+        XCTAssertEqual(PlotAxis(1...6).zoomed(by: 0.4, around: 1, within: 0...10), 0...10)
+        XCTAssertEqual(PlotAxis(2...4).moved(by: 0.5, within: 0...10), 1...3)
+        XCTAssertEqual(PlotAxis(2...4).moved(by: 5, within: 0...10), 0...2)
+        XCTAssertEqual(PlotAxis(2...4).moved(by: -5, within: 0...10), 8...10)
+        // It was past them before
+        XCTAssertEqual(PlotAxis(-1...1).moved(by: 0.5, within: 0...10), -1...1)
+        XCTAssertEqual(axis.moved(by: 0.5, within: 0...10), 0...10)
+        let zoomed = PlotAxis(1...10_000, isLogarithmic: true).zoomed(by: 2, around: 0.5, within: 1...10_000)
+        XCTAssertEqual(zoomed.lowerBound, 10, accuracy: 1e-9)
+        XCTAssertEqual(zoomed.upperBound, 1000, accuracy: 1e-7)
+    }
+
     func testNamesOfObjects() throws {
         for text in ["M31", "47 Tuc", "PSR J0437-4715"] { XCTAssertTrue(NameService.isName(text), text) }
         for text in ["", "150.15", "400 10", "10h00m36s -0d12m00s"] { XCTAssertFalse(NameService.isName(text), text) }

@@ -56,6 +56,8 @@ struct PlotData {
     var xRange: ClosedRange<Double>?
     /// Of what is shown at first, on a linear scale. Nil for that of the data.
     var yRange: ClosedRange<Double>?
+    /// Whether both axes are zoomed by gestures, and not only the horizontal one with the other following the points in sight.
+    var isPlane = false
     var isInverted = false
     /// The same for the horizontal axis, and whether it is logarithmic.
     var isFlippedX = false
@@ -151,6 +153,8 @@ final class PlotView: NSView {
     private var fullX: ClosedRange<Double> { get { zoom.full } set { zoom.full = newValue } }
     private var zoomX: ClosedRange<Double>? { get { zoom.x } set { zoom.x = newValue } }
     private var zoomY: ClosedRange<Double>? { get { zoom.y } set { zoom.y = newValue } }
+    /// Of what is seen without any zoom, and of everything, with what is far from the rest. Found when needed.
+    private var heights: (usual: ClosedRange<Double>, whole: ClosedRange<Double>)?
     private var xAxis = PlotAxis(0...1), yAxis = PlotAxis(0...1)
     private var hovered: PlotPoint?
     /// Apart from the rest, for moving the pointer not to draw it all again.
@@ -190,6 +194,7 @@ final class PlotView: NSView {
 
     func update(_ new: PlotData, isLogarithmic: Bool) {
         data = new
+        heights = nil
         self.isLogarithmic = isLogarithmic
         let xs = new.series.lazy.flatMap(\.x).filter(\.isFinite)
         // Still being read, maybe to be the same as before: the zoom is to stay
@@ -221,15 +226,8 @@ final class PlotView: NSView {
         xAxis = PlotAxis(x, isLogarithmic: data.isLogarithmicX)
         if let zoomY {
             yAxis = PlotAxis(zoomY, isLogarithmic: isLogarithmic)
-        } else if zoomX == nil, !isLogarithmic, let yRange = data.yRange {
-            yAxis = PlotAxis(yRange)
         } else {
-            let visible = data.series.filter { !$0.isFlagged }.map { zip($0.x, $0.y).filter { x.contains($0.0) }.map(\.1) }
-            if isLogarithmic, let range = PlotAxis.logarithmicRange(covering: visible, top: zoomX == nil ? data.yRange?.upperBound : nil) {
-                yAxis = PlotAxis(range, isLogarithmic: true)
-            } else {
-                yAxis = PlotAxis(covering: visible.joined())
-            }
+            yAxis = automaticAxis(over: x, usual: zoomX == nil ? data.yRange : nil)
         }
         shading = nil
         needsDisplay = true
@@ -240,6 +238,14 @@ final class PlotView: NSView {
                 if let self, zoomY == nil { onRange?(zoomX) }
             }
         }
+    }
+
+    /// The vertical one, for the points in a horizontal range.
+    private func automaticAxis(over x: ClosedRange<Double>, usual: ClosedRange<Double>?) -> PlotAxis {
+        if !isLogarithmic, let usual { return PlotAxis(usual) }
+        let visible = data.series.filter { !$0.isFlagged }.map { zip($0.x, $0.y).filter { x.contains($0.0) }.map(\.1) }
+        if isLogarithmic, let range = PlotAxis.logarithmicRange(covering: visible, top: usual?.upperBound) { return PlotAxis(range, isLogarithmic: true) }
+        return PlotAxis(covering: visible.joined())
     }
 
     override func setFrameSize(_ size: NSSize) {
@@ -348,6 +354,57 @@ final class PlotView: NSView {
         cursorLayer.path = line
         dotLayer.path = dot
         CATransaction.commit()
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        if event.hasPreciseScrollingDeltas, !event.modifierFlags.contains(.command) {
+            move(by: CGSize(width: event.scrollingDeltaX, height: -event.scrollingDeltaY))
+        } else {
+            zoom(by: exp(event.scrollingDeltaY * (event.hasPreciseScrollingDeltas ? 0.01 : 0.1)), around: location(event))
+        }
+        hover(location(event))
+    }
+
+    override func magnify(with event: NSEvent) {
+        zoom(by: 1 + event.magnification, around: location(event))
+        hover(location(event))
+    }
+
+    private func knownHeights() -> (usual: ClosedRange<Double>, whole: ClosedRange<Double>) {
+        if let heights { return heights }
+        let usual = automaticAxis(over: fullX, usual: data.yRange).range, all = automaticAxis(over: fullX, usual: nil).range
+        let new = (usual, min(usual.lowerBound, all.lowerBound)...max(usual.upperBound, all.upperBound))
+        heights = new
+        return new
+    }
+
+    /// By the axis that the point is next to, or by those that this plot is zoomed by.
+    func zoom(by factor: Double, around point: CGPoint) {
+        guard factor > 0, factor != 1, grabbed == nil, selection == nil else { return }
+        let area = plotArea, isLeft = point.x < area.minX, isBelow = point.y < area.minY, isMap = data.map != nil
+        let isAcross = isMap || !isLeft || isBelow, isUp = isMap || (isLeft ? !isBelow : !isBelow && (data.isPlane || zoomY != nil))
+        let x = min(max((point.x - area.minX) / area.width, 0), 1), y = min(max((point.y - area.minY) / area.height, 0), 1)
+        if isAcross {
+            let new = xAxis.zoomed(by: factor, around: data.isFlippedX ? 1 - x : x, within: fullX)
+            zoomX = new == fullX ? nil : new
+        }
+        if isUp {
+            let (usual, whole) = knownHeights(), isUsual = usual.lowerBound <= yAxis.range.lowerBound && yAxis.range.upperBound <= usual.upperBound
+            // Next to the axis, and once some of it is seen, up to what is far from the rest too
+            let limits = isAcross && isUsual ? usual : whole
+            let new = yAxis.zoomed(by: factor, around: data.isInverted ? 1 - y : y, within: limits)
+            zoomY = zoomX == nil && new == usual ? nil : new
+        }
+        layoutAxes()
+    }
+
+    /// Moves what is seen, but not past the data. The height follows the points unless it was chosen.
+    func move(by shift: CGSize) {
+        guard grabbed == nil, selection == nil, zoomX != nil || zoomY != nil else { return }
+        let area = plotArea
+        if zoomX != nil { zoomX = xAxis.moved(by: shift.width / area.width * (data.isFlippedX ? -1 : 1), within: fullX) }
+        if zoomY != nil { zoomY = yAxis.moved(by: shift.height / area.height * (data.isInverted ? -1 : 1), within: knownHeights().whole) }
+        layoutAxes()
     }
 
     override func mouseDown(with event: NSEvent) {

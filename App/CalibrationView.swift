@@ -362,6 +362,7 @@ struct CalibrationPane: View {
         let stars = calibration.stars
         func x(_ i: Int) -> Double { isByColour ? stars[i].colour : stars[i].magnitude }
         var data = PlotData(series: [], xLabel: isByColour ? model.basis?.colour ?? "Colour" : "\(name), mag", yLabel: "Residual, mag")
+        data.isPlane = true
         for (part, rows) in zip(Self.states, parts) {
             data.series.append(.init(x: rows.map(x), y: rows.map { stars[$0].residual }, style: .points, error: rows.map { stars[$0].error }, symbol: part.state == .used ? .disc : .circle,
                                      colour: part.colour, isFlagged: part.state == .masked, name: part.name))
@@ -399,6 +400,7 @@ struct CalibrationPane: View {
 
     private func depth(_ calibration: Calibration) -> PlotData {
         var data = PlotData(series: [], xLabel: "\(name), mag", yLabel: "S/N")
+        data.isPlane = true
         guard let objects = model.objects else { return data }
         let all = objects.measurements, magnitudes = all.map { $0.magnitude + calibration.zeroPoint(x: $0.x, y: $0.y, magnitude: $0.magnitude).value }
         data.series = [.init(x: magnitudes, y: all.map(\.ratio), style: .points)]
