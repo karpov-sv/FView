@@ -128,6 +128,8 @@ final class ViewerModel: Identifiable {
     /// The one under the pointer, of those side by side.
     var pointed: ImageModel?
     @ObservationIgnored private var groupCut: GroupCut?
+    /// The one shown last, while another one of its group takes long to read.
+    @ObservationIgnored private var hidden: ImageModel?
     @ObservationIgnored private var matched: [UUID: ImageLayout?] = [:]
     var matching = Matching.off {
         didSet {
@@ -286,13 +288,14 @@ final class ViewerModel: Identifiable {
 
     /// Shows another image of the group.
     private func replaceImage(by new: ImageModel) {
-        if let old = image, old !== new {
+        if let old = image ?? hidden, old !== new {
             passPlane(of: old, to: new)
             if matching != .off { carryCut(from: old, to: new) }
         }
         spectrum = nil
         showsData = false
         image = new
+        hidden = nil
     }
 
     private func passPlane(of old: ImageModel, to new: ImageModel) {
@@ -394,6 +397,7 @@ final class ViewerModel: Identifiable {
         overplotZoom = PlotZoom()
         spreadRange = nil
         frame = nil
+        hidden = nil
         groupView = nil
         forgetLayouts()
     }
@@ -484,7 +488,7 @@ final class ViewerModel: Identifiable {
         }
         selection = nil
         current = file
-        _ = expect()
+        _ = expect(isGrouped: false)
         Task { await selectFirst(of: file, startingAt: first) }
     }
 
@@ -517,7 +521,8 @@ final class ViewerModel: Identifiable {
             clear()
             return
         }
-        let isGrouped = image != nil && old.map(groups.group(of: selection).contains) ?? false
+        // There is no image while one is taking long, but its group stays
+        let isGrouped = frame != nil && old.map(groups.group(of: selection).contains) ?? false
         if isGrouped, let known = images[selection], known.isReady {
             isLoading = false
             replaceImage(by: known)
@@ -529,7 +534,7 @@ final class ViewerModel: Identifiable {
             show(plot, isSameGroup: isSameGroup)
             return
         }
-        let asked = expect(), file = current
+        let asked = expect(isGrouped: isGrouped), file = current
         Task {
             if isGrouped, let new = await image(of: selection) {
                 await new.wait()
@@ -587,12 +592,15 @@ final class ViewerModel: Identifiable {
     }
 
     /// What was shown stays until there is something else, unless that takes long: going from one to another is not to flicker.
-    private func expect() -> Int {
+    ///
+    /// - Parameter isGrouped: Whether it is of the group of the image shown, which is not to be forgotten then.
+    private func expect(isGrouped: Bool) -> Int {
         isLoading = true
         let asked = request
         Task {
             try? await Task.sleep(for: .milliseconds(500))
-            if asked == request, isLoading, !showsData { clear() }
+            guard asked == request, isLoading, !showsData else { return }
+            if isGrouped, frame != nil { (hidden, image) = (image ?? hidden, nil) } else { clear() }
         }
         return asked
     }
