@@ -19,8 +19,37 @@ public struct SpectralLines: Sendable {
     public func positions(unit: String, isVacuum: Bool, redshift: Double) -> [(label: String, position: Double)]? {
         guard let scale = Self.units[unit] else { return nil }
         return lines.map { line in
-            (line.label, (isVacuum ? Self.vacuum(line.wavelength) : line.wavelength) * scale * (isSky ? 1 : 1 + redshift))
+            // Light is redshifted in vacuum, wherever it is measured then
+            let position = isSky || redshift == 0 ? nil : Self.vacuum(line.wavelength) * (1 + redshift)
+            return (line.label, (position.map { isVacuum ? $0 : Self.air($0) } ?? (isVacuum ? Self.vacuum(line.wavelength) : line.wavelength)) * scale)
         }
+    }
+
+    /// One of them.
+    public struct Line: Hashable, Sendable {
+        public let group, label: String
+        /// As in the list.
+        public let wavelength: Double
+        /// Whether it stays where it is, whatever the redshift.
+        public let isSky: Bool
+
+        /// Where it is at rest.
+        public func position(unit: String, isVacuum: Bool) -> Double? { SpectralLines.units[unit].map { (isVacuum ? SpectralLines.vacuum(wavelength) : wavelength) * $0 } }
+
+        /// What brings it to a position measured.
+        public func redshift(at position: LineFit.Value, unit: String, isVacuum: Bool) -> LineFit.Value? {
+            guard let scale = SpectralLines.units[unit], position.value > 0 else { return nil }
+            let measured = position.value / scale, ratio = (isVacuum ? measured : SpectralLines.vacuum(measured)) / SpectralLines.vacuum(wavelength)
+            return LineFit.Value(value: ratio - 1, error: ratio * position.error / position.value)
+        }
+    }
+
+    public var all: [Line] { lines.map { Line(group: name, label: $0.label, wavelength: $0.wavelength, isSky: isSky) } }
+
+    /// The line closest to a position, of those that are in the range when moved by the redshift.
+    public static func closest(to position: Double, in range: ClosedRange<Double>, of groups: [SpectralLines], unit: String, isVacuum: Bool, redshift: Double) -> Line? {
+        groups.flatMap { group in zip(group.all, group.positions(unit: unit, isVacuum: isVacuum, redshift: redshift) ?? []).map { ($0, $1.position) } }
+            .filter { range.contains($0.1) }.min { abs($0.1 - position) < abs($1.1 - position) }?.0
     }
 
     /// Morton (2000), as used by VALD.

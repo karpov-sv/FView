@@ -24,6 +24,19 @@ final class LineMarks {
         set { lines = newValue ? Set(AppSettings.shared.lineGroups.map(\.name)) : [] }
     }
 
+    /// The one marked in the range that is the closest to a position.
+    func closest(to position: Double, in range: ClosedRange<Double>, unit: String, isVacuum: Bool) -> SpectralLines.Line? {
+        SpectralLines.closest(to: position, in: range, of: AppSettings.shared.lineGroups.filter { lines.contains($0.name) }, unit: unit, isVacuum: isVacuum, redshift: redshift)
+    }
+
+    /// Moves all of them for a line to be where it was measured.
+    func move(_ line: SpectralLines.Line, by redshift: Double) {
+        lines.insert(line.group)
+        self.redshift = redshift
+        // Out of the reach of the slider
+        if abs(redshift * Self.lightSpeed) > 3000 { shift = .redshift }
+    }
+
     func markers(unit: String, isVacuum: Bool) -> [PlotData.Marker] {
         AppSettings.shared.lineGroups.filter { lines.contains($0.name) }.flatMap { group in
             (group.positions(unit: unit, isVacuum: isVacuum, redshift: redshift) ?? []).map {

@@ -1504,6 +1504,32 @@ final class Tests: XCTestCase {
         XCTAssertEqual([12345.5, 0, 1.00004].map(style.format), ["12345.5", "0", "1"])
     }
 
+    func testLineIdentity() throws {
+        let groups = SpectralLines.all.filter { ["H", "Nebular"].contains($0.name) }, hydrogen = try XCTUnwrap(groups.first)
+        // Where they are put is where they are found, in air and in vacuum, and in any unit
+        for (unit, scale) in [("Å", 1.0), ("nm", 0.1)] {
+            for isVacuum in [false, true] {
+                for z in [-0.001, 0, 0.02, 3] {
+                    for (line, place) in zip(hydrogen.all, try XCTUnwrap(hydrogen.positions(unit: unit, isVacuum: isVacuum, redshift: z))) {
+                        let found = try XCTUnwrap(line.redshift(at: .init(value: place.position, error: 0.1 * scale), unit: unit, isVacuum: isVacuum))
+                        // Below 2000 Å both are in vacuum
+                        if isVacuum || line.wavelength > 2000 && place.position / scale > 2000 || line.wavelength < 2000 { XCTAssertEqual(found.value, z, accuracy: 1e-8) }
+                        XCTAssertEqual(found.error, 0.1 * scale / place.position * (1 + z), accuracy: 1e-6)
+                    }
+                }
+            }
+        }
+        // Lyman alpha, seen in air at a redshift of 3
+        XCTAssertEqual(try XCTUnwrap(hydrogen.positions(unit: "Å", isVacuum: false, redshift: 3)).first!.position, 4862.68 - 1.358, accuracy: 0.003)
+
+        func closest(_ x: Double, _ range: ClosedRange<Double>, _ z: Double = 0) -> SpectralLines.Line? { SpectralLines.closest(to: x, in: range, of: groups, unit: "Å", isVacuum: false, redshift: z) }
+        XCTAssertEqual(closest(6564, 6500...6600)?.label, "Hα")
+        XCTAssertEqual(closest(6580, 6500...6600)?.wavelength, 6583.45)
+        XCTAssertNil(closest(6400, 6390...6410))
+        XCTAssertEqual(closest(6694, 6650...6720, 0.02)?.label, "Hα")
+        XCTAssertNil(hydrogen.all[0].redshift(at: .init(value: 1, error: 1), unit: "Hz", isVacuum: true))
+    }
+
     func testSpectralLines() throws {
         let hydrogen = try XCTUnwrap(SpectralLines.all.first { $0.name == "H" })
         func alpha(_ unit: String, _ isVacuum: Bool, _ z: Double) -> Double? {
@@ -1511,13 +1537,14 @@ final class Tests: XCTestCase {
         }
         XCTAssertEqual(try XCTUnwrap(alpha("Å", false, 0)), 6562.79, accuracy: 1e-6)
         XCTAssertEqual(try XCTUnwrap(alpha("Å", true, 0)), 6564.60, accuracy: 0.01)
-        XCTAssertEqual(try XCTUnwrap(alpha("nm", false, 1)), 1312.558, accuracy: 1e-6)
+        // Shifted in vacuum, and then seen in air
+        XCTAssertEqual(try XCTUnwrap(alpha("nm", false, 1)), 1312.56159, accuracy: 1e-5)
         XCTAssertNil(alpha("keV", false, 0))
         // The sky stays where it is
         let sky = try XCTUnwrap(SpectralLines.all.first(where: \.isSky))
         XCTAssertEqual(sky.positions(unit: "Å", isVacuum: false, redshift: 1)?.first?.position, 4358.34)
         let own = SpectralLines(name: "Custom", lines: [("a", 5000), ("a", 1500)])
-        XCTAssertEqual(own.positions(unit: "nm", isVacuum: false, redshift: 0.1)?.map { ($0.position * 1e6).rounded() / 1e6 }, [550, 165])
+        XCTAssertEqual(own.positions(unit: "nm", isVacuum: false, redshift: 0.1)?.map { ($0.position * 1e5).rounded() / 1e5 }, [550.00062, 165])
         XCTAssertEqual(SpectralLines.all.map(\.lines.count), [19, 17, 27, 19, 11])
     }
 

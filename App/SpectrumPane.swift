@@ -39,10 +39,29 @@ final class SpectrumModel {
         self.options = options
         self.marks = marks
         // It may have been shown before
-        let known = (options.fitted, options.lineShape)
-        (fitted, shape) = known
+        let known = (options.fitted, options.lineShape, options.identified)
+        (fitted, shape, identified) = known
         refit()
     }
+
+    /// What the line fitted is, if told by hand. Otherwise it is the closest of those marked.
+    var identified: SpectralLines.Line? {
+        didSet { options.identified = identified }
+    }
+
+    var closest: SpectralLines.Line? {
+        guard let fit, let unit = plot.wavelengthUnit else { return nil }
+        return marks.closest(to: fit.center.value, in: fit.range, unit: unit, isVacuum: plot.isVacuum)
+    }
+
+    /// With the redshift that it has.
+    var identity: (line: SpectralLines.Line, redshift: LineFit.Value)? {
+        guard let fit, let unit = plot.wavelengthUnit, let line = identified ?? closest else { return nil }
+        return line.redshift(at: fit.center, unit: unit, isVacuum: plot.isVacuum).map { (line, $0) }
+    }
+
+    /// In km/s, as that of the marks.
+    private static func velocity(_ redshift: LineFit.Value) -> LineFit.Value { LineFit.Value(value: redshift.value * LineMarks.lightSpeed, error: redshift.error * LineMarks.lightSpeed) }
 
     /// Nil for the spectrum to be alone.
     func show(_ new: Overplot?) {
@@ -144,11 +163,14 @@ final class SpectrumModel {
         let series = hovered.map(\.series).flatMap { $0 < plot.series.count && count($0) > 0 ? $0 : nil }
             ?? plot.series.indices.max { count($0) < count($1) }
         fitted = series.map { ($0, range) }
+        // It is another line
+        identified = nil
         refit()
     }
 
     func removeFit() {
         fitted = nil
+        identified = nil
         fit = nil
     }
 
@@ -167,6 +189,7 @@ final class SpectrumModel {
         let unit = plot.wavelengthUnit
         var parts = [Self.text(fit.center, unit), "FWHM " + Self.text(fit.fwhm, unit)]
         if unit != nil { parts[1] += String(format: ", %.4g km/s", fit.fwhm.value / fit.center.value * LineMarks.lightSpeed) }
+        if let identity { parts.insert(identity.line.label + " " + Self.text(Self.velocity(identity.redshift), "km/s"), at: 1) }
         if plot.style == .line, let width = fit.equivalentWidth { parts.append("EW " + Self.text(width, unit)) }
         parts.append((plot.style == .line ? "flux " : "area ") + Self.text(fit.flux))
         return parts.joined(separator: "   ")
@@ -189,7 +212,14 @@ final class SpectrumModel {
         func text(_ x: Double) -> String { String(format: "%.7g", x) }
         let range = MeasuredRow(title: "Range", value: "\(text(fitted.range.lowerBound)) – \(text(fitted.range.upperBound))" + (unit.map { " " + $0 } ?? ""), help: "As selected to fit in")
         guard let fit else { return [MeasuredRow(title: "Profile", value: "no line found"), range] }
-        var rows = [MeasuredRow(title: "Centre", value: Self.text(fit.center, unit)), MeasuredRow(title: "FWHM", value: Self.text(fit.fwhm, unit))]
+        var rows = [MeasuredRow(title: "Centre", value: Self.text(fit.center, unit))]
+        if let unit, let (line, redshift) = identity {
+            rows.insert(MeasuredRow(title: "Line", value: line.label, help: identified == nil ? "The closest one marked in the range" : "As chosen"), at: 0)
+            if let rest = line.position(unit: unit, isVacuum: plot.isVacuum) { rows.insert(MeasuredRow(title: "At rest", value: text(rest) + " " + unit, help: plot.isVacuum || line.wavelength < 2000 ? "In vacuum" : "In air"), at: 1) }
+            rows.append(MeasuredRow(title: "Redshift", value: Self.text(redshift), help: "From the wavelengths in vacuum. The motion of the Earth is not corrected for"))
+            rows.append(MeasuredRow(title: "Velocity, km/s", value: Self.text(Self.velocity(redshift)), help: "The redshift times the speed of light. The motion of the Earth is not corrected for"))
+        }
+        rows.append(MeasuredRow(title: "FWHM", value: Self.text(fit.fwhm, unit)))
         if unit != nil {
             let scale = LineMarks.lightSpeed / fit.center.value
             rows.append(MeasuredRow(title: "FWHM, km/s", value: Self.text(LineFit.Value(value: fit.fwhm.value * scale, error: fit.fwhm.error * scale)), help: "As a difference of velocities"))
@@ -341,13 +371,35 @@ private struct FitControls: View {
 
 /// The line fitted, in the inspector.
 struct LineFitView: View {
-    let model: SpectrumModel
+    @Bindable var model: SpectrumModel
 
     var body: some View {
         MeasuredSection(title: "Line Fit", rows: model.fitRows, isExpanded: AppStorage(wrappedValue: true, "showsLineFit")) {
-            Spacer()
-            Button("Clear") { model.removeFit() }.help("Remove the fit")
+            if model.fit != nil, model.hasLines { InspectorRow("Identify as") { lines } }
+            HStack {
+                if model.fit != nil, model.hasLines {
+                    let identity = model.identity
+                    Button("Shift Marks") { if let identity { model.marks.move(identity.line, by: identity.redshift.value) } }
+                        .disabled(identity.map { $0.line.isSky || $0.redshift.value == model.marks.redshift } ?? true)
+                        .help("Move all the lines marked by the redshift of this one")
+                }
+                Spacer()
+                Button("Clear") { model.removeFit() }.help("Remove the fit")
+            }
         }
+    }
+
+    private static func title(_ line: SpectralLines.Line) -> String { line.label + "  " + String(format: "%.7g", line.wavelength) }
+
+    private var lines: some View {
+        Picker("Identify as", selection: $model.identified) {
+            Text(model.closest.map { "Auto – " + Self.title($0) } ?? "Auto – none marked there").tag(SpectralLines.Line?.none)
+            ForEach(AppSettings.shared.lineGroups, id: \.name) { group in
+                Section(group.name) { ForEach(group.all, id: \.self) { Text(Self.title($0)).tag(Optional($0)) } }
+            }
+        }
+        .labelsHidden()
+        .help("The closest of the lines marked in the range of the fit, unless chosen here")
     }
 }
 

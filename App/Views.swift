@@ -568,7 +568,7 @@ struct MeasuredSection<Controls: View>: View {
                     ForEach(rows, id: \.title) { InspectorValue(title: $0.title, value: $0.value).help($0.help) }
                 }
                 .inspectorValues()
-                HStack { controls }
+                controls
             }
             .inspectorControls()
         } label: {

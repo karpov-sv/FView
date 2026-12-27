@@ -37,6 +37,8 @@ final class HDUOptions {
     /// The line fitted in a spectrum, with the number of its series.
     @ObservationIgnored var fitted: (series: Int, range: ClosedRange<Double>)?
     @ObservationIgnored var lineShape = LineFit.Shape.gaussian
+    /// What it is, if told by hand.
+    @ObservationIgnored var identified: SpectralLines.Line?
     /// Of the next line and of the next circle: the last ones used.
     @ObservationIgnored var lineWidth = 1
     @ObservationIgnored var apertureRadius = 20.0

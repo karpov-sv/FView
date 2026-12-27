@@ -288,10 +288,12 @@ struct CircleView: View {
 
     var body: some View {
         MeasuredSection(title: "Circle", rows: model.circleRows, isExpanded: AppStorage(wrappedValue: true, "showsCircle")) {
-            Toggle("Plot", isOn: Binding(get: { viewer.isSeen(.profile, of: model) }, set: { viewer.showCirclePlot($0, of: model) })).toggleStyle(.button)
-                .help("Show the radial profile. The circle and what is measured in it stay without it")
-            Spacer()
-            Button("Clear") { viewer.removeCut(of: model) }.help("Remove the circle and its plot")
+            HStack {
+                Toggle("Plot", isOn: Binding(get: { viewer.isSeen(.profile, of: model) }, set: { viewer.showCirclePlot($0, of: model) })).toggleStyle(.button)
+                    .help("Show the radial profile. The circle and what is measured in it stay without it")
+                Spacer()
+                Button("Clear") { viewer.removeCut(of: model) }.help("Remove the circle and its plot")
+            }
         }
     }
 }
