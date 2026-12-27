@@ -11,7 +11,7 @@ It is fully separate from `../QLFits`, the QuickLook extensions: some of its cod
 `FView.xcodeproj` is generated: edit `project.yml` and run `xcodegen`, also after adding or removing files.
 
 ```sh
-# Build, and run
+# Build, and run; with `install`, also put it into /Applications
 ./build.sh
 open -a "$PWD/build/DerivedData/Build/Products/Release/FView.app" file.fits
 

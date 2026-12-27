@@ -13,9 +13,10 @@ It is written in Swift, with Metal for the images, and needs nothing but the sys
 There are no binaries yet. Building takes Xcode, and no Apple developer account:
 
 ```sh
-./build.sh
-ditto build/DerivedData/Build/Products/Release/FView.app /Applications/FView.app
+./build.sh install
 ```
+
+This puts the app into `/Applications`, in place of the one there: quit it first. For another folder, add it at the end, as in `./build.sh install ~/Applications`. Without `install`, the app stays in `build/DerivedData/Build/Products/Release`. **About FView** tells which build it is.
 
 ## Files
 
