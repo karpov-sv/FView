@@ -329,7 +329,7 @@ struct Parquet {
                 let slice = Array(values.slice(i))
                 guard slice.count == 12 else { return [] }
                 let nanoseconds = Int64(bitPattern: slice[..<8].reversed().reduce(UInt64(0)) { $0 << 8 | UInt64($1) }), seconds = nanoseconds.dividedFloor(by: 1_000_000_000), day = slice[8...].reversed().reduce(Int64(0)) { $0 << 8 | Int64($1) }
-                return Array(time((day - 2_440_588) * 86400 + seconds, nanoseconds - seconds * 1_000_000_000).utf8)
+                return Array(time((day - 2_440_588) * 86400 + seconds, nanoseconds &- seconds &* 1_000_000_000).utf8)
             }
         }
 
@@ -344,8 +344,9 @@ struct Parquet {
             return text
         }
 
-        /// Of days since 1970.
+        /// Of days since 1970. Nothing for those that cannot be real.
         private static func date(_ days: Int) -> String {
+            guard days.magnitude < 1 << 40 else { return "" }
             let shifted = days + 719_468, era = shifted.dividedFloor(by: 146_097), day = shifted - era * 146_097
             let year = (day - day / 1460 + day / 36524 - day / 146_096) / 365, rest = day - (365 * year + year / 4 - year / 100)
             let part = (5 * rest + 2) / 153, month = part < 10 ? part + 3 : part - 9
@@ -393,7 +394,7 @@ struct Parquet {
             case 3:
                 let page = header[8]
                 guard let count = page[1].integer, count >= 0, count <= total - done, count <= largest, let encoding = page[4].integer, let first = page[6].integer, let second = page[5].integer,
-                      first >= 0, second >= 0, first + second <= min(packed, size) else { throw Self.damaged }
+                      first >= 0, second >= 0, first <= packed, second <= packed, first + second <= min(packed, size) else { throw Self.damaged }
                 if leaf.repeated > 0 {
                     repeated += try readRuns(Bytes(rebasing: data[..<first]), width: leaf.repeated.usedBits, count: count).map { UInt8(truncatingIfNeeded: $0) }
                 }

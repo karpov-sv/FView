@@ -66,7 +66,7 @@ struct VOTable {
                     name = attribute("name", attributes) ?? attribute("ID", attributes) ?? ""
                     (fields, columns) = ([], [])
                 } else if equals(tag, "FIELD") {
-                    fields.append(field(attributes, number: fields.count + 1))
+                    fields.append(try field(attributes, number: fields.count + 1))
                     isInField = !isEmpty
                 } else if equals(tag, "VALUES"), isInField, !fields.isEmpty {
                     fields[fields.count - 1].null = attribute("null", attributes).flatMap { Int64($0) }
@@ -124,10 +124,17 @@ struct VOTable {
         return tables
     }
 
-    private func field(_ attributes: Bytes, number: Int) -> Field {
+    private func field(_ attributes: Bytes, number: Int) throws -> Field {
         // "8", "*", "8*" or "2x3"; without it there is a single value
         let size = attribute("arraysize", attributes)
-        let count = size.map { size in size.contains("*") ? nil : size.split(separator: "x").reduce(1) { $0 * (Int($1) ?? 0) } } ?? 1
+        // Not more than there may be in the whole file as bits, but for empty tables
+        let most = max(1_000_000, 8 * bytes.count)
+        var count: Int? = size?.contains("*") == true ? nil : 1
+        for length in size?.split(separator: "x") ?? [] where count != nil {
+            let (product, isOver) = count!.multipliedReportingOverflow(by: max(0, Int(length) ?? 0))
+            guard !isOver, product <= most else { throw FITSError("The cells of this table are too large") }
+            count = product
+        }
         return Field(name: attribute("name", attributes) ?? attribute("ID", attributes) ?? "col\(number)", type: attribute("datatype", attributes) ?? "char",
                      unit: attribute("unit", attributes), count: count)
     }
@@ -158,6 +165,7 @@ struct VOTable {
     private mutating func readStream(_ fields: [Field], _ columns: [NewColumn], isBinary2: Bool, encoding: String?) throws {
         guard encoding == nil || encoding == "base64" else { throw FITSError("Data with the encoding \(encoding ?? "") cannot be read") }
         guard case .text(let text, _) = nextToken() else { return }
+        guard !fields.isEmpty, columns.count == fields.count else { throw FITSError("The data of the table are not in their place") }
         guard let data = Data(base64Encoded: Data(buffer: text), options: .ignoreUnknownCharacters) else { throw FITSError("The data of the table are damaged") }
         try data.withUnsafeBytes { data in
             var at = 0
@@ -167,6 +175,7 @@ struct VOTable {
                 return UnsafeRawBufferPointer(rebasing: data[at..<(at + count)])
             }
             while at < data.count {
+                let start = at
                 let undefined = isBinary2 ? try take((fields.count + 7) / 8) : nil
                 for (i, field) in fields.enumerated() {
                     let count = try field.count ?? Int(take(4).loadUnaligned(as: UInt32.self).bigEndian)
@@ -174,6 +183,8 @@ struct VOTable {
                     let cell = try take(field.type == "bit" ? (count + 7) / 8 : count * size)
                     if let undefined, undefined[i / 8] & (128 >> UInt8(i % 8)) != 0 { columns[i].appendUndefined() } else { Self.append(cell, field, count, columns[i]) }
                 }
+                // There would be no end of them
+                guard at > start else { throw FITSError("The rows of the table are empty") }
             }
         }
     }

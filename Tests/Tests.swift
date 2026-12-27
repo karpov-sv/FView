@@ -2630,6 +2630,16 @@ final class Tests: XCTestCase {
         XCTAssertThrowsError(try other("c.vot", file("<BINARY><STREAM encoding='base64'>QAAA</STREAM></BINARY>")))
         XCTAssertThrowsError(try other("d.vot", "<VOTABLE><RESOURCE><INFO name='QUERY_STATUS' value='ERROR'>No</INFO></RESOURCE></VOTABLE>"))
         XCTAssertThrowsError(try other("e.xml", "<html></html>"))
+        // Damaged ones are to be refused, and not to crash or go on forever
+        func damaged(_ inside: String) -> String { "<VOTABLE><RESOURCE><TABLE><FIELD name='a' \(inside)</TABLE></RESOURCE></VOTABLE>" }
+        let stream = "<STREAM encoding='base64'>AAAAAAAAAAA=</STREAM>"
+        for field in ["datatype='int' arraysize='0'", "datatype='int' arraysize='9223372036854775807x2'", "datatype='int' arraysize='4294967296x4294967296'", "datatype='bit' arraysize='-5'"] {
+            XCTAssertThrowsError(try other("f.vot", damaged("\(field)/><DATA><BINARY>\(stream)</BINARY></DATA>")), field)
+        }
+        XCTAssertThrowsError(try other("g.vot", damaged("datatype='int' arraysize='9223372036854775807'/><DATA><TABLEDATA><TR/></TABLEDATA></DATA>")))
+        XCTAssertThrowsError(try other("h.vot", damaged("datatype='int'/>\(stream)")))
+        XCTAssertThrowsError(try other("i.vot", damaged("datatype='int'/><DATA><FIELD name='b' datatype='int'/><BINARY>\(stream)</BINARY></DATA>")))
+        XCTAssertEqual(try other("j.vot", damaged("datatype='int' arraysize='1x2'/><DATA><BINARY>\(stream)</BINARY></DATA>")).rows, [["0, 0"]])
     }
 
     func testCompressedText() throws {
@@ -2693,6 +2703,12 @@ final class Tests: XCTestCase {
             try damaged.write(to: url)
             _ = try? FITSFile(url: url)
         }
+
+        // Made by hand: days near the ends of 64-bit integers, lengths of levels that overflow when added, and an old timestamp of the least number
+        let days = try open("days.parquet", "UEFSMRYAFkAWQCwWCBYAFgYWBgAA/////////3+UBfX/////fwAAAAAAAACAAAAAAAAAAAAWAhksSAFzFgIAFgQmABgBYSYMABYIGRwZHCYIHBYEGRYAGRgBYRYAFggWYhZiJggAABZiFggAADgAAABQQVIx")
+        XCTAssertEqual(try days.file.readText(days.hdu, columns: days.columns, rows: Array(0..<4)), [["-", "-", "-", "1970-01-01"]])
+        XCTAssertThrowsError(try open("levels.parquet", "UEFSMRYGFhAWEFwWAhYAFgIWABb+//////////8BFv7//////////wESAAAFAAAAAAAAABYCGSxIAXMWAgAWBCYAGAFhABYCGRwZHCYIHBYEGRYAGRgBYRYAFgIWYBZgJggAABZgFgIAADYAAABQQVIx"))
+        XCTAssertNoThrow(try open("old.parquet", "UEFSMRYAFhgWGCwWAhYAFgYWBgAAAAAAAAAAAICMPSUAFgIZLEgBcxYCABYGJgAYAWEAFgIZHBkcJggcFgYZFgAZGAFhFgAWAhY6FjomCAAAFjoWAgAANgAAAFBBUjE="))
     }
 
     func testLongText() throws {
