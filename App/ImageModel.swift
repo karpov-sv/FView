@@ -384,8 +384,8 @@ final class ImageModel {
     }
     /// Of the source in the middle of the circle.
     private(set) var magnitude: String?
-    /// What it is of, and the radius that this was measured in.
-    private(set) var light: (photometry: AperturePhotometry, radius: Double)?
+    /// What it is of, and the radius that this was measured in, or nil if it is by the PSF.
+    private(set) var light: (flux: Double, error: Double, radius: Double?)?
 
     /// Nil if there is nothing to measure, or to calibrate it by.
     var measured: Measured? {
@@ -399,15 +399,21 @@ final class ImageModel {
             (magnitude, light) = (nil, nil)
             return
         }
-        let found = try? await reader.read { [hdu, correction] in
-            try $0.readAperture(hdu, plane: measured.plane, around: measured.center, radius: basis.aperture, gain: measured.gain, corrected: correction)
+        let photometry = result.photometry, psf = options.psf?.psf, objects = options.calibration.objects
+        let found = try? await reader.read { [hdu, correction] file -> (flux: Double, error: Double)? in
+            if photometry == .psf {
+                // Those found are fitted together with their neighbours
+                if let light = objects?.light(at: measured.center) { return light }
+                return try psf.flatMap { psf in try file.readLight(hdu, plane: measured.plane, at: measured.center, by: psf, gain: measured.gain, corrected: correction) }
+            }
+            return try file.readAperture(hdu, plane: measured.plane, around: measured.center, radius: basis.aperture, gain: measured.gain, corrected: correction).map { (flux: $0.flux, error: $0.error) }
         }
         guard measured == self.measured else { return }
         guard let found else {
             (magnitude, light) = (nil, nil)
             return
         }
-        light = (found, basis.aperture)
+        light = (found.flux, found.error, photometry == .psf ? nil : basis.aperture)
         let isSeen = found.flux > 0 && found.flux >= 3 * found.error, instrumental = -2.5 * log10(isSeen ? found.flux : 3 * found.error)
         let zero = result.zeroPoint(x: measured.center.x + 0.5, y: measured.center.y + 0.5, magnitude: instrumental)
         if isSeen {
@@ -433,7 +439,12 @@ final class ImageModel {
         let source = source
         do {
             let area = try await detectionArea()
-            let found = try await Task.detached { [detection] in try area.detect(detection) }.value
+            // By the PSF that is known already too
+            let psf = options.psf.flatMap { $0.source == source ? $0.psf : nil }
+            let found = try await Task.detached { [detection] in
+                let found = try area.detect(detection)
+                return try psf.map { found.count > 0 ? try area.measured(found, by: $0, gain: detection.gain) : found } ?? found
+            }.value
             if found.count > 0 {
                 options.found = FoundObjects(objects: found, source: source)
                 return found
@@ -460,27 +471,39 @@ final class ImageModel {
         return await detect()
     }
 
+    /// With what is needed for the fluxes of this kind, which may have to be found.
+    func objects(by photometry: Photometry) async -> DetectedObjects? {
+        guard let objects = await objects() else { return nil }
+        if photometry == .aperture || objects.hasPSF { return objects }
+        let psf = await withTaskCancellationHandler { await findPSF() } onCancel: { Task { @MainActor in self.cancelPSF() } }
+        return psf == nil ? nil : options.found?.objects
+    }
+
     // MARK: PSF
 
     var psfOptions: PSFOptions { didSet { options.psfOptions = psfOptions } }
     private(set) var psfProblem: String?
-    private var findingPSF: Task<FoundPSF, Error>?
+    private var findingPSF: Task<(FoundPSF, DetectedObjects), Error>?
     var isFindingPSF: Bool { findingPSF != nil }
 
-    /// Finds what stars look like in the plane shown. Nil if they are not good enough, or if it was cancelled.
+    /// Finds what stars look like in the plane shown, and measures the objects by that. Nil if they are not good enough, or if it was cancelled.
     func findPSF() async -> PSF? {
         guard findingPSF == nil, let objects = await objects(), findingPSF == nil else { return nil }
         psfProblem = nil
-        let source = source, options = psfOptions, width = width, height = height
+        let source = source, options = psfOptions, gain = detection.gain, width = width, height = height
         let task = Task { [self] in
-            let area = try await detectionArea(), work = Task.detached { FoundPSF(psf: try area.psf(of: objects, options: options), source: source, width: width, height: height) }
+            let area = try await detectionArea(), work = Task.detached {
+                let psf = try area.psf(of: objects, options: options)
+                return (FoundPSF(psf: psf, source: source, width: width, height: height), try area.measured(objects, by: psf, gain: gain))
+            }
             return try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
         }
         findingPSF = task
         defer { findingPSF = nil }
         do {
-            let found = try await task.value
+            let (found, measured) = try await task.value
             self.options.psf = found
+            self.options.found = FoundObjects(objects: measured, source: source)
             return found.psf
         } catch {
             psfProblem = task.isCancelled ? nil : error.localizedDescription

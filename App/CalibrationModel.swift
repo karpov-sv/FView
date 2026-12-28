@@ -29,6 +29,8 @@ final class CalibrationModel {
         let catalogue: String
         /// Radius of the circles that the fluxes are in, in pixels.
         let aperture: Double
+        /// That the fluxes are by, if they are.
+        var psf: UUID?
     }
 
     /// Nil until known.
@@ -69,7 +71,8 @@ final class CalibrationModel {
     @ObservationIgnored private var refitting: Task<Void, Never>?
     /// What it was found from, to do it again with other options.
     private struct Input {
-        let objects: DetectedObjects
+        var objects: DetectedObjects
+        var psf: UUID?
         let reference: CalibrationReference
         /// Of a catalogue with all of its bands, to look for the closest one.
         let stars: (PhotometricCatalogue, ReferenceStars)?
@@ -89,11 +92,24 @@ final class CalibrationModel {
     /// Whether what is chosen, or the image, is not as it was then.
     func isOutdated(for image: ImageModel) -> Bool {
         guard let basis else { return false }
-        return basis.band != band || basis.source != source || basis.columns != columns || basis.objects != image.source
+        return basis.band != band || basis.source != source || basis.columns != columns || result?.photometry != options.photometry || !isValid(for: image)
     }
 
     /// Whether it is good for what is measured in the image now, whatever is chosen to calibrate by next.
-    func isValid(for image: ImageModel) -> Bool { result != nil && basis?.objects == image.source }
+    func isValid(for image: ImageModel) -> Bool {
+        guard let result, let basis else { return false }
+        return basis.objects == image.source && (result.photometry == .aperture || basis.psf == image.options.psf?.psf.id)
+    }
+
+    /// For the same objects measured by another PSF, or by none. Tells whether the zero point is to be found anew for that.
+    func replace(_ found: FoundObjects, psf: UUID?) -> Bool {
+        guard let result, basis?.objects == found.source, result.photometry == .aperture || psf != nil else { return false }
+        input?.objects = found.objects
+        input?.psf = psf
+        guard result.photometry == .psf, options.photometry == .psf, !isWorking else { return false }
+        refit()
+        return true
+    }
 
     /// Those that the zero point was found with.
     var objects: DetectedObjects? { result == nil ? nil : input?.objects }
@@ -112,13 +128,17 @@ final class CalibrationModel {
     func calibrate(_ image: ImageModel, in viewer: ViewerModel) {
         guard !isWorking else { return }
         (isWorking, problem, status) = (true, nil, "Finding objects…")
-        let band = band, source = source, columns = columns
+        let band = band, source = source, columns = columns, photometry = options.photometry
         task = Task {
             do {
                 guard let sky = image.sky, let region = sky.region(width: image.width, height: image.height) else { throw VizieR.Failure("The image has no coordinates in ICRS or J2000") }
                 guard let scale = image.pixelScale(at: CGPoint(x: image.width / 2, y: image.height / 2)) else { throw VizieR.Failure("The coordinates of the image are not good enough") }
-                guard let objects = await image.objects() else { throw VizieR.Failure(image.detectionProblem ?? "No objects found") }
-                let its = image.source
+                guard await image.objects() != nil else { throw VizieR.Failure(image.detectionProblem ?? "No objects found") }
+                if photometry == .psf { status = "Finding the PSF…" }
+                let before = image.options.psf?.psf.id
+                guard let objects = await image.objects(by: photometry) else { throw VizieR.Failure(image.psfProblem ?? "The PSF was not found") }
+                let its = image.source, psf = image.options.psf?.psf
+                if let psf, psf.id != before { viewer.publishPSF(psf, of: image) }
                 try Task.checkCancellation()
 
                 let reference: CalibrationReference, name: String, colour: String?, catalogue: String
@@ -140,11 +160,11 @@ final class CalibrationModel {
 
                 status = "Fitting…"
                 refitting?.cancel()
-                let input = Input(objects: objects, reference: reference, stars: stars, scale: scale, image: image, viewer: viewer)
+                let input = Input(objects: objects, psf: psf?.id, reference: reference, stars: stars, scale: scale, image: image, viewer: viewer)
                 let (new, closest) = try await Self.fit(input, options, band)
                 try Task.checkCancellation()
                 self.input = input
-                basis = Basis(band: band, source: source, columns: columns, objects: its, name: name, colour: colour, catalogue: catalogue, aperture: objects.radius)
+                basis = Basis(band: band, source: source, columns: columns, objects: its, name: name, colour: colour, catalogue: catalogue, aperture: objects.radius, psf: psf?.id)
                 (result, self.closest) = (new, closest)
                 viewer.showCalibrationPlot(true, of: image)
                 viewer.publishCalibration(of: image, isNew: true)
@@ -169,15 +189,23 @@ final class CalibrationModel {
     private func refit() {
         guard let input, let basis, !isWorking else { return }
         refitting?.cancel()
+        if options.photometry == .psf, !input.objects.hasPSF {
+            // To be found first
+            if let image = input.image, let viewer = input.viewer, basis.objects == image.source { calibrate(image, in: viewer) }
+            return
+        }
         let options = options
         refitting = Task {
             do {
                 let (new, closest) = try await Self.fit(input, options, basis.band)
                 guard !Task.isCancelled else { return }
                 (result, self.closest, problem) = (new, closest, nil)
+                self.basis?.psf = input.psf
                 if let viewer = input.viewer, let image = viewer.image.flatMap({ $0.options.calibration === self ? $0 : nil }) ?? input.image { viewer.publishCalibration(of: image, isNew: false) }
             } catch {
-                if !Task.isCancelled { problem = error.localizedDescription }
+                guard !Task.isCancelled else { return }
+                problem = error.localizedDescription
+                if let image = input.image, !isValid(for: image) { input.viewer?.publishObjects(of: image) }
             }
         }
     }

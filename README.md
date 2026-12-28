@@ -77,7 +77,7 @@ A button over the image turns them off and on, and **View → Use Corrections fo
 - **Radial profile**: centred on the source, with a Moffat fit. Option-click takes the point as it is. What is measured in the circle is in **Circle** of the inspector, to be copied, and **Plot** there hides the profile without removing the circle.
 - **Objects** in the inspector finds stars and galaxies with SEP-X, over a threshold in the noise of the background around, and marks them. They are looked for in the corrected pixels before smoothing. A table of their positions, fluxes and shapes joins the files of the window, to be sorted, filtered, plotted and saved as any other.
 - **Find PSF**, once objects are found, tells what a star looks like in each place of the image: its light there and at the edges, the FWHM, the elongation and the mean profile. It is built by the method of STDPipe, from the brighter stars that are not saturated, with their neighbours subtracted, and changes over the image as a polynomial, whose degree is chosen by the stars themselves or by hand. **Mark** shows the stars that it was found by, with a table of them.
-- Fluxes of the objects, with errors and instrumental magnitudes, are in circles of the same radius for all (`_APER`), which may follow the typical FWHM, and in ellipses of 2.5 Kron radii (`_AUTO`, as of Source Extractor), which have almost all the light. The errors have the noise of the background, and that of the objects if the gain is known.
+- Fluxes of the objects, with errors and instrumental magnitudes, are in circles of the same radius for all (`_APER`), which may follow the typical FWHM, and in ellipses of 2.5 Kron radii (`_AUTO`, as of Source Extractor), which have almost all the light. Once the PSF is found, they are measured by it too (`_PSF`), the stars that overlap being fitted together, with their positions and the quality of the fit: this is better in crowded fields and for faint stars, but not for galaxies. The errors have the noise of the background, and that of the objects if the gain is known.
 
 <img src="Screenshots/image.png" alt="M51 with the radial profile of a star, and what is measured in the circle in the inspector">
 
@@ -90,7 +90,7 @@ A button over the image turns them off and on, and **View → Use Corrections fo
 - The residuals are plotted against the magnitude and the colour: click a point to go to its star. **Map** has the residuals, the zero points or the distances to the catalogue over the image, and **Depth** the signal over the noise of everything found, with the limits.
 - The stars have a table in the window too, and **Mark → All Objects** gives one of everything found with their magnitudes (`MAG_CAL`, without the colour term). The circle over the image then tells the magnitude of its source.
 
-The zero point is for the circles of **Objects** only, so the magnitude of a source is measured in the same aperture whatever the size of the circle over it; the aperture is a line in its plot.
+**Fluxes** chooses what the magnitudes are measured by: the circles of **Objects**, or the PSF, which is found first if it is not known. The zero point is for one of them only, so the magnitude of a source is measured in the same way, whatever the size of the circle over it; the aperture is a line in its plot.
 
 <img src="Screenshots/calibration.png" alt="The open cluster M67 with the stars used for the calibration marked, their residuals against the magnitude, and the zero point in the inspector">
 

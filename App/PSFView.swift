@@ -44,14 +44,14 @@ struct PSFView: View {
         }
         .help("How the shape of the stars changes over the image. It is simpler than chosen if there are not enough stars")
         HStack {
-            Button("Find PSF") { viewer.findPSF() }.disabled(model.isFindingPSF || model.isDetecting).help("Find what a star looks like in each place of the image, by the brighter ones that are not saturated")
+            Button("Find PSF") { viewer.findPSF() }.disabled(model.isFindingPSF || model.isDetecting).help("Find what a star looks like in each place of the image, by the brighter ones that are not saturated. The objects are then measured by it too, those that overlap being fitted together")
             if model.isFindingPSF { ProgressView().controlSize(.small) }
             Spacer()
             if model.isFindingPSF {
                 Button("Cancel") { model.cancelPSF() }
             } else if let found {
                 Button("Mark") { viewer.markPSF(found.psf, of: model) }.disabled(viewer.isMarking(found.psf)).help("Mark the stars that it was found by over the image")
-                Button("Clear") { viewer.clearPSF(of: model) }.help("Forget the PSF, and remove the marks and the table of its stars")
+                Button("Clear") { viewer.clearPSF(of: model) }.help("Forget the PSF with the fluxes by it, and remove the marks and the table of its stars")
             }
         }
         if let problem = model.psfProblem, !model.isFindingPSF {
@@ -64,8 +64,8 @@ struct PSFView: View {
     private func result(_ found: FoundPSF) -> some View {
         let psf = found.psf, middle = found.middle
         HStack(alignment: .top, spacing: 8) {
-            PSFPictures(shapes: found.shapes).frame(width: 108, height: 108)
-                .help(found.shapes.count > 1 ? "The PSF in the middle of the image and near its edges" : "The PSF, the same all over the image")
+            PSFPictures(shapes: found.shapes).frame(width: PSFPictures.width, height: PSFPictures.width)
+                .help(found.shapes.count > 1 ? "The PSF in the middle of the image and near its edges, in the pixels of the image" : "The PSF in the pixels of the image, the same all over it")
             PSFProfiles(shapes: found.shapes).frame(maxWidth: .infinity).frame(height: 108)
                 .help("Mean light at each distance from the middle of a star, in the middle of the image and, dimmed, near its edges")
         }
@@ -88,13 +88,17 @@ struct PSFView: View {
 /// Where each one is in the image.
 private struct PSFPictures: View {
     let shapes: [PSF.Shape]
+    static let width = 108.0
 
     var body: some View {
         let side = shapes.count > 1 ? 3 : 1, reach = 2.5 * (shapes.map(\.fwhm).filter(\.isFinite).max() ?? 4)
         Grid(horizontalSpacing: 1, verticalSpacing: 1) {
             ForEach((0..<side).reversed(), id: \.self) { row in
                 GridRow { ForEach(0..<side, id: \.self) { column in
-                    if let image = Self.image(shapes[row * side + column], reach: reach) { Image(decorative: image, scale: 1).resizable().interpolation(.medium) } else { Color.black }
+                    if let image = Self.image(shapes[row * side + column], reach: reach) { 
+                        // Its pixels are to be seen, unless there are more of them than those of the screen
+                        Image(decorative: image, scale: 1).resizable().interpolation(Double(image.width * side) <= Self.width ? .none : .medium)
+                    } else { Color.black }
                 } }
             }
         }
@@ -104,7 +108,7 @@ private struct PSFPictures: View {
     /// With the wings seen too.
     /// - Parameter reach: From the middle to the edge, in pixels, the same for all.
     static func image(_ shape: PSF.Shape, reach: Double) -> CGImage? {
-        let (side, scale, values) = shape.picture, middle = (side - 1) / 2, half = min(Int(reach * scale), middle), size = 2 * half + 1
+        let (side, values) = shape.picture, middle = (side - 1) / 2, half = min(Int(reach.rounded(.up)), middle), size = 2 * half + 1
         guard half > 0, values.count == side * side else { return nil }
         let highest: Double = asinh(30)
         let bytes = (0..<size * size).map { (i: Int) -> UInt8 in
@@ -115,7 +119,7 @@ private struct PSFPictures: View {
         }
         guard let data = CGDataProvider(data: Data(bytes) as CFData) else { return nil }
         return CGImage(width: size, height: size, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: size, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGBitmapInfo(rawValue: 0),
-                       provider: data, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+                       provider: data, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
     }
 }
 
@@ -153,8 +157,29 @@ extension ViewerModel {
     /// Finds the PSF of the image shown.
     func findPSF() {
         guard let image, !image.isFindingPSF else { return }
-        // Those marked already are to be of the new one
-        Task { if let psf = await image.findPSF(), image.options.tables[.psf]?.file.flatMap(Document.of) != nil { publish(psf, of: image, marks: isMarking(.psf, of: image)) } }
+        Task {
+            guard let psf = await image.findPSF() else { return }
+            publishPSF(psf, of: image)
+            publishMeasured(in: image)
+        }
+    }
+
+    /// Those marked already are to be of the new one.
+    func publishPSF(_ psf: PSF, of image: ImageModel) {
+        if image.options.tables[.psf]?.file.flatMap(Document.of) != nil { publish(psf, of: image, marks: isMarking(.psf, of: image)) }
+    }
+
+    /// Brings the objects in their table and in the calibration to what they are now, being the same ones but with other fluxes by the PSF, or without them.
+    private func publishMeasured(in image: ImageModel) {
+        guard let found = image.options.found else { return }
+        // It makes the table once it is done
+        if !image.options.calibration.replace(found, psf: image.options.psf?.psf.id) { publishObjects(of: image) }
+    }
+
+    func publishObjects(of image: ImageModel) {
+        let isMarked = isMarking(.objects, of: image)
+        guard let found = image.options.found, isMarked || image.options.tables[.objects]?.file.flatMap(Document.of) != nil else { return }
+        publish(made(of: found.objects, in: image), of: image, marks: isMarked)
     }
 
     func markPSF(_ psf: PSF, of image: ImageModel) { mark(psf, of: image) }
@@ -164,5 +189,8 @@ extension ViewerModel {
     func clearPSF(of image: ImageModel) {
         image.options.psf = nil
         clear(.psf, of: image)
+        guard let found = image.options.found, found.objects.hasPSF else { return }
+        image.options.found = FoundObjects(objects: found.objects.withoutPSF, source: found.source)
+        publishMeasured(in: image)
     }
 }

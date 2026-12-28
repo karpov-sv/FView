@@ -16,9 +16,20 @@ struct CalibrationView: View {
                 band
                 source
                 if let table = columns { TableColumns(columns: table, chosen: $model.columns) }
+                InspectorRow("Fluxes") {
+                    Picker("Fluxes", selection: $model.options.photometry) {
+                        Text("Aperture").tag(Photometry.aperture)
+                        Text("PSF").tag(Photometry.psf)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .fixedSize()
+                    .disabled(model.isWorking || image.isFindingPSF)
+                }
+                .help("What the magnitudes are measured by, a zero point being for one of them only. The PSF is better where the stars overlap, and for the faint ones, but not for galaxies. It is found first if it is not known")
                 DisclosureGroup("Options", isExpanded: $showsOptions) { CalibrationOptionsView(options: $model.options).padding(.top, 4) }
                 HStack {
-                    Button("Calibrate") { model.calibrate(image, in: viewer) }.disabled(model.isWorking || image.isDetecting || image.overview == nil)
+                    Button("Calibrate") { model.calibrate(image, in: viewer) }.disabled(model.isWorking || image.isDetecting || image.isFindingPSF || image.overview == nil)
                         .help("Finds the objects, if they are not found yet, and the stars of the catalogue among them")
                     if model.isWorking {
                         ProgressView().controlSize(.small)
@@ -112,11 +123,11 @@ struct CalibrationView: View {
     @ViewBuilder
     private func summary(_ result: Calibration, _ basis: CalibrationModel.Basis) -> some View {
         Divider()
-        let isOutdated = model.isOutdated(for: image)
+        let isOutdated = model.isOutdated(for: image), isByPSF = result.photometry == .psf
         Group {
             Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 8, verticalSpacing: 3) {
                 row("Zero point", String(format: "%.3f ± %.3f", result.zeroPoint, result.zeroPointError) + system(basis))
-                    .help("The magnitude of a star with one unit of flux, in the aperture that the objects are measured in: with a radius of \(basis.aperture.formatted(.number.precision(.significantDigits(3)))) pixels")
+                    .help("The magnitude of a star with one unit of flux, " + (isByPSF ? "by the PSF" : "in the aperture that the objects are measured in: with a radius of \(basis.aperture.formatted(.number.precision(.significantDigits(3)))) pixels"))
                 if let range = result.range { row("Over the image", String(format: "%.3f – %.3f", range.lowerBound, range.upperBound)) }
                 if let term = result.colourTerm, let colour = basis.colour {
                     row("Measures", Self.measured(basis.name, colour, term))
@@ -126,15 +137,19 @@ struct CalibrationView: View {
                 }
                 if let added = result.addedFlux {
                     row("Added flux", String(format: "%+.4g ± %.2g", added.value, added.error))
-                        .help("What the flux in the aperture lacks" + String(format: ", which is %+.3g for a pixel of it: the background that was subtracted is off by that", added.value / (.pi * basis.aperture * basis.aperture)))
+                        .help(isByPSF ? "What the fluxes by the PSF lack" : "What the flux in the aperture lacks" + String(format: ", which is %+.3g for a pixel of it: the background that was subtracted is off by that", added.value / (.pi * basis.aperture * basis.aperture)))
                 }
                 if let slope = result.nonlinearity {
                     row("Non-linearity", String(format: "%+.4f ± %.4f", slope.value, slope.error)).help("Magnitudes for each magnitude, from the middle of those of the stars, which the zero point is for")
                 }
                 row("Scatter", String(format: "%.3f", result.scatter)).help("Deviation of the stars used from the fit")
                 row("Stars", "\(result.count(.used)) of \(result.stars.count)" + (result.count(.clipped) > 0 ? ", \(result.count(.clipped)) thrown out" : ""))
-                if let depth = result.depth { row("Depth", String(format: "%.2f", depth) + " at S/N = 5").help("In the same aperture, for a star without the colour term") }
-                row("Aperture", image.text(length: basis.aperture)).help("Radius of the circles that the fluxes are measured in, as chosen in Objects")
+                if let depth = result.depth { row("Depth", String(format: "%.2f", depth) + " at S/N = 5").help((isByPSF ? "By the PSF" : "In the same aperture") + ", for a star without the colour term") }
+                if isByPSF {
+                    row("Fluxes", "by the PSF").help("With the stars that overlap fitted together")
+                } else {
+                    row("Aperture", image.text(length: basis.aperture)).help("Radius of the circles that the fluxes are measured in, as chosen in Objects")
+                }
                 row("By", basis.catalogue)
             }
             .inspectorValues()
@@ -345,11 +360,11 @@ struct CalibrationPane: View {
 
     private func readout(_ calibration: Calibration, _ view: CalibrationModel.View, _ parts: [[Int]]) -> String {
         if view == .depth {
-            guard let objects = model.objects else { return "" }
-            guard let i = hovered.flatMap({ $0.series == 0 ? $0.index : nil }) ?? rows(calibration, ofObjects: true).first, objects.measurements.indices.contains(i) else {
-                return calibration.depth.map { String(format: "\(name) = %.2f at S/N = 5", $0) } ?? "\(objects.count) objects"
+            guard let measurements = model.objects?.measurements(by: calibration.photometry) else { return "" }
+            guard let i = hovered.flatMap({ $0.series == 0 ? $0.index : nil }) ?? rows(calibration, ofObjects: true).first, measurements.indices.contains(i) else {
+                return calibration.depth.map { String(format: "\(name) = %.2f at S/N = 5", $0) } ?? "\(measurements.count) objects"
             }
-            let its = objects.measurements[i]
+            let its = measurements[i]
             return String(format: "\(name) = %.3f   S/N %.3g   x %.1f  y %.1f", its.magnitude + calibration.zeroPoint(x: its.x, y: its.y, magnitude: its.magnitude).value, its.ratio, its.x, its.y)
         }
         guard let i = star(hovered, parts) ?? rows(calibration, ofObjects: false).first, calibration.stars.indices.contains(i) else { return view == .map ? "Medians of the stars used" : "Measured − catalogue" }
@@ -402,10 +417,10 @@ struct CalibrationPane: View {
         var data = PlotData(series: [], xLabel: "\(name), mag", yLabel: "S/N")
         data.isPlane = true
         guard let objects = model.objects else { return data }
-        let all = objects.measurements, magnitudes = all.map { $0.magnitude + calibration.zeroPoint(x: $0.x, y: $0.y, magnitude: $0.magnitude).value }
+        let all = objects.measurements(by: calibration.photometry), magnitudes = all.map { $0.magnitude + calibration.zeroPoint(x: $0.x, y: $0.y, magnitude: $0.magnitude).value }
         data.series = [.init(x: magnitudes, y: all.map(\.ratio), style: .points)]
         data.pointSize = all.count < 1000 ? 5 : 3
-        guard let noise = objects.noise else { return data }
+        guard let noise = objects.noise(by: calibration.photometry) else { return data }
         func limit(_ ratio: Double) -> Double { calibration.calibrated(-2.5 * log10(noise.flux(ratio: ratio))) }
         data.markers = [10, 5, 3].map { .init(x: limit($0), label: String(format: "S/N %.0f: %.2f", $0, limit($0)), isDimmed: $0 != 5) }
         if let range = Self.range(magnitudes + [limit(3)]) {

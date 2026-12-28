@@ -2,6 +2,8 @@ import Foundation
 
 /// How to find the zero point of an image.
 public struct CalibrationOptions: Equatable, Sendable {
+    /// What the magnitudes are measured by.
+    public var photometry = Photometry.aperture
     public var usesColour = true
     /// To be used instead of finding it.
     public var fixedColour: Double?
@@ -78,6 +80,8 @@ public struct Calibration: Sendable {
     public let separation, radius: Double
     /// The magnitude of a star with the signal of five times the noise, without the colour term. Nil if the noise is not known.
     public let depth: Double?
+    /// What it is for.
+    public let photometry: Photometry
     /// What is to be kept in mind.
     public let notes: [String]
     let fit: Fit
@@ -112,12 +116,13 @@ public struct Calibration: Sendable {
         let pairs = points.matches(others, within: radius)
         guard !pairs.isEmpty else { throw FITSError(String(format: "No objects within %.2g″ of the stars of the catalogue. The coordinates of the image may be wrong", radius * 3600)) }
 
-        let its = pairs.map { objects[$0.0] }, circles = its.map(\.element.circle)
+        let photometry = options.photometry, its = pairs.map { objects[$0.0] }, lights = its.map { $0.element.light(by: photometry) }
         let magnitudes = pairs.map { stars.magnitudes[$0.1] }, colours = stars.hasColour ? pairs.map { stars.first[$0.1] - stars.second[$0.1] } : nil
-        let fit = try Fit(magnitudes: circles.map(\.magnitude), errors: circles.map(\.magnitudeError), flags: its.map(\.element.flags), x: its.map(\.element.x), y: its.map(\.element.y),
+        let fit = try Fit(magnitudes: lights.map(\.magnitude), errors: lights.map(\.magnitudeError), flags: its.map { $0.element.flags(by: photometry) }, x: its.map(\.element.x), y: its.map(\.element.y),
                           catalogue: magnitudes, catalogueErrors: pairs.map { stars.errors[$0.1] }, colours: colours, options: options)
 
         self.fit = fit
+        self.photometry = photometry
         self.stars = its.indices.map { i in
             Star(row: its[i].offset, x: its[i].element.x, y: its[i].element.y, ra: its[i].element.sky!.longitude, dec: its[i].element.sky!.latitude, magnitude: magnitudes[i], colour: colours?[i] ?? .nan, residual: -fit.residuals[i], error: fit.errors[i], separation: pairs[i].2 * 3600,
                  state: fit.isUsed[i] ? .used : fit.isSound[i] ? .clipped : .masked)
@@ -132,7 +137,7 @@ public struct Calibration: Sendable {
         scatter = (used.reduce(0) { $0 + ($1 - mean) * ($1 - mean) } / Double(used.count)).squareRoot()
         separation = median(pairs.map(\.2)) * 3600
         self.radius = radius * 3600
-        depth = found.noise.map { [zeroPoint] in
+        depth = found.noise(by: photometry).map { [zeroPoint] in
             let limit = -2.5 * log10($0.flux(ratio: 5))
             return limit + zeroPoint + fit.shift(limit)
         }
@@ -213,7 +218,7 @@ extension Calibration {
     }
 }
 
-/// Fluxes with the noise that an image has in a circle of one size.
+/// Fluxes with the noise that an image has in a circle of one size, or under the PSF.
 public struct ApertureNoise: Sendable {
     /// The square of the error is that of the noise of the background, and the light itself over the gain.
     let background, slope: Double
@@ -229,13 +234,18 @@ public struct ApertureNoise: Sendable {
 }
 
 extension DetectedObjects {
-    /// Instrumental magnitudes in the circle, with the signal over the noise, and the positions: one for each object.
-    public var measurements: [(magnitude: Double, ratio: Double, x: Double, y: Double)] { objects.map { ($0.circle.magnitude, $0.circle.flux / $0.circle.error, $0.x, $0.y) } }
+    /// Instrumental magnitudes, with the signal over the noise, and the positions: one for each object.
+    public func measurements(by photometry: Photometry) -> [(magnitude: Double, ratio: Double, x: Double, y: Double)] {
+        objects.map { object in
+            let light = object.light(by: photometry)
+            return (light.magnitude, light.flux / light.error, object.x, object.y)
+        }
+    }
 
     /// Nil if it is not known.
-    public var noise: ApertureNoise? {
+    public func noise(by photometry: Photometry) -> ApertureNoise? {
         // The square of the error is that of the noise of the background, and the light itself over the gain
-        let known = objects.map(\.circle).filter { $0.flux > 0 && $0.error > 0 && $0.flux.isFinite && $0.error.isFinite }
+        let known = objects.map { $0.light(by: photometry) }.filter { $0.flux > 0 && $0.error > 0 && $0.flux.isFinite && $0.error.isFinite }
         guard !known.isEmpty else { return nil }
         var noise = median(known.map { $0.error * $0.error }), slope = 0.0
         if let fit = RobustFit(known.map { [1 / ($0.error * $0.error), $0.flux / ($0.error * $0.error)] }, known.map { _ in 1 }), fit.parameters[0] > 0, fit.parameters[1] >= 0 {

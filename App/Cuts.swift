@@ -170,7 +170,7 @@ struct ProfilePane: View {
             data.series = [.init(x: profile.radii, y: changed(profile.values, change), style: .points, colour: own?.withAlphaComponent(0.5))]
             // Half of the width is where the profile is at a half of its height
             if let fit = profile.fit { data.markers.append(.init(x: fit.fwhm / 2, label: "FWHM / 2", isDimmed: true)) }
-            if model.measured != nil, let light = model.light { data.markers.append(.init(x: light.radius, label: "Aperture")) }
+            if model.measured != nil, let radius = model.light?.radius { data.markers.append(.init(x: radius, label: "Aperture")) }
             // Of several images, each has a single line
             if own == nil || profile.fit == nil { data.series.append(.init(x: profile.medianRadii, y: changed(profile.medians, change), colour: own, isReadable: false)) }
             if let fit = profile.fit {
@@ -272,9 +272,9 @@ extension ImageModel {
             rows.append(MeasuredRow(title: "Profile", value: aperture.isCentering && !profile.isCentered ? "no source found" : "no fit"))
         }
         if measured != nil, let light {
-            rows.append(MeasuredRow(title: "Aperture", value: text(length: light.radius, at: center), help: "Radius of the circle that the flux is measured in. It is that of the calibration, and not of the circle shown"))
-            rows.append(MeasuredRow(title: "Flux", value: Self.text(light.photometry.flux, error: light.photometry.error),
-                                  help: "In the aperture, without the background around"))
+            if let radius = light.radius { rows.append(MeasuredRow(title: "Aperture", value: text(length: radius, at: center), help: "Radius of the circle that the flux is measured in. It is that of the calibration, and not of the circle shown")) }
+            rows.append(MeasuredRow(title: "Flux", value: Self.text(light.flux, error: light.error),
+                                  help: light.radius == nil ? "By the PSF, as the calibration is, together with the objects around if it is one of those found" : "In the aperture, without the background around"))
             if let magnitude { rows.append(MeasuredRow(title: "Magnitude", value: magnitude, help: "Of this flux, by the calibration without its colour term")) }
         }
         return rows

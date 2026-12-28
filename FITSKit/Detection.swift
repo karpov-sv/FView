@@ -205,6 +205,8 @@ public struct DetectedObjects: Sendable {
         let flux: Double
         let peak, fwhm, a, b, theta, kron: Double
         let count, flags: Int
+        /// Once the PSF of the image is known.
+        var psf: PSFLight?
     }
     struct Flux {
         let flux, error: Double
@@ -212,7 +214,7 @@ public struct DetectedObjects: Sendable {
         var magnitudeError: Double { flux > 0 ? 2.5 / log(10) * error / flux : .nan }
     }
     /// The brightest ones first.
-    let objects: [Object]
+    var objects: [Object]
     /// Typical FWHM, and the radius of the circles, in pixels.
     public let width, radius: Double
     public var count: Int { objects.count }
@@ -242,10 +244,26 @@ public struct DetectedObjects: Sendable {
             column("MAG_APER", "mag", "-2.5 log10 of FLUX_APER", \.circle.magnitude),
             column("MAGERR_APER", "mag", "Error of MAG_APER", \.circle.magnitudeError),
         ]
+        if hasPSF {
+            columns += [
+                column("X_PSF", "pix", "Centre by the PSF, the first pixel being 1", isShort: false) { $0.psf?.x ?? .nan },
+                column("Y_PSF", "pix", "Centre by the PSF, the first pixel being 1", isShort: false) { $0.psf?.y ?? .nan },
+                column("XERR_PSF", "pix", "Error of X_PSF") { $0.psf?.xError ?? .nan },
+                column("YERR_PSF", "pix", "Error of Y_PSF") { $0.psf?.yError ?? .nan },
+                column("FLUX_PSF", nil, "By the PSF, together with the objects around") { $0.light(by: .psf).flux },
+                column("FLUXERR_PSF", nil, "Error of FLUX_PSF") { $0.light(by: .psf).error },
+                column("MAG_PSF", "mag", "-2.5 log10 of FLUX_PSF") { $0.light(by: .psf).magnitude },
+                column("MAGERR_PSF", "mag", "Error of MAG_PSF") { $0.light(by: .psf).magnitudeError },
+                column("CHI2_PSF", nil, "Of the fit by the PSF, for a degree of freedom") { $0.psf?.chi2 ?? .nan },
+                column("FLAGS_PSF", "1: moved by more than a pixel, 16 and 32: pixels missing") { $0.psf?.flags ?? 0 },
+            ]
+        }
         if let calibration {
-            func zero(_ object: Object) -> (value: Double, error: Double) { calibration.zeroPoint(x: object.x, y: object.y, magnitude: object.circle.magnitude) }
-            columns.append(column("MAG_CAL", "mag", calibration.colourTerm == nil ? "MAG_APER with the zero point" : "MAG_APER with the zero point, and no colour term") { $0.circle.magnitude + zero($0).value })
-            columns.append(column("MAGERR_CAL", "mag", "Error of MAG_CAL") { hypot($0.circle.magnitudeError, zero($0).error) })
+            let name = calibration.photometry == .psf ? "MAG_PSF" : "MAG_APER"
+            func light(_ object: Object) -> Flux { object.light(by: calibration.photometry) }
+            func zero(_ object: Object) -> (value: Double, error: Double) { calibration.zeroPoint(x: object.x, y: object.y, magnitude: light(object).magnitude) }
+            columns.append(column("MAG_CAL", "mag", calibration.colourTerm == nil ? "\(name) with the zero point" : "\(name) with the zero point, and no colour term") { light($0).magnitude + zero($0).value })
+            columns.append(column("MAGERR_CAL", "mag", "Error of MAG_CAL") { hypot(light($0).magnitudeError, zero($0).error) })
         }
         columns += [
             column("SNR", nil, "FLUX_APER over its error") { $0.circle.flux / $0.circle.error },

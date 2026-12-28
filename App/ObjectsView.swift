@@ -140,7 +140,7 @@ extension ViewerModel {
     }
 
     /// With their magnitudes, if these are known.
-    private func made(of objects: DetectedObjects, in image: ImageModel) -> any MadeTable {
+    func made(of objects: DetectedObjects, in image: ImageModel) -> any MadeTable {
         let calibration = image.options.calibration
         if let result = calibration.result, calibration.isValid(for: image) { return CalibratedObjects(objects: objects, calibration: result) }
         return objects

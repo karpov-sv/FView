@@ -65,8 +65,8 @@ public struct PSF: Sendable {
         public let angle: Double
         /// Mean light at each distance from the middle of it, the peak being 1.
         public let profile: [(radius: Double, value: Double)]
-        /// The light by rows from the bottom, to that of the peak, `scale` cells to a pixel.
-        public let picture: (side: Int, scale: Double, values: [Double])
+        /// What pixels of the image get, by rows from the bottom, to the peak: the star is in the middle of that in the middle.
+        public let picture: (side: Int, values: [Double])
     }
 
     public func shape(x: Double, y: Double) -> Shape {
@@ -80,7 +80,7 @@ public struct PSF: Sendable {
         let reach = centre * sampling, steps = 100, step = reach / Double(steps)
         let cells = (0...(2 * steps)).flatMap { j in (0...(2 * steps)).map { i in value(Double(i - steps) * step, Double(j - steps) * step) } }
         let highest = cells.max() ?? 0, level = highest / 2
-        guard highest > 0 else { return Shape(fwhm: .nan, elongation: .nan, angle: .nan, profile: [], picture: (0, 1, [])) }
+        guard highest > 0 else { return Shape(fwhm: .nan, elongation: .nan, angle: .nan, profile: [], picture: (0, [])) }
         var count = 0.0, x = 0.0, y = 0.0, xx = 0.0, yy = 0.0, xy = 0.0
         for (k, cell) in cells.enumerated() where cell > level {
             let i = Double(k % (2 * steps + 1) - steps) * step, j = Double(k / (2 * steps + 1) - steps) * step
@@ -102,10 +102,19 @@ public struct PSF: Sendable {
                 return sum + value(x + radius * cos(angle), y + radius * sin(angle))
             } / Double(directions) / highest)
         }
-        let scale = 4.0, side = Int(Double(nodes - 1) * sampling * scale) + 1, offset = Double(side - 1) / 2
-        let picture = (0..<side * side).map { value((Double($0 % side) - offset) / scale, (Double($0 / side) - offset) / scale) / highest }
+        let half = Int(reach), side = 2 * half + 1
+        let picture = (0..<side * side).map { value(Double($0 % side - half), Double($0 / side - half)) / highest }
         return Shape(fwhm: 2 * (count * step * step / .pi).squareRoot(), elongation: short > 0 ? (long / short).squareRoot() : .nan, angle: atan2(2 * xy, xx - yy) * 90 / .pi,
-                     profile: profile, picture: (side, scale, picture))
+                     profile: profile, picture: (side, picture))
+    }
+
+    /// The part of the light of a star in a place that a pixel gets, by how far its middle is from the star.
+    func light(x: Double, y: Double) -> (Double, Double) -> Double {
+        let grid = spline.combined(Self.terms((x - middle.x) / half.x, (y - middle.y) / half.y, degree: degree)), centre = Double(nodes - 1) / 2
+        return { [spline, sampling, nodes] x, y in
+            let at = (x: centre + x / sampling, y: centre + y / sampling), last = Double(nodes - 1)
+            return at.x >= 0 && at.y >= 0 && at.x <= last && at.y <= last ? spline.value(grid, at.x, at.y) / (sampling * sampling) : 0
+        }
     }
 
     // MARK: Table

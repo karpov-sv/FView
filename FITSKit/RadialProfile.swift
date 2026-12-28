@@ -320,11 +320,10 @@ public struct AperturePhotometry: Sendable, Equatable {
     /// Parts of the side of a pixel to be in the circle or out of it.
     private static let parts = 10
 
-    /// Nil if some of the pixels are missing.
-    init?(_ box: PixelBox, around center: CGPoint, radius: Double, gain: Double?) {
-        let x = Double(center.x), y = Double(center.y)
+    /// The background around, with its deviation and the count of the pixels.
+    static func ring(_ box: PixelBox, around center: CGPoint, radius: Double) -> (level: Double, scatter: Double, count: Int)? {
         var ring: [Double] = []
-        box.forEach(within: Self.outer * radius, of: center) { _, distance, value in if distance >= Self.inner * radius, value.isFinite { ring.append(value) } }
+        box.forEach(within: outer * radius, of: center) { _, distance, value in if distance >= inner * radius, value.isFinite { ring.append(value) } }
         guard ring.count >= 10 else { return nil }
         // Without the neighbours
         var middle = median(ring), scatter = 1.4826 * median(ring.map { abs($0 - middle) })
@@ -333,6 +332,13 @@ public struct AperturePhotometry: Sendable, Equatable {
             middle = median(ring)
             scatter = 1.4826 * median(ring.map { abs($0 - middle) })
         }
+        return (middle, scatter, ring.count)
+    }
+
+    /// Nil if some of the pixels are missing.
+    init?(_ box: PixelBox, around center: CGPoint, radius: Double, gain: Double?) {
+        guard let (middle, scatter, count) = Self.ring(box, around: center, radius: radius) else { return nil }
+        let x = Double(center.x), y = Double(center.y)
         var sum = 0.0, area = 0.0
         for row in Int((y - radius).rounded(.down))...Int((y + radius).rounded(.down)) {
             for column in Int((x - radius).rounded(.down))...Int((x + radius).rounded(.down)) {
@@ -350,6 +356,6 @@ public struct AperturePhotometry: Sendable, Equatable {
         }
         let light = sum - area * middle, own = gain.map { $0 > 0 ? max(light, 0) / $0 : 0 } ?? 0
         (flux, background) = (light, middle)
-        error = (area * scatter * scatter + own + pow(area * scatter, 2) / Double(ring.count)).squareRoot()
+        error = (area * scatter * scatter + own + pow(area * scatter, 2) / Double(count)).squareRoot()
     }
 }

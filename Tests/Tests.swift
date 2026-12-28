@@ -1024,6 +1024,10 @@ final class Tests: XCTestCase {
             XCTAssertEqual(shape.fwhm, 2.3548 * sigma(x - 1), accuracy: 0.06)
             XCTAssertEqual(shape.elongation, 1, accuracy: 0.04)
             XCTAssertEqual(shape.profile[0].value, 1, accuracy: 0.02)
+            // By pixels, with the star in the middle of one
+            let (side, pixels) = shape.picture, middle = side * side / 2
+            XCTAssertEqual(pixels[middle], 1, accuracy: 0.02)
+            XCTAssertEqual(pixels[middle + 2], exp(-2 / pow(sigma(x - 1), 2)), accuracy: 0.03)
             // With no light of the others
             XCTAssertEqual(try XCTUnwrap(shape.profile.first { $0.radius == 6 }).value, exp(-18 / pow(sigma(x - 1), 2)), accuracy: 0.004)
         }
@@ -1035,6 +1039,93 @@ final class Tests: XCTestCase {
         XCTAssertNotNil(PositionKind.pixels.columns(in: columns))
         detection.threshold = 5000
         XCTAssertThrowsError(try area.psf(of: try area.detect(detection)))
+    }
+
+    func testPSFPhotometry() throws {
+        // Pairs of stars that overlap, and single ones, all getting wider to the right
+        let width = 260, height = 200, nodes = 41, middle = (x: 130.0, y: 100.0)
+        func star(_ sigma: Double) -> [Double] {
+            var values: [Double] = []
+            for i in 0..<nodes * nodes {
+                let x = Double(i % nodes - 20) / 2, y = Double(i / nodes - 20) / 2
+                values.append(exp(-(x * x + y * y) / (2 * sigma * sigma)))
+            }
+            let sum = values.reduce(0, +)
+            return values.map { $0 / sum }
+        }
+        let change: [Double] = zip(star(1.75), star(1.25)).map { ($0 - $1) / 2 }
+        let planes = star(1.5) + change + [Double](repeating: 0, count: nodes * nodes)
+        let psf = PSF(nodes: nodes, sampling: 0.5, degree: 1, middle: middle, half: (130, 100), planes: planes, stars: [])
+        var state: UInt64 = 5
+        func random() -> Double {
+            state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            return Double(state >> 33) / Double(1 << 31)
+        }
+        var values = [Double](repeating: 300, count: width * height), stars: [(x: Double, y: Double, flux: Double, isPaired: Bool)] = []
+        for i in values.indices { for _ in 0..<12 { values[i] += 4 * (random() - 0.5) } }
+        for k in 0..<30 {
+            let x = 22 + 42 * Double(k % 6) + 3 * random(), y = 22 + 38 * Double(k / 6) + 3 * random(), flux = 20_000 + 20_000 * random()
+            stars.append((x, y, flux, k % 3 != 0))
+            if k % 3 != 0 { stars.append((x + 6, y + 3.5, 0.4 * flux, true)) }
+        }
+        // Positions as of FITS
+        for star in stars {
+            let light = psf.light(x: star.x, y: star.y)
+            for y in Int(star.y) - 11...Int(star.y) + 11 { for x in Int(star.x) - 11...Int(star.x) + 11 { values[(y - 1) * width + x - 1] += star.flux * light(Double(x) - star.x, Double(y) - star.y) } }
+        }
+        let cards = ["CTYPE1  = 'RA---TAN'", "CTYPE2  = 'DEC--TAN'", "CRPIX1  = 130", "CRPIX2  = 100", "CRVAL1  = 180", "CRVAL2  = 10", "CDELT1  = -0.0002777777777777778", "CDELT2  = 0.0002777777777777778",
+                     "DATASEC = '[8:255,5:196]'"]
+        let file = try FITSFile(url: write { self.image($0, [width, height], values, cards, &$1) }), hdu = file.hdus[0]
+        let area = try file.detectionArea(of: hdu, plane: 0, corrected: nil, cell: 64), plain = try area.detect(Detection())
+        XCTAssertFalse(plain.hasPSF)
+        XCTAssertEqual([area.x, area.y], [7, 4])
+        let found = try area.measured(plain, by: psf)
+        XCTAssertEqual(found.count, stars.count)
+        var worst = 0.0
+        for star in stars {
+            func distance(_ object: DetectedObjects.Object) -> Double { hypot(object.x - star.x, object.y - star.y) }
+            let object = try XCTUnwrap(found.objects.min { distance($0) < distance($1) }), light = try XCTUnwrap(object.psf)
+            XCTAssertEqual(light.light.flux / star.flux, 1, accuracy: 0.03)
+            XCTAssertLessThan(abs(light.light.flux - star.flux), 5 * light.light.error)
+            XCTAssertEqual(light.x, star.x, accuracy: 0.05)
+            XCTAssertEqual(light.y, star.y, accuracy: 0.05)
+            XCTAssertEqual(light.chi2, 1, accuracy: 0.4)
+            XCTAssertEqual(light.flags, 0)
+            worst = max(worst, abs(object.circle.flux / star.flux - 1))
+            // As the circle over the image has it, from 0 at the corner. By itself, a star is not told from its neighbours
+            let point = CGPoint(x: star.x - 0.5, y: star.y - 0.5)
+            XCTAssertEqual(found.light(at: point)?.flux, light.light.flux)
+            if !star.isPaired { XCTAssertEqual(try XCTUnwrap(file.readLight(hdu, plane: 0, at: point, by: psf, gain: nil)).flux / star.flux, 1, accuracy: 0.03) }
+        }
+        // The circles have the light of the neighbours
+        XCTAssertGreaterThan(worst, 0.1)
+        XCTAssertNil(found.light(at: CGPoint(x: 5, y: 5)))
+        XCTAssertNil(plain.light(at: CGPoint(x: stars[0].x, y: stars[0].y)))
+
+        let sky = try XCTUnwrap(area.sky), positions = stars.map { sky.position(x: $0.x, y: $0.y)! }
+        let reference = CalibrationReference(ra: positions.map(\.longitude), dec: positions.map(\.latitude), magnitudes: stars.map { 25 - 2.5 * log10($0.flux) })
+        var options = CalibrationOptions()
+        options.radius = 1
+        // Those with neighbours are left out of the catalogue, and the circles lack the same part of the others
+        let circles = try Calibration(plain, by: reference, scale: 1 / 3600, options: options)
+        options.photometry = .psf
+        let result = try Calibration(found, by: reference, scale: 1 / 3600, options: options)
+        XCTAssertEqual(circles.photometry, .aperture)
+        XCTAssertEqual(result.photometry, .psf)
+        XCTAssertEqual(result.zeroPoint, 25, accuracy: 0.01)
+        XCTAssertNotEqual(circles.zeroPoint, result.zeroPoint)
+        XCTAssertGreaterThan(try XCTUnwrap(result.depth), try XCTUnwrap(circles.depth) + 0.2)
+        XCTAssertEqual(found.measurements(by: .psf)[0].magnitude, found.objects[0].psf!.light.magnitude)
+        // There are no such fluxes
+        XCTAssertThrowsError(try Calibration(plain, by: reference, scale: 1 / 3600, options: options))
+
+        let table = try found.table(name: "x", calibration: result), made = try XCTUnwrap(table.hdus.last)
+        guard case .table(_, let columns) = made.content else { return XCTFail("Not a table") }
+        func column(_ name: String) throws -> [Double] { try table.readValues(XCTUnwrap(columns.first { $0.name == name }), of: made) }
+        for (total, magnitude) in zip(try column("MAG_CAL"), try column("MAG_PSF")) { XCTAssertEqual(total, magnitude + result.zeroPoint, accuracy: 1e-4) }
+        XCTAssertEqual(try column("FLUX_PSF")[0], found.objects[0].psf!.light.flux, accuracy: 0.01)
+        guard case .table(_, let before) = try XCTUnwrap(try found.withoutPSF.table(name: "x").hdus.last).content else { return XCTFail("Not a table") }
+        XCTAssertFalse(before.contains { $0.name.hasSuffix("_PSF") })
     }
 
     func testSplinePlanes() {
