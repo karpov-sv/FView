@@ -981,6 +981,73 @@ final class Tests: XCTestCase {
         XCTAssertThrowsError(try VizieR.read(Data("<!doctype html><html></html>".utf8), name: "a"))
     }
 
+    func testPSF() throws {
+        // Stars that get wider to the right, with others near them, and what is not to be taken for them
+        let width = 250, height = 170
+        var state: UInt64 = 5
+        func random() -> Double {
+            state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            return Double(state >> 33) / Double(1 << 31)
+        }
+        func sigma(_ x: Double) -> Double { 1.35 + 0.3 * x / Double(width) }
+        var values = (0..<width * height).map { _ in 300 + (0..<12).reduce(0) { sum, _ in sum + random() - 0.5 } * 4 }
+        func add(_ cx: Double, _ cy: Double, _ flux: Double, _ sigma: Double) {
+            for y in max(Int(cy) - 14, 0)...min(Int(cy) + 14, height - 1) { for x in max(Int(cx) - 14, 0)...min(Int(cx) + 14, width - 1) {
+                values[y * width + x] += flux / (2 * .pi * sigma * sigma) * exp(-(pow(Double(x) - cx, 2) + pow(Double(y) - cy, 2)) / (2 * sigma * sigma))
+            } }
+        }
+        var bright: [(Double, Double)] = []
+        for k in 0..<24 {
+            let x = 24 + 38 * Double(k % 6) + 4 * random(), y = 22 + 38 * Double(k / 6) + 4 * random(), flux = 15_000 + 40_000 * random()
+            switch k {
+            case 9: add(x, y, 400_000, 4)
+            case 20: values[Int(y) * width + Int(x)] += 9000
+            case 15: add(x, y, 900_000, sigma(x))
+            default:
+                add(x, y, flux, sigma(x))
+                // With another one near it
+                add(x + 9, y - 1, 0.3 * flux, sigma(x + 9))
+                bright += [(x, y), (x + 9, y - 1)]
+            }
+        }
+        // One of them is saturated
+        values = values.map { min($0, 40_000) }
+        let file = try FITSFile(url: write { self.image($0, [width, height], values, ["SATURATE= 40000"], &$1) }), area = try file.detectionArea(of: file.hdus[0], plane: 0, corrected: nil, cell: 64)
+        var detection = Detection()
+        detection.threshold = 5
+        let found = try area.detect(detection), psf = try area.psf(of: found)
+        XCTAssertEqual(psf.degree, 1)
+        XCTAssertGreaterThan(psf.usedCount, 30)
+        for star in psf.stars { XCTAssertTrue(bright.contains { hypot($0.0 + 1 - star.x, $0.1 + 1 - star.y) < 1 }, "\(star.x) \(star.y)") }
+        for x in [40.0, 125, 210] {
+            let shape = psf.shape(x: x, y: 85)
+            XCTAssertEqual(shape.fwhm, 2.3548 * sigma(x - 1), accuracy: 0.06)
+            XCTAssertEqual(shape.elongation, 1, accuracy: 0.04)
+            XCTAssertEqual(shape.profile[0].value, 1, accuracy: 0.02)
+            // With no light of the others
+            XCTAssertEqual(try XCTUnwrap(shape.profile.first { $0.radius == 6 }).value, exp(-18 / pow(sigma(x - 1), 2)), accuracy: 0.004)
+        }
+        let constant = try area.psf(of: found, options: PSFOptions(degree: 0))
+        XCTAssertEqual(constant.shape(x: 40, y: 85).fwhm, constant.shape(x: 210, y: 85).fwhm)
+        let table = try psf.table(name: "stars"), rows = try XCTUnwrap(table.hdus.last)
+        guard case .table(let count, let columns) = rows.content else { return XCTFail("Not a table") }
+        XCTAssertEqual(count, psf.stars.count)
+        XCTAssertNotNil(PositionKind.pixels.columns(in: columns))
+        detection.threshold = 5000
+        XCTAssertThrowsError(try area.psf(of: try area.detect(detection)))
+    }
+
+    func testSplinePlanes() {
+        // They go through the values, and are as smooth functions between them
+        let nodes = 21, value = { (x: Double, y: Double) in exp(-(pow(x - 10.2, 2) + pow(y - 9.7, 2)) / 12) }
+        let plane = (0..<nodes * nodes).map { value(Double($0 % nodes), Double($0 / nodes)) }, spline = SplinePlanes(plane + plane.map { 2 * $0 }, nodes: nodes)
+        let grid = spline.combined([1, 0.5])
+        for (x, y) in [(3.0, 4.0), (10, 10), (20, 20), (10.4, 8.3), (12.25, 9.5)] { XCTAssertEqual(spline.value(grid, x, y), 2 * value(x, y), accuracy: x == x.rounded() ? 1e-6 : 2e-3) }
+        let (now, slope) = SplinePlanes.weights(0.3), next = SplinePlanes.weights(0.300001).0
+        XCTAssertEqual(now.sum(), 1, accuracy: 1e-12)
+        for k in 0..<4 { XCTAssertEqual((next[k] - now[k]) / 1e-6, slope[k], accuracy: 1e-5) }
+    }
+
     func testDetection() throws {
         // Stars over a slope with noise, and an overscan that is not to be looked in
         let width = 300, height = 260, stars = [(60.0, 50.0, 4000.0), (200.3, 120.6, 3000), (100.7, 200.2, 2500), (250, 220, 20_000)]

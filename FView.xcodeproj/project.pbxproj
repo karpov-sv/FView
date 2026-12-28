@@ -122,10 +122,12 @@
 		B5AAD226C7DED0DA5928F1A3 /* Overview.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4992655A5932F9D37F36F0D /* Overview.swift */; };
 		B5D866E7BA076565F4B4818C /* putcolui.c in Sources */ = {isa = PBXBuildFile; fileRef = CCF60E90897615C87E006CEF /* putcolui.c */; };
 		B6A01223388769356C84F045 /* SpectrumPane.swift in Sources */ = {isa = PBXBuildFile; fileRef = 975C8E7A364CC3E12083863F /* SpectrumPane.swift */; };
+		B6CBAA7CC276A358AB5FFECA /* PSFView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 12186B6B094369DD6CF14274 /* PSFView.swift */; };
 		B9BF9E33B6F6CA8B1DD089B4 /* edithdu.c in Sources */ = {isa = PBXBuildFile; fileRef = EE432CBA5728D6B0FD4B778D /* edithdu.c */; };
 		BA1C36A4BA85FE5DDDECCE3D /* FITSHeader.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA87779F4B898C80268D650C /* FITSHeader.swift */; };
 		BA2E76FE027433D535E89661 /* putcolb.c in Sources */ = {isa = PBXBuildFile; fileRef = B339D2C1637021A814741A72 /* putcolb.c */; };
 		BC946B379F7712C3EEEEF47E /* FileDrag.swift in Sources */ = {isa = PBXBuildFile; fileRef = B3A17F15C5F24391481322FA /* FileDrag.swift */; };
+		BCA22DFBEF0E581DA8207ADC /* PSFBuilder.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4B0562AE956C2FDDE687148 /* PSFBuilder.swift */; };
 		BE724773E651537225ED1614 /* OpenFile.swift in Sources */ = {isa = PBXBuildFile; fileRef = 15EE8897F15138A7993897EA /* OpenFile.swift */; };
 		C1C2E5D4D85894A9DD51DC63 /* drvrnet.c in Sources */ = {isa = PBXBuildFile; fileRef = D453A036C171623E16D539D8 /* drvrnet.c */; };
 		C4237BA24CE99BE137776543 /* PhotometricCatalogue.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B263C0FAFAD898BBED0ED65 /* PhotometricCatalogue.swift */; };
@@ -182,6 +184,7 @@
 		FC58B71DB4DBF924B17984CC /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4DB1590ED3CE4CD2B8EB1DCD /* AppDelegate.swift */; };
 		FCAE44063288592831760C3C /* Plot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0DF0A1A314F163B683E95FA3 /* Plot.swift */; };
 		FDAFF114248B32E7BD2F758F /* putcold.c in Sources */ = {isa = PBXBuildFile; fileRef = 78C498F427264F15F913FC3F /* putcold.c */; };
+		FF4C9E95959260219BAD7612 /* PSF.swift in Sources */ = {isa = PBXBuildFile; fileRef = D44B189B673A6641157AE57C /* PSF.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -229,6 +232,7 @@
 		108CA200B0777B0F92DD05F1 /* Profile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Profile.swift; sourceTree = "<group>"; };
 		10DE69716EB10030ECAF3D4A /* getcolk.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = getcolk.c; sourceTree = "<group>"; };
 		11A511777F7FA33B48B43F92 /* psf.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = psf.c; sourceTree = "<group>"; };
+		12186B6B094369DD6CF14274 /* PSFView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PSFView.swift; sourceTree = "<group>"; };
 		12D399A1C693833CD3C6F5EA /* Tiling.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tiling.swift; sourceTree = "<group>"; };
 		13A8651A2E0F4314D4D3631E /* PannerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PannerView.swift; sourceTree = "<group>"; };
 		151CD5B1AB2708D330D63C41 /* drvrfile.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = drvrfile.c; sourceTree = "<group>"; };
@@ -358,7 +362,9 @@
 		D33C8D5C01A83D976D0A9B88 /* SkyGrid.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SkyGrid.swift; sourceTree = "<group>"; };
 		D4231E666C3DC1E453F4C2FE /* putcol.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = putcol.c; sourceTree = "<group>"; };
 		D434AC1BB2F44D2CB5BC54E7 /* imcompress.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = imcompress.c; sourceTree = "<group>"; };
+		D44B189B673A6641157AE57C /* PSF.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PSF.swift; sourceTree = "<group>"; };
 		D453A036C171623E16D539D8 /* drvrnet.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = drvrnet.c; sourceTree = "<group>"; };
+		D4B0562AE956C2FDDE687148 /* PSFBuilder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PSFBuilder.swift; sourceTree = "<group>"; };
 		D54F4FF40B3BB6A34DFE6548 /* zuncompress.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = zuncompress.c; sourceTree = "<group>"; };
 		D9AA7E174A3AF2493B888967 /* Trend.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Trend.swift; sourceTree = "<group>"; };
 		DC412803A25BE9EF2FA29C62 /* getcole.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = getcole.c; sourceTree = "<group>"; };
@@ -483,6 +489,8 @@
 				F308BD87EE639AF0B377DE65 /* PlotAxis.swift */,
 				EBCF3B1918C2840B63DD3105 /* PointDensity.swift */,
 				108CA200B0777B0F92DD05F1 /* Profile.swift */,
+				D44B189B673A6641157AE57C /* PSF.swift */,
+				D4B0562AE956C2FDDE687148 /* PSFBuilder.swift */,
 				519C391B5E03A9A580DF5E15 /* RadialProfile.swift */,
 				186D27383E252EBE687762D6 /* SkyCoordinates.swift */,
 				D33C8D5C01A83D976D0A9B88 /* SkyGrid.swift */,
@@ -568,6 +576,7 @@
 				A236E7DE5595C5B907FFA650 /* Period.swift */,
 				9B9024BDB03D2981715D18C3 /* PlotView.swift */,
 				EBFE19EB1A5DFDDBBA5B97D8 /* PlotWindow.swift */,
+				12186B6B094369DD6CF14274 /* PSFView.swift */,
 				F5D77E68514BCAF6514E607C /* SavePanel.swift */,
 				8A02B5302A6E0D083F61369E /* SettingsWindow.swift */,
 				30F13515375BA86D30C234F2 /* SkyOverlay.swift */,
@@ -918,6 +927,7 @@
 				BE724773E651537225ED1614 /* OpenFile.swift in Sources */,
 				CF908D8155256387B6B8538D /* Overplot.swift in Sources */,
 				A05F3A2597B67FDD2AB3114A /* OverviewView.swift in Sources */,
+				B6CBAA7CC276A358AB5FFECA /* PSFView.swift in Sources */,
 				F61FDD2A2F33BF330CE730F1 /* PannerView.swift in Sources */,
 				81D2A31E3582704C9DE3719B /* Period.swift in Sources */,
 				8EF78BFA95EB54C6EBA439D9 /* PlotView.swift in Sources */,
@@ -1058,6 +1068,8 @@
 				1413550CF97BB419A19AABBC /* Orientation.swift in Sources */,
 				544FEA8162737D18E332C535 /* OtherFormats.swift in Sources */,
 				B5AAD226C7DED0DA5928F1A3 /* Overview.swift in Sources */,
+				FF4C9E95959260219BAD7612 /* PSF.swift in Sources */,
+				BCA22DFBEF0E581DA8207ADC /* PSFBuilder.swift in Sources */,
 				1142E3056F624FAA67A43C27 /* Parquet.swift in Sources */,
 				328331CC39ECB1AF47B5775B /* PeriodFit.swift in Sources */,
 				939C53AFB497D514BC8E3733 /* Periodogram.swift in Sources */,

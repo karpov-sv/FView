@@ -152,6 +152,7 @@ final class ImageModel {
         var known = options.detection
         if known.gain == nil { known.gain = Detection.gain(hdu.header, primary: primary?.header) }
         detection = known
+        psfOptions = options.psfOptions
         options.calibration.guess(hdu.header, primary: primary?.header)
         if let known = options.cuts { cuts = known }
         width = axes[0]
@@ -429,11 +430,9 @@ final class ImageModel {
         detectionProblem = nil
         // The corrections may have just been changed
         await wait()
-        // In the same cells, if the background is subtracted
-        let source = FoundObjects.Source(plane: plane, corrections: corrections.effective, detection: detection)
-        let cell = corrections.effective.subtractsBackground ? corrections.cell : Corrections().cell
+        let source = source
         do {
-            let area = try await reader.read { [hdu, plane, correction] in try $0.detectionArea(of: hdu, plane: plane, corrected: correction, cell: cell) }
+            let area = try await detectionArea()
             let found = try await Task.detached { [detection] in try area.detect(detection) }.value
             if found.count > 0 {
                 options.found = FoundObjects(objects: found, source: source)
@@ -446,6 +445,12 @@ final class ImageModel {
         return nil
     }
 
+    private func detectionArea() async throws -> DetectionArea {
+        // In the same cells, if the background is subtracted
+        let cell = corrections.effective.subtractsBackground ? corrections.cell : Corrections().cell
+        return try await reader.read { [hdu, plane, correction] in try $0.detectionArea(of: hdu, plane: plane, corrected: correction, cell: cell) }
+    }
+
     /// What is known of the image now that the objects would be found in.
     var source: FoundObjects.Source { .init(plane: plane, corrections: corrections.effective, detection: detection) }
 
@@ -454,6 +459,36 @@ final class ImageModel {
         if let found = options.found, found.source == source { return found.objects }
         return await detect()
     }
+
+    // MARK: PSF
+
+    var psfOptions: PSFOptions { didSet { options.psfOptions = psfOptions } }
+    private(set) var psfProblem: String?
+    private var findingPSF: Task<FoundPSF, Error>?
+    var isFindingPSF: Bool { findingPSF != nil }
+
+    /// Finds what stars look like in the plane shown. Nil if they are not good enough, or if it was cancelled.
+    func findPSF() async -> PSF? {
+        guard findingPSF == nil, let objects = await objects(), findingPSF == nil else { return nil }
+        psfProblem = nil
+        let source = source, options = psfOptions, width = width, height = height
+        let task = Task { [self] in
+            let area = try await detectionArea(), work = Task.detached { FoundPSF(psf: try area.psf(of: objects, options: options), source: source, width: width, height: height) }
+            return try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
+        }
+        findingPSF = task
+        defer { findingPSF = nil }
+        do {
+            let found = try await task.value
+            self.options.psf = found
+            return found.psf
+        } catch {
+            psfProblem = task.isCancelled ? nil : error.localizedDescription
+            return nil
+        }
+    }
+
+    func cancelPSF() { findingPSF?.cancel() }
 
     // MARK: Saving
 

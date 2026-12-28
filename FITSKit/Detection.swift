@@ -41,15 +41,42 @@ public struct DetectionArea: Sendable {
     let sky: SkyCoordinates?
     /// As the header tells it.
     let gain: Double
+    /// The level that pixels are saturated at, if the header tells it.
+    let saturation: Double?
+
+    static func saturation(_ header: FITSHeader, primary: FITSHeader?) -> Double? {
+        [header, primary].lazy.compactMap { $0 }.flatMap { header in ["SATURATE", "SATLEVEL"].lazy.compactMap { header.double($0) } }.first { $0 > 0 && $0.isFinite }
+    }
 
     /// The settings of SEP are for all its calls, and it takes a lot of memory.
     private static let lock = NSLock()
 
     /// Takes a while: not for the main thread, nor for that of the reader.
     public func detect(_ detection: Detection) throws -> DetectedObjects {
-        guard pixels.contains(where: \.isFinite) else { throw FITSError("There are no pixels to find objects in") }
         Self.lock.lock()
         defer { Self.lock.unlock() }
+        let (pixels, noise) = try subtracted()
+        let catalogue = try extract(detection, pixels, noise)
+        defer { sep_catalog_free(catalogue) }
+        let all: sep_catalog = catalogue.pointee
+        if all.nobj <= 0 { return DetectedObjects(objects: [], width: .nan, radius: .nan) }
+        let typical = Self.typicalWidth(all)
+        var radius = detection.radius
+        if detection.isRadiusInWidths { radius *= typical.isFinite ? typical : 3 }
+        var objects = measure(all, pixels, noise, radius: radius, gain: detection.gain ?? gain)
+        objects.sort { $0.circle.flux > $1.circle.flux }
+        return DetectedObjects(objects: objects, width: typical, radius: radius)
+    }
+
+    /// The pixels without the background, and the deviations of its noise.
+    func withoutBackground() throws -> (pixels: [Float], noise: [Float]) {
+        Self.lock.lock()
+        defer { Self.lock.unlock() }
+        return try subtracted()
+    }
+
+    private func subtracted() throws -> (pixels: [Float], noise: [Float]) {
+        guard pixels.contains(where: \.isFinite) else { throw FITSError("There are no pixels to find objects in") }
         func check(_ status: Int32) throws { if status != 0 { throw FITSError("Cannot find objects: " + cString(61) { sep_get_errmsg(status, $0) }) } }
 
         var pixels = pixels, noise = [Float](repeating: 0, count: pixels.count)
@@ -76,16 +103,7 @@ public struct DetectionArea: Sendable {
             }
         }
 
-        let catalogue = try extract(detection, pixels, noise)
-        defer { sep_catalog_free(catalogue) }
-        let all: sep_catalog = catalogue.pointee
-        if all.nobj <= 0 { return DetectedObjects(objects: [], width: .nan, radius: .nan) }
-        let typical = Self.typicalWidth(all)
-        var radius = detection.radius
-        if detection.isRadiusInWidths { radius *= typical.isFinite ? typical : 3 }
-        var objects = measure(all, pixels, noise, radius: radius, gain: detection.gain ?? gain)
-        objects.sort { $0.circle.flux > $1.circle.flux }
-        return DetectedObjects(objects: objects, width: typical, radius: radius)
+        return (pixels, noise)
     }
 
     /// To be freed after.
@@ -266,6 +284,6 @@ extension FITSFile {
         // Those of catalogues are taken to be J2000
         let sky = SkyCoordinates(hdu.header).flatMap { $0.equatorial && !$0.isB1950 ? $0 : nil }
         return DetectionArea(x: x.lowerBound, y: y.lowerBound, width: x.count, height: y.count, pixels: pixels, cell: cell, sky: sky,
-                             gain: Detection.gain(hdu.header, primary: hdus.first?.header))
+                             gain: Detection.gain(hdu.header, primary: hdus.first?.header), saturation: DetectionArea.saturation(hdu.header, primary: hdus.first?.header))
     }
 }

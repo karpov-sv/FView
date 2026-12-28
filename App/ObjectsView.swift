@@ -4,9 +4,9 @@ import SwiftUI
 
 /// The raw value is for the names of the tables.
 enum MadeKind: String {
-    case objects, stars = "calibration"
+    case objects, stars = "calibration", psf = "PSF stars"
 
-    var title: String { rawValue.capitalized }
+    var title: String { self == .psf ? "PSF Stars" : rawValue.capitalized }
 }
 
 /// A table that was made, as it is among the files.
@@ -120,6 +120,7 @@ struct ObjectsView: View {
                             InspectorValue(title: "Aperture", value: model.text(length: found.radius)).help("Radius of the circles that the fluxes are measured in")
                         }
                         .inspectorValues()
+                        PSFView(viewer: viewer, model: model)
                     }
                 }
             }
@@ -155,7 +156,7 @@ extension ViewerModel {
     }
 
     /// From the table that is there already, being always of the last ones, or from a new one.
-    private func mark(_ made: any MadeTable, of image: ImageModel) {
+    func mark(_ made: any MadeTable, of image: ImageModel) {
         if let known = image.options.tables[made.kind], let file = known.file, Document.of(file) != nil { return mark(known.made, in: file, of: image) }
         publish(made, of: image, marks: true)
     }
@@ -171,7 +172,7 @@ extension ViewerModel {
         if isNew || isThere(.stars) { publish(result, of: image, marks: isNew || isMarking(.stars, of: image)) }
     }
 
-    private func isMarking(_ kind: MadeKind, of image: ImageModel) -> Bool { catalogue?.detectedIn === image.options && catalogue?.made?.kind == kind }
+    func isMarking(_ kind: MadeKind, of image: ImageModel) -> Bool { catalogue?.detectedIn === image.options && catalogue?.made?.kind == kind }
 
     /// Puts a table of what was made of an image among the files, instead of the one before, without going to it.
     @discardableResult
@@ -224,6 +225,7 @@ extension ViewerModel {
     func clearObjects(of image: ImageModel) {
         image.options.found = nil
         clear(.objects, of: image)
+        clearPSF(of: image)
     }
 
     func clearCalibration(of image: ImageModel) {
@@ -235,7 +237,7 @@ extension ViewerModel {
         if let made = known?.made as? CalibratedObjects, isMarked || known?.file.flatMap(Document.of) != nil { publish(made.objects, of: image, marks: isMarked) }
     }
 
-    private func clear(_ kind: MadeKind, of image: ImageModel) {
+    func clear(_ kind: MadeKind, of image: ImageModel) {
         if isMarking(kind, of: image) { catalogue = nil }
         let table = image.options.tables.removeValue(forKey: kind)
         table?.file.flatMap(Document.of)?.leave()

@@ -14,6 +14,9 @@ final class HDUOptions {
     @ObservationIgnored var detection = Detection()
     /// Those found last, and in what.
     var found: FoundObjects?
+    /// What stars look like in it, found by those.
+    var psf: FoundPSF?
+    @ObservationIgnored var psfOptions = PSFOptions()
     /// The tables made of it that are among the files.
     @ObservationIgnored var tables: [MadeKind: MadeFile] = [:]
     @ObservationIgnored let calibration = CalibrationModel()
