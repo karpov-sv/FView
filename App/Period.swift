@@ -236,7 +236,7 @@ final class PeriodModel {
         }
         if showsAliases, let day = LightCurve.day(unit) {
             let k = periodogram.strongest(of: period), part = k == 1 ? "" : "P/\(k) "
-            data.markers += periodogram.aliases(of: period / Double(k), day: day).map { .init(x: $0.period, label: part + Periodogram.name($0.shift, "d"), isDimmed: true) }
+            data.markers += periodogram.aliases(of: period / Double(k), day: day).map { .init(x: $0.period, label: part + $0.name, isDimmed: true) }
             data.markers += periodogram.sampling(day: day).map { .init(x: $0.period, label: $0.name, isDimmed: true) }
         }
         return data
@@ -369,7 +369,7 @@ struct PeriodogramPane: View {
             Spacer(minLength: 0)
             if model.periodogram != nil {
                 Toggle("Aliases", isOn: $model.showsAliases)
-                    .help("Mark the aliases of the period chosen, or of the strongest of its harmonics, a cycle or two per day from it, and the periods of the day and the year, where the points repeat with them")
+                    .help("Mark the aliases of the period chosen, or of the strongest of its harmonics, a cycle or two per day from it, and of the year too where such are stronger, as for a sidereal day, and the periods of the day and the year, where the points repeat with them")
                 Toggle("Window", isOn: $model.showsWindow).disabled(model.period == nil)
                     .help("What the times of the points make of the period chosen: in orange, the power that there would be if there was nothing but it and its harmonics")
             }
@@ -474,7 +474,7 @@ struct PeriodView<Bands: View>: View {
             HStack(spacing: 6) {
                 Text(verbatim: PeriodModel.text(period))
                 if let relation {
-                    Text(verbatim: relation).foregroundStyle(.secondary).help("What it is to the period chosen, P: its harmonic or multiple, or an alias of these, which differs by this many cycles per day or per year")
+                    Text(verbatim: relation).foregroundStyle(.secondary).help("What it is to the period chosen, P: its harmonic or multiple, or an alias of these, which differs by this many cycles per day and per year")
                 }
                 Spacer(minLength: 0)
                 values().foregroundStyle(.secondary)

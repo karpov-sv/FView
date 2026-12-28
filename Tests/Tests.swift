@@ -1802,11 +1802,28 @@ final class Tests: XCTestCase {
         XCTAssertEqual(curve.bands.map(\.times.count), [10, 10, 10])
     }
 
+    func testSiderealAliases() throws {
+        // A star seen at the same sidereal time for a season of each year
+        let year = 365.25, sidereal = 1 + 1 / year, own = 0.7648571
+        let times = (0..<400).map { i -> Double in
+            let night = Double(i / 100) * year + Double(i % 100) * 1.3
+            return (night * sidereal).rounded() / sidereal + 0.1 * Double(i * 7919 % 101) / 101
+        }.sorted()
+        let found = try XCTUnwrap(Periodogram(times: times, values: times.map { sin(2 * .pi * own * $0) }, errors: nil, periods: 0.5...6)), period = 1 / own
+        XCTAssertEqual(found.peaks[0].period, period, accuracy: 1e-4)
+        XCTAssertEqual(found.aliases(of: period, day: 1).filter { abs($0.days) == 1 }.map(\.name), ["−1/d −1/yr", "+1/d +1/yr"])
+        for (frequency, name) in [(own + sidereal, "+1/d +1/yr"), (sidereal - own, "−1/d −1/yr"), (own + 1, "+1/d"), (1 - own, "−1/d"), (own + 1 / year, "+1/yr")] {
+            XCTAssertEqual(found.relation(1 / frequency, to: period, day: 1), name)
+        }
+        XCTAssertNil(found.relation(1 / (own + 0.4), to: period, day: 1))
+    }
+
     func testAliases() throws {
         let (t, y, error) = variable(300, period: 0.567, span: 60)
         let found = try XCTUnwrap(Periodogram(times: t, values: y, errors: error, periods: 0.1...20)), own = 1 / 0.567
         let aliases = found.aliases(of: 0.567, day: 1)
-        XCTAssertEqual(aliases.map(\.shift), [-2, -1, 1, 2])
+        XCTAssertEqual(aliases.map(\.days), [-2, -1, 1, 2])
+        XCTAssertEqual(aliases.map(\.name), ["−2/d", "−1/d", "+1/d", "+2/d"])
         // The first one is of a negative frequency
         for (alias, frequency) in zip(aliases, [2 - own, own - 1, own + 1, own + 2]) { XCTAssertEqual(alias.period, 1 / frequency, accuracy: 1e-9) }
         // Of what else is known of it

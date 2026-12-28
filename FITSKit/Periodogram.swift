@@ -231,41 +231,58 @@ public struct Periodogram: Sendable {
     /// The harmonic that is the highest: the second one if there are two waves in a cycle.
     public func strongest(of period: Double) -> Int { (1...fittedHarmonics).max { height(at: Double($0) / period) < height(at: Double($1) / period) }! }
 
-    /// Whether the times repeat with this frequency well enough for a signal to be seen again so far from its own one.
-    private func isRepeated(_ frequency: Double) -> Bool {
-        // Not the peak of the window itself
-        guard frequency > 2 * width else { return false }
-        return stride(from: -1, through: 1, by: 0.2).contains { window(at: frequency + $0 * width) > 0.1 }
+    /// How well the times repeat with this frequency, within the width of a peak. Zero if it is of the peak of the window itself.
+    private func repetition(_ frequency: Double) -> Double {
+        guard abs(frequency) > 2 * width else { return 0 }
+        return stride(from: -1, through: 1, by: 0.2).map { window(at: frequency + $0 * width) }.max()!
     }
 
-    /// The periods that this one is seen at too, if it was observed at the same time of the day: by how many cycles a day they differ.
-    /// - Parameter day: In the units of the times.
-    public func aliases(of period: Double, day: Double) -> [(period: Double, shift: Int)] {
-        let last = frequency(power.count - 1)
-        return [-2, -1, 1, 2].filter { isRepeated(Double(abs($0)) / day) }.compactMap { shift in
-            let frequency = abs(1 / period + Double(shift) / day)
-            return frequency >= first && frequency <= last ? (1 / frequency, shift) : nil
+    /// Whether it is enough for a signal to be seen again so far from its own one.
+    private func isRepeated(_ frequency: Double) -> Bool { repetition(frequency) > 0.1 }
+
+    /// A period that another one is seen at too, by how many cycles a day and a year they differ. One of each is a cycle in a sidereal day: a star seen all year
+    /// at about the same sidereal time has this alias higher than that of the usual day.
+    public struct Alias: Sendable {
+        public let period: Double, days: Int, years: Int
+        let repetition: Double
+
+        public var name: String {
+            [(days, "d"), (years, "yr")].filter { $0.0 != 0 }.map { ($0.0 < 0 ? "−" : "+") + "\(abs($0.0))/\($0.1)" }.joined(separator: " ")
         }
     }
 
-    /// What another period is to this one, within the width of a peak: a multiple, a harmonic, or an alias of these, by how many cycles a day or a year they differ. Nil if nothing.
+    /// All that the times allow. Those by years are told from the others only if there are a few of these.
+    private func allAliases(of period: Double, day: Double) -> [Alias] {
+        let last = frequency(power.count - 1), year = 365.25 * day
+        return (-2...2).flatMap { days in
+            (1 / year > 2 * width ? -3...3 : 0...0).compactMap { years in
+                let shift = Double(days) / day + Double(years) / year, frequency = abs(1 / period + shift), repetition = repetition(shift)
+                return repetition > 0.1 && frequency >= first && frequency <= last ? Alias(period: 1 / frequency, days: days, years: years, repetition: repetition) : nil
+            }
+        }
+    }
+
+    /// The periods that this one is seen at too, if it was observed at the same time of the day, usual or sidereal, or between them: for each number of cycles a day the strongest one.
+    /// - Parameter day: In the units of the times.
+    public func aliases(of period: Double, day: Double) -> [Alias] {
+        let all = allAliases(of: period, day: day)
+        return [-2, -1, 1, 2].compactMap { days in all.filter { $0.days == days && (0...abs(days)).contains($0.years * days.signum()) }.max { $0.repetition < $1.repetition } }
+    }
+
+    /// What another period is to this one, within the width of a peak: a multiple, a harmonic, or an alias of these, by how many cycles a day and a year they differ. Nil if nothing.
     /// - Parameter day: Nil if it is not known.
     public func relation(_ other: Double, to period: Double, day: Double?) -> String? {
         for k in 2...3 where abs(1 / other - 1 / period / Double(k)) < width / 2 { return "\(k)P" }
         for k in 1...fittedHarmonics {
-            let part = period / Double(k), name = k == 1 ? "" : "P/\(k)", difference = 1 / other - 1 / part
-            if k > 1, abs(difference) < width / 2 { return name }
+            let part = period / Double(k), name = k == 1 ? "" : "P/\(k)"
+            if k > 1, abs(1 / other - 1 / part) < width / 2 { return name }
             guard let day else { continue }
-            var alias: String?
-            if let daily = aliases(of: part, day: day).first(where: { abs(1 / $0.period - 1 / other) < width }) { alias = Self.name(daily.shift, "d") }
-            let year = 365.25 * day
-            if alias == nil { alias = [-3, -2, -1, 1, 2, 3].first { isRepeated(Double(abs($0)) / year) && abs(difference - Double($0) / year) < width }.map { Self.name($0, "yr") } }
+            func distance(_ alias: Alias) -> Double { abs(1 / alias.period - 1 / other) }
+            let alias = allAliases(of: part, day: day).filter { distance($0) < width }.min { distance($0) < distance($1) }?.name
             if let alias { return k == 1 ? alias : name + " " + alias }
         }
         return nil
     }
-
-    public static func name(_ shift: Int, _ unit: String) -> String { (shift < 0 ? "−" : "+") + "\(abs(shift))/\(unit)" }
 
     /// The periods that the times themselves have, where peaks are often not real: of the day, its parts and the year.
     public func sampling(day: Double) -> [(period: Double, name: String)] {
