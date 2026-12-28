@@ -355,7 +355,7 @@ final class SpectrumModel {
             let note = line.isSky ? "" : motion != 0 ? ". With the motion of the Earth added" : earth?.state == .applied ? ". The header says that the motion of the Earth is corrected for" : ". The motion of the Earth is not corrected for"
             rows.append(MeasuredRow(title: "Redshift", value: Self.text(redshift), help: "From the wavelengths in vacuum" + note))
             rows.append(MeasuredRow(title: "Velocity, km/s", value: Self.text(Self.velocity(redshift)), help: "The redshift times the speed of light" + note))
-            if let text = motionText { rows.append(MeasuredRow(title: "Earth", value: text, help: motionHelp)) }
+            if let text = motionText { rows.append(MeasuredRow(title: "Barycentric corr.", value: text, help: motionHelp)) }
         }
         rows.append(MeasuredRow(title: "FWHM", value: Self.text(fit.fwhm, unit)))
         if unit != nil {

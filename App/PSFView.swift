@@ -82,8 +82,8 @@ struct PSFView: View {
         Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 8, verticalSpacing: 3) {
             InspectorValue(title: "FWHM", value: model.text(length: middle.fwhm) + range(found.shapes.map(\.fwhm), " px")).help("In the middle of the image, and the least and the largest one in the places shown")
             InspectorValue(title: "Elongation", value: String(format: "%.2f", middle.elongation) + range(found.shapes.map(\.elongation), "")).help("Ratio of the axes at the half of the peak")
-            InspectorValue(title: "Over image", value: Self.degrees[min(psf.degree, Self.degrees.count - 1)]).help("How it changes over the image")
-            InspectorValue(title: "Stars", value: "\(psf.usedCount) of \(psf.stars.count)").help("Those that it was found by. The others were thrown out, being different from them")
+            InspectorValue(title: "Spatial variation", value: Self.degrees[min(psf.degree, Self.degrees.count - 1)]).help("How it changes over the image")
+            InspectorValue(title: "Stars", value: "\(psf.usedCount) of \(psf.stars.count)").help("Those that it was found by. The others were clipped, being different from them")
         }
         .inspectorValues()
     }

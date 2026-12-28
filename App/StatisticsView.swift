@@ -44,7 +44,7 @@ struct StatisticsView: View {
                 row("Median", (statistics.isSampled ? "≈ " : "") + number(statistics.median), "")
                     .help(statistics.isSampled ? "From a sample of a few million pixels" : "")
                 row("Std. dev.", number(statistics.deviation), "")
-                row("Robust dev.", (statistics.isSampled ? "≈ " : "") + number(statistics.robustDeviation), "")
+                row("MAD std. dev.", (statistics.isSampled ? "≈ " : "") + number(statistics.robustDeviation), "")
                     .help("1.4826 of the median deviation from the median: the noise, where most of the image is background")
                 row("Sum", number(statistics.total), "")
             }

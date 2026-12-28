@@ -130,27 +130,27 @@ struct CalibrationView: View {
                     .help("The magnitude of a star with one unit of flux, " + (isByPSF ? "by the PSF" : "in the aperture that the objects are measured in: with a radius of \(basis.aperture.formatted(.number.precision(.significantDigits(3)))) pixels"))
                 if let range = result.range { row("Over the image", String(format: "%.3f – %.3f", range.lowerBound, range.upperBound)) }
                 if let term = result.colourTerm, let colour = basis.colour {
-                    row("Measures", Self.measured(basis.name, colour, term))
+                    row("Instrumental system", Self.measured(basis.name, colour, term))
                         .help("What the magnitudes measured in the image are, in the system of the catalogue" + (result.colourError.map { String(format: ". The error of the colour term is %.3f", $0) } ?? ""))
                 } else {
-                    row("Measures", basis.name)
+                    row("Instrumental system", basis.name)
                 }
                 if let added = result.addedFlux {
-                    row("Added flux", String(format: "%+.4g ± %.2g", added.value, added.error))
+                    row("Flux offset", String(format: "%+.4g ± %.2g", added.value, added.error))
                         .help(isByPSF ? "What the fluxes by the PSF lack" : "What the flux in the aperture lacks" + String(format: ", which is %+.3g for a pixel of it: the background that was subtracted is off by that", added.value / (.pi * basis.aperture * basis.aperture)))
                 }
                 if let slope = result.nonlinearity {
                     row("Non-linearity", String(format: "%+.4f ± %.4f", slope.value, slope.error)).help("Magnitudes for each magnitude, from the middle of those of the stars, which the zero point is for")
                 }
                 row("Scatter", String(format: "%.3f", result.scatter)).help("Deviation of the stars used from the fit")
-                row("Stars", "\(result.count(.used)) of \(result.stars.count)" + (result.count(.clipped) > 0 ? ", \(result.count(.clipped)) thrown out" : ""))
-                if let depth = result.depth { row("Depth", String(format: "%.2f", depth) + " at S/N = 5").help((isByPSF ? "By the PSF" : "In the same aperture") + ", for a star without the colour term") }
+                row("Stars", "\(result.count(.used)) of \(result.stars.count)" + (result.count(.clipped) > 0 ? ", \(result.count(.clipped)) clipped" : ""))
+                if let depth = result.depth { row("Limiting magnitude", String(format: "%.2f", depth) + " at S/N = 5").help((isByPSF ? "By the PSF" : "In the same aperture") + ", for a star without the colour term") }
                 if isByPSF {
                     row("Fluxes", "by the PSF").help("With the stars that overlap fitted together")
                 } else {
                     row("Aperture", image.text(length: basis.aperture)).help("Radius of the circles that the fluxes are measured in, as chosen in Objects")
                 }
-                row("By", basis.catalogue)
+                row("Reference catalogue", basis.catalogue)
             }
             .inspectorValues()
         }
@@ -255,7 +255,7 @@ private struct CalibrationOptionsView: View {
 
     @ViewBuilder
     private var terms: some View {
-        Toggle("Added flux", isOn: $options.addsFlux).fixedSize().help("Look for a flux to be added to all, as when the background is not subtracted quite right: the faintest stars are then all too bright, or too faint. It is taken to be small next to the fluxes of the stars, and is only approximate otherwise")
+        Toggle("Flux offset", isOn: $options.addsFlux).fixedSize().help("Look for a flux to be added to all, as when the background is not subtracted quite right: the faintest stars are then all too bright, or too faint. It is taken to be small next to the fluxes of the stars, and is only approximate otherwise")
         Toggle("Non-linearity", isOn: $options.isNonlinear).fixedSize().help("Look for a slope of the residuals along the magnitudes, as of a detector that is not quite linear")
     }
 
@@ -272,7 +272,7 @@ struct CalibrationPane: View {
     @State private var hovered: PlotPoint?
 
     private static let states: [(state: Calibration.Star.State, name: String, colour: NSColor)] = [
-        (.used, "Used", .controlAccentColor), (.clipped, "Thrown out", .systemOrange), (.masked, "Not good enough", .secondaryLabelColor),
+        (.used, "Used", .controlAccentColor), (.clipped, "Clipped", .systemOrange), (.masked, "Flagged", .secondaryLabelColor),
     ]
     private static let selected = NSColor(red: 1, green: 0.75, blue: 0, alpha: 1)
 

@@ -158,7 +158,7 @@ extension Calibration {
             for star in stars { column.append(value(star)) }
             return column
         }
-        let state = NewColumn(name: "STATE", comment: "0: used, 1: thrown out by the fit, 2: not good enough for it", kind: .integer)
+        let state = NewColumn(name: "STATE", comment: "0: used, 1: clipped by the fit, 2: flagged, not good enough for it", kind: .integer)
         for star in stars { state.append(Int64(star.state == .used ? 0 : star.state == .clipped ? 1 : 2)) }
         return try FITSFile(tables: [NewTable(name: "CALIBRATION", columns: [
             column("X", "pix", "Centre, the first pixel being 1", isShort: false, \.x),

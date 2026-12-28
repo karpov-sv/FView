@@ -126,7 +126,7 @@ public struct PSF: Sendable {
             for star in stars { column.append(value(star)) }
             return column
         }
-        let state = NewColumn(name: "STATE", comment: "0: used, 1: thrown out, being different from the others", kind: .integer)
+        let state = NewColumn(name: "STATE", comment: "0: used, 1: clipped, being different from the others", kind: .integer)
         for star in stars { state.append(Int64(star.isUsed ? 0 : 1)) }
         var columns = [column("X", "pix", "Centre, the first pixel being 1", \.x), column("Y", "pix", "Centre, the first pixel being 1", \.y)]
         if stars.contains(where: { $0.sky != nil }) {

@@ -12,7 +12,7 @@ final class PeriodModel {
     var harmonics = 1
 
     enum Method: String, CaseIterable {
-        case waves = "Waves", dips = "Dips"
+        case waves = "Lomb–Scargle", dips = "BLS"
     }
 
     /// What to look for.
@@ -378,7 +378,7 @@ struct DetrendToggle: View {
     @Bindable var model: PeriodModel
 
     var body: some View {
-        if model.removesTrend { Toggle("Detrend", isOn: $model.isFlat).help("Plot the light curve without its trend, and those plotted with it at the same level. This is chosen by itself for when it is folded, and for when it is not") }
+        if model.removesTrend { Toggle("Show detrended", isOn: $model.isFlat).help("Plot the light curve without its trend, and those plotted with it at the same level. This is chosen by itself for when it is folded, and for when it is not") }
     }
 }
 
@@ -405,7 +405,7 @@ struct PeriodogramPane: View {
             if model.periodogram != nil {
                 Toggle("Aliases", isOn: $model.showsAliases)
                     .help("Mark the aliases of the period chosen, or of the strongest of its harmonics, a cycle or two per day from it, and of the year too where such are stronger, as for a sidereal day, and the periods of the day and the year, where the points repeat with them")
-                Toggle("Window", isOn: $model.showsWindow).disabled(model.period == nil)
+                Toggle("Spectral window", isOn: $model.showsWindow).disabled(model.period == nil)
                     .help("What the times of the points make of the period chosen: in orange, the power that there would be if there was nothing but it and its harmonics")
             }
             Button { model.showsPlot = false } label: { Image(systemName: "xmark") }
@@ -457,7 +457,7 @@ struct PeriodView<Bands: View>: View {
     }
 
     private func field(_ title: String, _ value: Binding<Double?>, usual: Double?, digits: Int = 4) -> some View {
-        TextField(title, value: value, format: .number.grouping(.never).precision(.significantDigits(1...(title == "Phase 0 at" ? 14 : 10))),
+        TextField(title, value: value, format: .number.grouping(.never).precision(.significantDigits(1...(title == "Epoch" ? 14 : 10))),
                   prompt: Text(usual?.formatted(.number.grouping(.never).precision(.significantDigits(1...digits))) ?? ""))
             .textFieldStyle(.roundedBorder).labelsHidden()
     }
@@ -471,11 +471,11 @@ struct PeriodView<Bands: View>: View {
             field("Longest", $model.longest, usual: usual?.upperBound)
         }
         .help("The periods to look for. If left empty, those that the times of the points allow")
-        InspectorRow("Look for") {
-            Picker("Look for", selection: $model.method) { ForEach(PeriodModel.Method.allCases, id: \.self) { Text($0.rawValue) } }
+        InspectorRow("Method") {
+            Picker("Method", selection: $model.method) { ForEach(PeriodModel.Method.allCases, id: \.self) { Text($0.rawValue) } }
                 .pickerStyle(.segmented).labelsHidden().fixedSize()
         }
-        .help("Waves are for stars that change all the time, and dips for short eclipses and transits, which waves may miss")
+        .help("The Lomb-Scargle periodogram is for stars that change all the time, and box least squares (BLS) for short eclipses and transits, which it may miss. The best dips that BLS finds are then fitted with smooth sides")
         if model.method == .waves {
             InspectorRow("Harmonics") {
                 Picker("Harmonics", selection: $model.harmonics) { ForEach(1...Periodogram.maxHarmonics, id: \.self) { Text("\($0)") } }
@@ -483,14 +483,15 @@ struct PeriodView<Bands: View>: View {
             }
             .help("One is a sinusoid. More of them are for other shapes, as the sawtooth of a pulsating star or the two waves of a close binary")
         }
-        InspectorRow("Trend") {
-            Toggle("Remove", isOn: $model.removesTrend)
+        InspectorRow {
             if model.removesTrend {
                 field("Window", Binding(get: { model.window }, set: { if $0.map({ $0 > 0 }) ?? true { model.window = $0 } }), usual: model.usualWindow(of: curve))
                 Text(verbatim: curve.timeUnit ?? "")
             }
+        } title: {
+            Toggle("Detrend", isOn: $model.removesTrend)
         }
-        .help("Takes slow changes off, as those of the star itself or of the instrument, before looking for the period, and from the plot by its switch Detrend: a smooth curve with a knot every so often. This has to be several times longer than the period of waves, or than a dip, not to take a part of them")
+        .help("Takes slow changes off, as those of the star itself or of the instrument, before looking for the period, and from the plot by its switch Show detrended: a smooth curve with a knot every so often. This has to be several times longer than the period, or than a dip for BLS, not to take a part of them")
         HStack {
             Button("Find") { model.find(in: curve) }.disabled(model.isWorking).help((model.method == .waves ? "Computes the periodogram (Lomb-Scargle), and takes the best of its peaks" : "Looks for a dip that repeats, of any duration (box least squares), and takes the best of the periods") + (curve.bands.count > 1 && model.method == .waves ? ". The \(curve.bands.count) bands are taken together, each about its own level and with a shape of its own" : ""))
             if model.isWorking {
@@ -592,17 +593,17 @@ struct PeriodView<Bands: View>: View {
                 InspectorValue(title: "Error", value: dip.error.map { "± " + String(format: "%.2g", $0) } ?? "not known").help("By the fit of a dip with smooth sides, for the scatter around it")
                 InspectorValue(title: "Depth", value: depth(dip)).help("How much fainter it is in the middle of the dip, by a smooth curve: an eclipse with a sharp tip is somewhat deeper")
                 InspectorValue(title: PeriodModel.label("Duration", curve.timeUnit), value: String(format: "%.4g", dip.duration) + String(format: " (%.2g %%)", 100 * dip.duration / dip.period)).help("At half of the depth, and as a part of the period")
-                InspectorValue(title: "Dips seen", value: "\(dip.dips)").help("Those with points in them")
+                InspectorValue(title: "Transits observed", value: "\(dip.dips)").help("Dips, eclipses too, with points in them")
             }
             .inspectorValues()
-            if dip.duration > 0.25 * dip.period { warning("This is too long for an eclipse, so the star may change all the time. Look for waves instead") }
+            if dip.duration > 0.25 * dip.period { warning("This is too long for an eclipse, so the star may change all the time. Use Lomb–Scargle instead") }
             if dip.isAlternating { warning("Every other dip is deeper, so the period is likely to be twice as long") }
         }
-        InspectorRow("Phase 0 at") {
-            field("Phase 0 at", $model.epoch, usual: model.usualEpoch(of: curve), digits: 12)
+        InspectorRow("Epoch") {
+            field("Epoch", $model.epoch, usual: model.usualEpoch(of: curve), digits: 12)
             // The middle of a dip is known better
             if model.middle == nil {
-                Picker("Phase 0 at the", selection: $model.startsAtMinimum) {
+                Picker("Epoch of the", selection: $model.startsAtMinimum) {
                     Text("Max").tag(false)
                     Text("Min").tag(true)
                 }
