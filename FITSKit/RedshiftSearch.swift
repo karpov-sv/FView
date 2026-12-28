@@ -8,14 +8,18 @@ public enum RedshiftSearch {
         public let kind: Kind
         /// As observed.
         public let redshift: LineFit.Value
-        /// How many of the lines it explains.
-        public let count: Int
+        /// How many of the lines it explains, and of how many: the strongest ones there, up to `most`.
+        public let count, total: Int
         /// The logarithm of how much better it explains them than chance.
         public let score: Double
         /// Those of `SpectralLines` with the lines explained.
         public let groups: Set<String>
     }
 
+    /// Of the lines compared. In detailed spectra the weak ones are of anything.
+    private static let most = 40
+    /// For stars, which have to agree by chance in a range hundreds of times smaller than that of the others.
+    private static let preference = 2.0
     /// Redshifts of stars.
     private static let near = -0.004...0.004
 
@@ -52,7 +56,7 @@ public enum RedshiftSearch {
         ]
         switch kind {
         case .star:
-            return some("H", false, balmer) + some("Metals", false, calcium + [(5172.7, 4), (5183.6, 3), (4226.73, 2), (5892.9, 4), (7771.94, 1)])
+            return some("H", false, balmer) + some("Metals", false, calcium + [(5172.7, 4), (5183.6, 3), (4226.73, 2), (5892.9, 4), (7773.4, 1), (4481.2, 2), (5018.44, 1), (5169.03, 1.5), (6347.11, 1.5), (6371.37, 1)])
                 + some("He", false, [(4026.19, 1), (4471.48, 1.5), (4685.68, 1), (5875.62, 1.5), (6678.15, 1)]) + some("H", true, balmer.map { ($0.0, $0.1 / 3) }) + some("Metals", true, [(3933.66, 1.5), (3968.47, 1.5)])
         case .galaxy:
             return some("H", true, recombination + [(1215.67, 2)]) + some("Nebular", true, forbidden, forbidden: true) + some("He", true, [(5875.62, 0.6)])
@@ -74,7 +78,7 @@ public enum RedshiftSearch {
             let line = Seen(wavelength: vacuum(fit.center.value), error: fit.center.error / scale, width: fit.fwhm.value / scale, strength: abs(fit.flux.value / fit.flux.error), isEmission: fit.amplitude.value > 0)
             // What is left of the brightest line of the sky
             return line.isEmission && !line.isBroad && abs(line.wavelength - SpectralLines.vacuum(5577.34)) < 5 ? nil : line
-        }
+        }.sorted { $0.strength > $1.strength }
         guard !seen.isEmpty, range.lowerBound > 0 else { return [] }
         let ends = vacuum(range.lowerBound)...vacuum(range.upperBound)
         let bands = SpectralLines.all.flatMap(\.bands).map { SpectralLines.vacuum($0.range.lowerBound)...SpectralLines.vacuum($0.range.upperBound) }
@@ -83,7 +87,7 @@ public enum RedshiftSearch {
         for kind in Kind.allCases {
             let lines = lines(kind), limits = kind == .star ? near : kind == .galaxy ? -0.002...7.0 : 0.0...7.5
             var tried = Set<Int>()
-            for start in seen.sorted(by: { $0.strength > $1.strength }).prefix(15) {
+            for start in seen.prefix(15) {
                 for line in lines where line.isEmission == start.isEmission {
                     var shift = start.wavelength / line.wavelength, best: Match?
                     // Those closer than this are the same
@@ -93,7 +97,7 @@ public enum RedshiftSearch {
                         if match.score > best?.score ?? -.infinity { best = match }
                         shift = 1 + match.redshift.value
                     }
-                    if let best, best.score > 0 { found.append(best) }
+                    if let best, best.score > (kind == .star ? preference : 0) { found.append(best) }
                 }
             }
         }
@@ -113,11 +117,9 @@ public enum RedshiftSearch {
         let total = lines.reduce(0) { $0 + $1.strength.squareRoot() }, known = lines.map(\.wavelength)
         // Nothing is known of lines out of there
         let low = max(ends.lowerBound, known.min()! * shift * 0.99), high = min(ends.upperBound, known.max()! * shift * 1.01), span = log(high / low)
-        // A line may be anything else as well
-        let other = 0.3
-        // Most of spectra without any redshift are of stars
-        var sum = kind == .star ? 0.7 : 0, matched: [(seen: Seen, line: Int)] = []
-        for one in seen where one.wavelength >= low && one.wavelength <= high {
+        var sum = kind == .star ? preference : 0.0, matched: [(seen: Seen, line: Int)] = [], chances: [(weight: Double, value: Double)] = []
+        let compared = seen.filter { $0.wavelength >= low && $0.wavelength <= high }.prefix(most)
+        for one in compared {
             var chance = 0.0, closest: (line: Int, chance: Double)?
             for (i, line) in there.enumerated() where line.isEmission == one.isEmission {
                 let away = log(one.wavelength / (line.wavelength * shift)) / one.spread
@@ -130,10 +132,18 @@ public enum RedshiftSearch {
                 if abs(away) < 3, its > closest?.chance ?? 0 { closest = (i, its) }
             }
             // Those hardly seen tell less
-            sum += min(one.strength / 20, 1).squareRoot() * log(other + (1 - other) * chance * span)
+            chances.append((min(one.strength / 20, 1).squareRoot(), chance * span))
             if let closest { matched.append((one, closest.line)) }
         }
         guard !matched.isEmpty else { return nil }
+        // Any line may be of something else, and in detailed spectra most of them are: as many as suits the rest best, though that is less likely
+        var most = -Double.infinity
+        for other in [0.3, 0.45, 0.6, 0.75, 0.85, 0.92, 0.96] {
+            var its = log((1 - other) / 0.7)
+            for (weight, value) in chances { its += weight * log(other + (1 - other) * value) }
+            most = max(most, its)
+        }
+        sum += most
 
         // Lines that should have been seen, by the strongest of those that are
         for isEmission in [true, false] {
@@ -150,10 +160,14 @@ public enum RedshiftSearch {
             // Broad lines are often moved by themselves
             return LineFit.Value(value: ratio - 1, error: ratio * (pow(one.error / one.wavelength, 2) + pow((one.isBroad ? 0.15 : 0.03) * one.width / one.wavelength, 2)).squareRoot())
         }
-        let redshift = LineFit.Value.mean(values) ?? values[0]
+        // Some are there by chance, or are of the gas on the way
+        func median(_ values: [Double]) -> Double { values.sorted()[values.count / 2] }
+        let middle = median(values.map(\.value)), scatter = median(values.map { abs($0.value - middle) })
+        let agreed = values.count < 5 ? values : values.filter { abs($0.value - middle) <= 4 * max(scatter, $0.error) }
+        let redshift = LineFit.Value.mean(agreed) ?? agreed[0]
         // A star with few of its lines seen may be more like a galaxy
         let isStar = kind == .galaxy && near.contains(redshift.value) && matched.allSatisfy { !$0.seen.isEmission }
-        return Match(kind: isStar ? .star : kind, redshift: redshift, count: matched.count, score: sum, groups: Set(matched.map { there[$0.line].group }))
+        return Match(kind: isStar ? .star : kind, redshift: redshift, count: matched.count, total: compared.count, score: sum, groups: Set(matched.map { there[$0.line].group }))
     }
 }
 

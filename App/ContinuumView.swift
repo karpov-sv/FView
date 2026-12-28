@@ -132,7 +132,7 @@ struct RedshiftView: View {
                 }
                 if let matches = model.redshifts, !matches.isEmpty {
                     VStack(spacing: 0) { ForEach(matches, id: \.redshift.value) { row($0) } }
-                        .help("The most likely first, with how many of the lines each explains. Click one to move the lines marked there, and to name those found by them")
+                        .help("The most likely first, with how many of the strongest lines each explains. Click one to move the lines marked there, and to name those found by them")
                 }
             }
             .inspectorControls()
@@ -147,7 +147,7 @@ struct RedshiftView: View {
                 Text(SpectrumModel.text(model.redshift(of: match)))
                 Spacer(minLength: 0)
                 Text(match.kind.rawValue).foregroundStyle(isChosen ? .primary : .secondary)
-                Text("\(match.count) of \(model.lines.count)").foregroundStyle(isChosen ? .primary : .secondary).frame(width: 52, alignment: .trailing)
+                Text("\(match.count) of \(match.total)").foregroundStyle(isChosen ? .primary : .secondary).frame(width: 52, alignment: .trailing)
             }
             .lineLimit(1)
             .font(.caption.monospacedDigit())

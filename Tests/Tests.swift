@@ -2406,6 +2406,19 @@ final class Tests: XCTestCase {
         XCTAssertEqual(star.kind, .star)
         XCTAssertEqual(star.redshift.value, -0.0003, accuracy: 0.0002)
 
+        // Among many lines of something else, which are weaker, and with one of the gas on the way
+        func line(_ center: Double, _ depth: Double) throws -> LineFit {
+            let x = (-40...40).map { center + 0.05 * Double($0) }
+            let y = x.indices.map { 1 - depth * exp(-4 * log(2) * pow((x[$0] - center) / 0.4, 2)) + 0.01 * sin(Double($0 * $0 % 101)) }
+            return try XCTUnwrap(LineFit(x: x, y: y, error: nil, range: x[0]...x[80], shape: .gaussian))
+        }
+        let own = try [4101.73, 4340.46, 4481.2, 4861.32, 5018.44, 5169.03, 6347.11, 6371.37, 6562.79].map { try line($0 * (1 + 70 / 299_792.458), 0.5) }
+        let others = try (0..<250).map { try line(4010.3 + 17.37 * Double($0), 0.1 + 0.0005 * Double($0 * 37 % 100)) }
+        let rich = try XCTUnwrap(RedshiftSearch.matches(own + others + [line(5890.4, 0.5)], range: 4000...8700, unit: "Å", isVacuum: false).first)
+        XCTAssertEqual(rich.kind, .star)
+        XCTAssertEqual(rich.redshift.value * 299_792.458, 70, accuracy: 2)
+        XCTAssertEqual(rich.total, 40)
+
         // Nothing to compare
         XCTAssertTrue(plot([], redshift: 0).redshifts(of: []).isEmpty)
         var other = plot([(5000, 10, 1)], redshift: 0)
