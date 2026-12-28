@@ -1523,6 +1523,25 @@ final class Tests: XCTestCase {
         XCTAssertEqual(rows.without(apart.trends).series.map(\.y), apart.curve.bands.map(\.values))
     }
 
+    func testDipsAtMultiples() throws {
+        // With few dips a period many times too long may stand out more
+        var state: UInt64 = 7
+        func noise() -> Double {
+            (0..<12).reduce(-6.0) { sum, _ in
+                state = state &* 6364136223846793005 &+ 1442695040888963407
+                return sum + Double(state >> 11) / Double(1 << 53)
+            }
+        }
+        let times = (0..<936).map { Double($0) / 24 }.filter { !(12..<14).contains($0) && !(25.5..<27).contains($0) }
+        // It was found 13 times as long. Its dips have few points each, and so different depths, which are not to be taken for those of two stars
+        let period = 2.1526, values = times.map { time -> Double in
+            let phase = time / period - 0.3
+            return 1 - (abs(phase - phase.rounded()) * period < 0.06 ? 0.3 : 0) + 0.002 * noise()
+        }
+        let curve = LightCurve(bands: [.init(name: "", times: times, values: values, errors: times.map { _ in 0.002 })], timeUnit: "d", areMagnitudes: false)
+        XCTAssertEqual(try XCTUnwrap(BoxSearch(curve, periods: 2...30)).peaks[0].period, period, accuracy: 0.003)
+    }
+
     func testVisits() throws {
         func run(_ from: Double, _ length: Double, _ step: Double) -> [Double] { stride(from: 0, to: length, by: step).map { from + $0 } }
         // Nights and visits of a day or two are one each, however many points there are

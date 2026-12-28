@@ -45,6 +45,8 @@ public struct BoxSearch: Sendable {
     /// The running median is over a part of the periods, but over enough of them for the peak of the longest dips, about 150 wide, not to be taken for the level.
     private static let windows = 50, leastWindow = 1001
     private static let maxPeaks = 5
+    /// The shortest part of a period to be tried in its place.
+    private static let mostParts = 50
 
     // MARK: What to look for
 
@@ -113,9 +115,10 @@ public struct BoxSearch: Sendable {
             if places.count == Self.maxPeaks { break }
         }
         let range = 1 / periods.upperBound...1 / periods.lowerBound
-        func refined(_ frequency: Double) -> Points.Refined? {
+        /// - Parameter reach: How far from it to look at least.
+        func refined(_ frequency: Double, reach: Double = 0) -> Points.Refined? {
             let step = steps.last { $0.from <= frequency }?.step ?? steps[0].step
-            return points.refine(frequency, step: step, span: span, scale: { max((whole - $0) / Double(max(t.count - 4, 1)), hasErrors ? 1 : 1e-12 * whole / Double(t.count)) })
+            return points.refine(frequency, step: step, reach: max(1.5 * step, reach), span: span, scale: { max((whole - $0) / Double(max(t.count - 4, 1)), hasErrors ? 1 : 1e-12 * whole / Double(t.count)) })
         }
         var fits: [(fit: Points.Refined, power: Double)] = []
         for i in places {
@@ -131,13 +134,27 @@ public struct BoxSearch: Sendable {
             fits.removeAll { abs($0.fit.frequency - fit.frequency) < 0.5 / span }
             fits.insert((fit, power[max(i - 2, 0)...min(i + 2, power.count - 1)].max()!), at: 0)
         }
+        /// They are the same dips only if they take as long, and not a slow change of the star.
+        func isAlike(_ fit: Points.Refined, _ other: Points.Refined) -> Bool { fit.width / fit.frequency < 3 * other.width / other.frequency }
+        func isMultiple(_ a: Double, _ b: Double) -> Bool {
+            let ratio = max(a / b, b / a)
+            return abs(ratio - ratio.rounded()) * min(a, b) < 0.5 / span
+        }
         for _ in 0..<8 {
             let old = fits[0].fit
-            var best = old
-            for factor in [1.0 / 2, 1.0 / 3, 2.0 / 3, 3.0 / 2, 2, 3] where range.contains(old.frequency * factor) {
-                guard let fit = refined(old.frequency * factor) else { return nil }
-                if fit.gain > best.gain, fit.dips > 1 { best = fit }
+            var found = [old]
+            // At long periods there are few dips to fold and little noise around, so even a period many times too long may stand out
+            for factor in [1.0 / 2, 1.0 / 3, 2.0 / 3, 3.0 / 2] + (2...Self.mostParts).map(Double.init) where range.contains(old.frequency * factor) {
+                // What is not known of the frequency grows with it
+                guard let fit = refined(old.frequency * factor, reach: factor * old.width / span / 2) else { return nil }
+                if fit.dips > 1, factor < 2 || isAlike(fit, old) { found.append(fit) }
             }
+            // Those found already may be longer by any number of times
+            for (fit, _) in fits.dropFirst() where fit.dips > 1 && isAlike(fit, old) && isMultiple(fit.frequency, old.frequency) { found.append(fit) }
+            // Among those that fit about as well the shortest one, if more of its dips are seen
+            let top = found.max { $0.gain < $1.gain }!, least = top.gain - max(0.01 * top.gain, 9 * top.scale)
+            var best = old.gain >= least ? old : top
+            for fit in found where fit.gain >= least && fit.frequency > best.frequency && fit.dips > best.dips { best = fit }
             guard best.frequency != old.frequency else { break }
             put(best)
         }
@@ -152,8 +169,7 @@ public struct BoxSearch: Sendable {
             var peak = Peak(period: period, error: fit.error.map { $0 * period * period }, power: power, depth: fit.depth, depthError: (fit.variance * fit.scale).squareRoot(), duration: fit.width * period,
                             middle: start + first + ((center - first) / period).rounded() * period, alternate: fit.alternate.map(\.depth), isAlternating: fit.isAlternating, dips: fit.dips)
             // Its multiples and parts are of the same dips
-            let ratio = max(fit.frequency / best.frequency, best.frequency / fit.frequency), isMultiple = abs(ratio - ratio.rounded()) * min(fit.frequency, best.frequency) < 0.5 / span
-            peak.isAmbiguous = fit.frequency != best.frequency && !isMultiple && (best.gain - fit.gain) / scale < PeriodFit.ambiguous
+            peak.isAmbiguous = fit.frequency != best.frequency && !isMultiple(fit.frequency, best.frequency) && (best.gain - fit.gain) / scale < PeriodFit.ambiguous
             return peak
         }
         let outside = levels.map { $0 + sign * (mean + best.level) }
@@ -250,8 +266,10 @@ public struct BoxSearch: Sendable {
             var level = 0.0
             var alternate: [(depth: Double, variance: Double)] = []
 
+            /// How much dips of the same kind differ, as the scale of the variances, and how many there are of the kind with fewer: a few tell little of it.
+            var spread = 0.0, fewest = 0
             var isAlternating: Bool {
-                alternate.count == 2 && abs(alternate[0].depth - alternate[1].depth) > 5 * (scale * (alternate[0].variance + alternate[1].variance)).squareRoot()
+                alternate.count == 2 && abs(alternate[0].depth - alternate[1].depth) > (fewest < 3 ? 15 : 5) * (max(scale, spread) * (alternate[0].variance + alternate[1].variance)).squareRoot()
             }
         }
 
@@ -349,7 +367,7 @@ public struct BoxSearch: Sendable {
 
         /// The best frequency next to this one, with the time and the duration in smaller steps. Nil if the task was cancelled.
         /// - Parameter scale: What differences of chi-squared are divided by, for how much of it is taken by the box.
-        func refine(_ frequency: Double, step: Double, span: Double, scale: (Double) -> Double) -> Refined? {
+        func refine(_ frequency: Double, step: Double, reach: Double, span: Double, scale: (Double) -> Double) -> Refined? {
             var room: [Double] = []
             let widths = (0..<16).map { 0.002 * pow(0.35 / 0.002, Double($0) / 15) }
             func box(_ frequency: Double, _ widths: [Double]) -> Box {
@@ -360,7 +378,7 @@ public struct BoxSearch: Sendable {
             /// Durations next to one.
             func around(_ width: Double, _ range: Double, _ count: Int) -> [Double] { (0..<count).map { min(width * pow(range, 2 * Double($0) / Double(count - 1) - 1), 0.4) } }
 
-            var center = frequency, found = box(frequency, widths), reach = 1.5 * step
+            var center = frequency, found = box(frequency, widths), reach = reach
             // Each time closer
             for turn in 0..<3 {
                 let fraction = turn == 0 ? 0.2 : turn == 1 ? 0.05 : 0.01, its = around(max(width(found), 0.001), turn == 0 ? 2 : 1.4, turn == 0 ? 7 : 9)
@@ -379,20 +397,29 @@ public struct BoxSearch: Sendable {
             let smooth = smoothed(result, scale: scale)
             if let smooth { result = smooth }
             // In and out of the dips, and in every other one
-            var inside: [(sum: Double, weight: Double)] = [(0, 0), (0, 0)], seen = Set<Int>()
+            var inside: [(sum: Double, weight: Double)] = [(0, 0), (0, 0)], seen: [Int: (sum: Double, weight: Double)] = [:]
             for i in times.indices {
                 let cycles = times[i] * center - result.phase, number = cycles.rounded()
                 guard abs(cycles - number) <= result.width / 2 else { continue }
                 let k = Int(number)
                 inside[k & 1].sum += values[i]
                 inside[k & 1].weight += weights[i]
-                seen.insert(k)
+                seen[k, default: (0, 0)].sum += values[i]
+                seen[k, default: (0, 0)].weight += weights[i]
             }
             let sum = inside[0].sum + inside[1].sum, weight = inside[0].weight + inside[1].weight, rest = total - weight
             guard weight > 0, rest > 0 else { return result }
             result.dips = seen.count
             if smooth == nil { (result.depth, result.variance, result.level) = (-sum / rest - sum / weight, 1 / weight + 1 / rest, -sum / rest) }
-            if inside.allSatisfy({ $0.weight > 0 }), seen.count > 2 { result.alternate = inside.map { (-sum / rest - $0.sum / $0.weight, 1 / $0.weight) } }
+            if inside.allSatisfy({ $0.weight > 0 }), seen.count > 2 {
+                result.alternate = inside.map { (-sum / rest - $0.sum / $0.weight, 1 / $0.weight) }
+                let odd = seen.keys.lazy.filter { $0 & 1 == 1 }.count
+                result.fewest = min(odd, seen.count - odd)
+                for (k, dip) in seen where dip.weight > 0 {
+                    let off = dip.sum / dip.weight - inside[k & 1].sum / inside[k & 1].weight
+                    result.spread += dip.weight * off * off / Double(seen.count - 2)
+                }
+            }
             return result
         }
 
