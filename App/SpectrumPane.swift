@@ -693,7 +693,10 @@ struct LineFitView: View {
     private var lines: some View {
         Picker("Identify as", selection: $model.identified) {
             Text(model.closest.map { "Auto – " + Self.title($0) } ?? "Auto – none marked there").tag(SpectralLines.Line?.none)
-            ForEach(AppSettings.shared.lineGroups, id: \.name) { group in
+            // Of the own sets, which may be long, only those shown
+            ForEach(AppSettings.shared.lineGroups.filter { group in
+                SpectralLines.all.contains { $0.name == group.name } || model.marks.lines.contains(group.name) || model.identified?.group == group.name
+            }, id: \.name) { group in
                 Section(group.name) { ForEach(group.all, id: \.self) { Text(Self.title($0)).tag(Optional($0)) } }
             }
         }

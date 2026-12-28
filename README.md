@@ -103,7 +103,7 @@ These are recognised by the axes of an image or the names of the columns, and ca
 - X-ray spectra
 - light curves: tables with times and magnitudes, fluxes or counts. Magnitudes are preferred where there are both, but for those of Kepler and TESS. **Dates** shows the times as dates of the calendar, if it is known what they are counted from
 
-Spectra have markers of common lines, shifted by a velocity or a redshift, and of the absorption bands of the atmosphere.
+Spectra have markers of common lines, shifted by a velocity or a redshift, and of the absorption bands of the atmosphere. They are also chosen in **View → Spectral Lines**, where, or in Settings, more sets can be added: hot and cool stars, supernovae, weaker forbidden lines, ultraviolet resonance lines, diffuse interstellar bands, the night sky and comparison lamps. The last two stay in place whatever the redshift.
 
 - **Fits**: drag over a line with the **Fit a Line** tool to fit a Gaussian or a Lorentzian. The position, width, height, flux and equivalent width, with their errors, are in the inspector, to be copied all at once. Two or three blended lines can be fitted together over a common continuum, with the same width if wanted.
 - **Velocities**: the line is identified as the closest one marked, or by hand, which gives its redshift and velocity. **Shift Marks** moves all the markers by it. The motion of the Earth is computed from the time, the position and the observatory in the header, and added if **Correct for the Earth’s motion** is on, which cannot be when the header says that it was done already.
@@ -159,7 +159,7 @@ FView uses the network only in this window, and for the catalogues of the calibr
 
 ## Settings
 
-**FView → Settings…** (⌘,) has what images and plots are first shown with: cuts, stretch and colours, the coordinate grid, the arrows and the panner, the details of marks, how fast to blink, the grid of plots, forced photometry and upper limits, and how spectra and profiles are plotted together. It also has a list of your own spectral lines, the server of VizieR to use, and whether to open files in the same window and to reopen the last windows when starting.
+**FView → Settings…** (⌘,) has what images and plots are first shown with: cuts, stretch and colours, the coordinate grid, the arrows and the panner, the details of marks, how fast to blink, the grid of plots, forced photometry and upper limits, and how spectra and profiles are plotted together. It also has the list of your own spectral lines, in sets, which can be filled with the extended ones, saved to a text file, and loaded from one or from a line list of IRAF, the server of VizieR to use, and whether to open files in the same window and to reopen the last windows when starting.
 
 What is changed in a window later is for that window only, and cuts, colours, logarithmic scales, and the sizes of lines and circles for that HDU only, for as long as its file is open. So are the plots, the filter and the order of a table, the line or the circle over an image, and the lines fitted in a spectrum: they are there when coming back to it. The size of the window and its panes are remembered for the next one.
 
@@ -183,5 +183,7 @@ xcodebuild -project FView.xcodeproj -scheme FView -derivedDataPath build/Derived
 ## Licence
 
 FView is under the [MIT licence](LICENSE). The libraries in `Vendor` have their own.
+
+The wavelengths of the extended sets of lines are from the NIST Atomic Spectra Database, Fan et al. 2019 (diffuse bands), Oliva et al. 2015 (OH) and the line lists of IRAF.
 
 The screenshots have data of the Sloan Digital Sky Survey, the Digitized Sky Survey (STScI/NASA), 2MASS and GALEX, by way of HiPS2FITS of CDS; Pan-STARRS DR1, by way of VizieR; public alerts of the Zwicky Transient Facility; the composite spectrum of SDSS quasars of Vanden Berk et al. 2001; and spectra of standard stars from CALSPEC, STScI.

@@ -13,6 +13,21 @@ final class AppSettings {
         var label = ""
         /// In Angstroms, as for `SpectralLines`. Zero until it is given.
         var wavelength = 0.0
+        /// The name of its button.
+        var set = Line.usual
+        /// The same for all the lines of a set.
+        var isFixed = false
+
+        static let usual = "Custom"
+    }
+
+    /// As saved, when there were no sets too.
+    private struct SavedLine: Decodable {
+        let label: String
+        let wavelength: Double
+        let set: String?
+        let isFixed: Bool?
+        var line: Line { Line(label: label, wavelength: wavelength, set: set ?? Line.usual, isFixed: isFixed ?? false) }
     }
 
     @ObservationIgnored private let defaults = UserDefaults.standard
@@ -117,13 +132,45 @@ final class AppSettings {
     // MARK: Spectral lines
 
     var lines: [Line] {
-        didSet { defaults.set(try? JSONEncoder().encode(lines), forKey: "customLines") }
+        didSet {
+            defaults.set(try? JSONEncoder().encode(lines), forKey: "customLines")
+            lineSets = Self.sets(of: lines)
+        }
+    }
+    /// The same lines by their sets.
+    private(set) var lineSets: [LineSet]
+
+    private static func sets(of lines: [Line]) -> [LineSet] {
+        var sets: [LineSet] = [], places: [String: Int] = [:]
+        for line in lines where line.wavelength > 0 && line.wavelength.isFinite {
+            let name = line.set.isEmpty ? Line.usual : line.set, i = places[name] ?? sets.count
+            if i == sets.count {
+                sets.append(LineSet(name: name, isFixed: line.isFixed))
+                places[name] = i
+            }
+            sets[i].lines.append((line.label, line.wavelength))
+        }
+        return sets
     }
 
-    /// The groups of lines to choose from: those that are always there, and the custom ones.
-    var lineGroups: [SpectralLines] {
-        let own = lines.filter { $0.wavelength > 0 && $0.wavelength.isFinite }
-        return SpectralLines.all + (own.isEmpty ? [] : [SpectralLines(name: "Custom", lines: own.map { ($0.label, $0.wavelength) })])
+    /// Those that are there already are left out.
+    func add(_ sets: [LineSet]) {
+        var known = Set(lines.map { "\($0.set)\n\($0.label)\n\($0.wavelength)" }), new = lines
+        for set in sets {
+            let isFixed = new.first { $0.set == set.name }?.isFixed ?? set.isFixed
+            for line in set.lines where known.insert("\(set.name)\n\(line.label)\n\(line.wavelength)").inserted {
+                new.append(Line(label: line.label, wavelength: line.wavelength, set: set.name, isFixed: isFixed))
+            }
+        }
+        lines = new
+    }
+
+    /// The groups of lines to choose from: those that are always there, and those of the user.
+    var lineGroups: [SpectralLines] { SpectralLines.all + ownLineGroups }
+
+    var ownLineGroups: [SpectralLines] {
+        // Groups are known by their names
+        lineSets.map { set in SpectralLines(name: SpectralLines.all.contains { $0.name == set.name } ? set.name + " (own)" : set.name, isSky: set.isFixed, lines: set.lines) }
     }
 
     private init() {
@@ -155,7 +202,9 @@ final class AppSettings {
         }
         display = DisplaySettings(interval: choice("defaultCuts", DisplayInterval.zscale), isLocal: defaults.bool(forKey: "defaultLocal"), stretch: choice("defaultStretch", .linear),
                                   colormap: choice("defaultColours", .grey), isInverted: defaults.bool(forKey: "defaultInverted"))
-        lines = defaults.data(forKey: "customLines").flatMap { try? JSONDecoder().decode([Line].self, from: $0) } ?? []
+        let lines = defaults.data(forKey: "customLines").flatMap { try? JSONDecoder().decode([SavedLine].self, from: $0) }?.map(\.line) ?? []
+        self.lines = lines
+        lineSets = Self.sets(of: lines)
         // For AppKit to save the windows whatever the settings of the system are. `DocumentController` decides on opening them
         defaults.set(true, forKey: "NSQuitAlwaysKeepsWindows")
     }

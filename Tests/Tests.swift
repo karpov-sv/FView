@@ -2376,6 +2376,44 @@ final class Tests: XCTestCase {
         XCTAssertNil(hydrogen.all[0].redshift(at: .init(value: 1, error: 1), unit: "Hz", isVacuum: true))
     }
 
+    func testLineSets() throws {
+        let sets = LineSet.extended
+        XCTAssertEqual(sets.map(\.name), ["H Series", "Hot Stars", "Cool Stars", "Supernovae", "Forbidden", "UV Resonance", "DIBs", "Night Sky", "He-Ne-Ar", "Cu-Ar", "Fe-Ar", "Hg-Kr-Xe"])
+        XCTAssertEqual(sets.map(\.isFixed), [false, false, false, false, false, false, false, true, true, true, true, true])
+        for set in sets { XCTAssertGreaterThan(set.lines.count, 30 - 1, set.name) }
+        // Those that are among the usual ones too are the same
+        let usual = SpectralLines.all.flatMap(\.all)
+        var common = 0
+        for set in sets {
+            for line in set.lines {
+                guard let same = usual.filter({ $0.label == line.label }).min(by: { abs($0.wavelength - line.wavelength) < abs($1.wavelength - line.wavelength) }), abs(same.wavelength - line.wavelength) < 1 else { continue }
+                common += 1
+                XCTAssertEqual(same.wavelength, line.wavelength, accuracy: line.wavelength < 9000 ? 0.15 : 0.7, "\(set.name) \(line.label)")
+            }
+        }
+        XCTAssertGreaterThan(common, 60)
+
+        // To a file and back
+        let again = LineSet.parse(LineSet.text(sets), name: "file")
+        XCTAssertEqual(again.map(\.name), sets.map(\.name))
+        XCTAssertEqual(again.map(\.isFixed), sets.map(\.isFixed))
+        for (a, b) in zip(again, sets) {
+            XCTAssertEqual(a.lines.map(\.label), b.lines.map(\.label))
+            XCTAssertEqual(a.lines.map(\.wavelength), b.lines.map(\.wavelength))
+        }
+        // Lists of IRAF, and of others
+        let iraf = LineSet.parse("# units Angstroms\n\n3187.743    HeI\r\n3520.5      NeI 3520.472 blend\nnot a line\n-5 a\n4000\n", name: "henear")
+        XCTAssertEqual(iraf.map(\.name), ["henear"])
+        XCTAssertEqual(iraf[0].lines.map(\.label), ["HeI", "NeI 3520.472 blend", ""])
+        XCTAssertEqual(iraf[0].lines.map(\.wavelength), [3187.743, 3520.5, 4000])
+        XCTAssertEqual(LineSet.parse("# units nm\n656.28, \"Ha\"", name: "a")[0].lines[0].wavelength, 6562.8, accuracy: 1e-6)
+        XCTAssertEqual(LineSet.parse("656.28, \"Ha\"", name: "a")[0].lines[0].label, "Ha")
+        XCTAssertTrue(LineSet.parse("nothing\n# set: Empty\n", name: "a").isEmpty)
+        // Fixed ones do not move
+        let lamp = SpectralLines(name: "Lamp", isSky: true, lines: [("a", 5000)])
+        XCTAssertEqual(try XCTUnwrap(lamp.positions(unit: "Å", isVacuum: false, redshift: 0.1))[0].position, 5000)
+    }
+
     func testSpectralLines() throws {
         let hydrogen = try XCTUnwrap(SpectralLines.all.first { $0.name == "H" })
         func alpha(_ unit: String, _ isVacuum: Bool, _ z: Double) -> Double? {

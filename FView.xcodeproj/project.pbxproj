@@ -15,6 +15,7 @@
 		1142E3056F624FAA67A43C27 /* Parquet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2AF5EAF83165662AAC67FD15 /* Parquet.swift */; };
 		115F73BDE6664B3707E6A3A0 /* Decompression.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33CE0DC5A6BF1A28007EEB4D /* Decompression.swift */; };
 		11F41C529EBF8865CE1CCE4A /* putcolu.c in Sources */ = {isa = PBXBuildFile; fileRef = 3390FB7AB74CEBBBDA25F953 /* putcolu.c */; };
+		12E7F0DA23824C80E8948B8A /* LineSets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 28C25BFAEBFD7533AFF96F93 /* LineSets.swift */; };
 		1387F20CF149B138AA25765B /* SettingsWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8A02B5302A6E0D083F61369E /* SettingsWindow.swift */; };
 		1413550CF97BB419A19AABBC /* Orientation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9819E7E68DEDCCB6A0647E38 /* Orientation.swift */; };
 		15DD8071F409ED2F1186C8D4 /* psf.c in Sources */ = {isa = PBXBuildFile; fileRef = 11A511777F7FA33B48B43F92 /* psf.c */; };
@@ -248,6 +249,7 @@
 		22C920ED6CE8BA1BB9EF9045 /* ImageModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImageModel.swift; sourceTree = "<group>"; };
 		2662B1E17C6686012D21649D /* fitscore.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = fitscore.c; sourceTree = "<group>"; };
 		286C9548BF850CF836BB4C55 /* putcoll.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = putcoll.c; sourceTree = "<group>"; };
+		28C25BFAEBFD7533AFF96F93 /* LineSets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LineSets.swift; sourceTree = "<group>"; };
 		2AF5EAF83165662AAC67FD15 /* Parquet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Parquet.swift; sourceTree = "<group>"; };
 		2B8312885BE34B0CF8C76A75 /* SpectralAxis.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpectralAxis.swift; sourceTree = "<group>"; };
 		2BB6F1B651E9B1A1783A35C4 /* putcoluk.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = putcoluk.c; sourceTree = "<group>"; };
@@ -477,6 +479,7 @@
 				3313C64357EE55882118830D /* ImageStatistics.swift */,
 				C9CC1D01737F97518FD7C402 /* LightCurve.swift */,
 				30F7F59E4B4F0457072683C5 /* LineFit.swift */,
+				28C25BFAEBFD7533AFF96F93 /* LineSets.swift */,
 				F0A6A3280AEA62067B99F8AE /* Lists.swift */,
 				30BB855522C548E86336CADD /* Names.swift */,
 				1C445C85A85CCEA3393CD44F /* NewTable.swift */,
@@ -1065,6 +1068,7 @@
 				9C846DB83A458AC65940F63E /* ImageStatistics.swift in Sources */,
 				776796D493BF857E30BD98B4 /* LightCurve.swift in Sources */,
 				EE992D64858781898BABB368 /* LineFit.swift in Sources */,
+				12E7F0DA23824C80E8948B8A /* LineSets.swift in Sources */,
 				7436B4CB5A58AB338D0FD4C1 /* Lists.swift in Sources */,
 				AC3CBE304E45B02EC4A1687A /* Names.swift in Sources */,
 				AA7AA3F4BA4565AD505AF9F3 /* NewTable.swift in Sources */,

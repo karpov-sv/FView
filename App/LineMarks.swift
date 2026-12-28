@@ -61,11 +61,22 @@ struct LineButtons: View {
     var body: some View {
         Text("Lines")
         Toggle("All", isOn: $marks.showsAllLines).toggleStyle(.button)
-        ForEach(AppSettings.shared.lineGroups, id: \.name) { group in
+        toggles(SpectralLines.all).toggleStyle(.button)
+        let own = AppSettings.shared.ownLineGroups
+        // More of them would not fit in most windows
+        if own.count > 2 {
+            let shown = own.count { marks.lines.contains($0.name) }
+            Menu(shown > 0 ? "More (\(shown))" : "More") { toggles(own) }.fixedSize().help("The sets of lines from Settings")
+        } else {
+            toggles(own).toggleStyle(.button)
+        }
+    }
+
+    private func toggles(_ groups: [SpectralLines]) -> some View {
+        ForEach(groups, id: \.name) { group in
             Toggle(group.name, isOn: Binding(get: { marks.lines.contains(group.name) }, set: { isOn in
                 if isOn { marks.lines.insert(group.name) } else { marks.lines.remove(group.name) }
             }))
-            .toggleStyle(.button)
         }
         .help("Laboratory wavelengths in \(isVacuum ? "vacuum" : "air")")
     }

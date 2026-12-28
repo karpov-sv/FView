@@ -22,7 +22,7 @@ final class SettingsWindowController: NSWindowController {
         add("General", "gearshape", 225, GeneralSettings(settings: settings))
         add("Images", "photo", 540, ImageSettings(settings: settings))
         add("Plots", "chart.xyaxis.line", 565, PlotSettings(settings: settings))
-        add("Spectral Lines", "waveform.path.ecg", 380, LineSettings(settings: settings))
+        add("Spectral Lines", "waveform.path.ecg", 460, LineSettings(settings: settings))
 
         let window = NSWindow(contentViewController: tabs)
         window.styleMask = [.titled, .closable]
@@ -30,6 +30,11 @@ final class SettingsWindowController: NSWindowController {
         window.isRestorable = false
         window.center()
         super.init(window: window)
+    }
+
+    func showLines() {
+        showWindow(nil)
+        if let tabs = contentViewController as? NSTabViewController { tabs.selectedTabViewItemIndex = tabs.tabViewItems.count - 1 }
     }
 
     @available(*, unavailable)
@@ -127,6 +132,9 @@ private struct PlotSettings: View {
 private struct LineSettings: View {
     let settings: AppSettings
     @State private var selection: Set<UUID> = []
+    /// The set to be cleared once that is confirmed, or an empty name for all of them.
+    @State private var clearing: String?
+    @State private var problem: String?
     /// The line whose name is being typed.
     @FocusState private var named: UUID?
 
@@ -141,19 +149,66 @@ private struct LineSettings: View {
                         .labelsHidden()
                         .monospacedDigit()
                 }
+                TableColumn("Set") { line in
+                    TextField("Set", text: binding(line, \.set), prompt: Text(AppSettings.Line.usual)).labelsHidden()
+                }
+                TableColumn("Fixed") { line in
+                    Toggle("Fixed", isOn: Binding(get: { line.isFixed }, set: { fix(line.set, $0) })).labelsHidden()
+                        .help("Whether the lines of this set stay in place whatever the redshift, as those of the sky and of lamps")
+                }
+                .width(40)
             }
             HStack {
                 Button { add() } label: { Image(systemName: "plus").frame(width: 14, height: 14) }.help("Add a line")
                 Button { remove() } label: { Image(systemName: "minus").frame(width: 14, height: 14) }
                     .help("Remove the selected lines")
                     .disabled(selection.isEmpty)
+                Menu("Add Set") {
+                    ForEach(LineSet.extended, id: \.name) { set in
+                        Button("\(set.name) (\(set.lines.count))") { settings.add([set]) }.disabled(names.contains(set.name))
+                    }
+                }
+                .fixedSize()
+                .help("Add a set of common lines, which can then be changed")
+                Spacer()
+                Button("Load…") { load() }.help("Add the lines of a text file: a wavelength and a name in each row, as in the lists of IRAF")
+                Button("Save…") { save() }.disabled(settings.lineSets.isEmpty).help("Save all the lines to a text file")
+                Menu("Clear") {
+                    ForEach(names, id: \.self) { name in Button(name) { clearing = name } }
+                    Divider()
+                    Button("All") { clearing = "" }
+                }
+                .fixedSize()
+                .disabled(settings.lines.isEmpty)
             }
-            Text("Shown on spectra by the button Custom, and moved with the object. Wavelengths are at rest: in air, or in vacuum below 2000 Å.")
+            Text("Each set has a button over spectra, in the menu More if there are many. Wavelengths are at rest: in air, or in vacuum below 2000 Å.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .padding(20)
+        .confirmationDialog(clearing.map { $0.isEmpty ? "Remove all the lines?" : "Remove the lines of “\($0)”?" } ?? "", isPresented: Binding(get: { clearing != nil }, set: { if !$0 { clearing = nil } }),
+                            presenting: clearing) { name in
+            Button("Remove", role: .destructive) {
+                settings.lines.removeAll { name.isEmpty || self.name(of: $0) == name }
+                selection = []
+            }
+        } message: { _ in Text("Those changed by hand are lost, unless they are saved to a file.") }
+        .alert("The lines could not be read or saved", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } }), presenting: problem) { _ in } message: { Text($0) }
+    }
+
+    private func name(of line: AppSettings.Line) -> String { line.set.isEmpty ? AppSettings.Line.usual : line.set }
+
+    /// Of the sets, in their order.
+    private var names: [String] {
+        var known: Set<String> = []
+        return settings.lines.map(name).filter { known.insert($0).inserted }
+    }
+
+    private func fix(_ set: String, _ isFixed: Bool) {
+        var lines = settings.lines
+        for i in lines.indices where lines[i].set == set { lines[i].isFixed = isFixed }
+        settings.lines = lines
     }
 
     /// By the identifier, as a field may still be there after its line is removed.
@@ -164,8 +219,10 @@ private struct LineSettings: View {
     }
 
     private func add() {
-        let line = AppSettings.Line()
-        settings.lines.append(line)
+        // In the set of the one selected
+        let near = settings.lines.last { selection.contains($0.id) }
+        let line = AppSettings.Line(set: near?.set ?? AppSettings.Line.usual, isFixed: near?.isFixed ?? false)
+        settings.lines.insert(line, at: near.flatMap { near in settings.lines.firstIndex { $0.id == near.id } }.map { $0 + 1 } ?? settings.lines.count)
         selection = [line.id]
         // Once its field is there
         DispatchQueue.main.async { named = line.id }
@@ -174,6 +231,29 @@ private struct LineSettings: View {
     private func remove() {
         settings.lines.removeAll { selection.contains($0.id) }
         selection = []
+    }
+
+    // MARK: Files
+
+    private func load() {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = true
+        panel.message = "Choose lists of lines"
+        guard panel.runModal() == .OK else { return }
+        for url in panel.urls {
+            do {
+                let data = try Data(contentsOf: url), text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1) ?? ""
+                let sets = LineSet.parse(text, name: url.deletingPathExtension().lastPathComponent)
+                if sets.isEmpty { problem = "There are no lines in \(url.lastPathComponent)." } else { settings.add(sets) }
+            } catch { problem = error.localizedDescription }
+        }
+    }
+
+    private func save() {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "Spectral lines.txt"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do { try Data(LineSet.text(settings.lineSets).utf8).write(to: url, options: .atomic) } catch { problem = error.localizedDescription }
     }
 }
 

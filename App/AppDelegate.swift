@@ -1,4 +1,5 @@
 import AppKit
+import FITSKit
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuItemValidation {
@@ -84,6 +85,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         switch item.action {
         case #selector(saveTable(_:)): return viewer?.table != nil && window?.attachedSheet == nil
         case #selector(saveImage(_:)): return viewer?.image?.overview != nil && canvas?.window == window && window?.attachedSheet == nil
+        case #selector(toggleLines(_:)): return lineMarks != nil
+        case #selector(hideLines(_:)): return lineMarks?.lines.isEmpty == false
         case #selector(savePlot(_:)): return window.map { PlotView.first(in: $0) != nil && $0.attachedSheet == nil } ?? false
         default: return true
         }
@@ -144,6 +147,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         let catalogues = item("Mark Catalogue", nil)
         catalogues.submenu = NSMenu(title: "Mark Catalogue")
         catalogues.submenu?.delegate = self
+        let lines = item("Spectral Lines", nil)
+        lines.submenu = linesMenu
+        linesMenu.delegate = self
         let matching = item("Match Images", nil)
         matching.submenu = NSMenu(title: "Match Images")
         for way in Matching.allCases {
@@ -161,6 +167,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             item("Show Coordinate Grid", #selector(DocumentWindowController.toggleSkyGrid(_:)), "g", [.command, .option]),
             item("Show North and East", #selector(DocumentWindowController.toggleCompass(_:)), "n", [.command, .option]),
             catalogues,
+            lines,
             .separator(),
             matching,
             item("Use Cuts and Colours for Group", #selector(DocumentWindowController.shareDisplay(_:))),
@@ -184,9 +191,55 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         return main
     }
 
-    /// Fills the menu of the catalogues with those of the files that are open now.
+    // MARK: Spectral lines
+
+    private let linesMenu = NSMenu(title: "Spectral Lines")
+
+    /// Of the window in front, if what it shows may have lines marked.
+    private var lineMarks: LineMarks? {
+        guard let viewer, viewer.spectrum?.hasLines ?? viewer.image?.hasLines ?? false else { return nil }
+        return viewer.lineMarks
+    }
+
+    private func fillLinesMenu() {
+        let marks = lineMarks, settings = AppSettings.shared
+        func add(_ title: String, _ action: Selector, _ name: String? = nil) {
+            let item = linesMenu.addItem(withTitle: title, action: action, keyEquivalent: "")
+            item.target = self
+            item.representedObject = name
+            if let name, marks?.lines.contains(name) == true { item.state = .on }
+        }
+        for groups in [SpectralLines.all, settings.ownLineGroups] where !groups.isEmpty {
+            for group in groups { add(group.name, #selector(toggleLines(_:)), group.name) }
+            linesMenu.addItem(.separator())
+        }
+        add("Hide All", #selector(hideLines(_:)))
+        add("Edit Lines…", #selector(editLines(_:)))
+        let new = LineSet.extended.filter { set in !settings.lineSets.contains { $0.name == set.name } }
+        if !new.isEmpty { linesMenu.addItem(.sectionHeader(title: "Add Set")) }
+        for set in new { add(set.name, #selector(addLines(_:)), set.name) }
+    }
+
+    @objc func toggleLines(_ sender: NSMenuItem) {
+        guard let name = sender.representedObject as? String, let lineMarks else { return }
+        if lineMarks.lines.remove(name) == nil { lineMarks.lines.insert(name) }
+    }
+
+    @objc func hideLines(_ sender: Any?) { lineMarks?.lines = [] }
+
+    @objc func editLines(_ sender: Any?) { SettingsWindowController.shared.showLines() }
+
+    /// To the list of the user, and shows them at once.
+    @objc func addLines(_ sender: NSMenuItem) {
+        guard let set = LineSet.extended.first(where: { $0.name == sender.representedObject as? String }) else { return }
+        AppSettings.shared.add([set])
+        lineMarks?.lines.insert(set.name)
+    }
+
+    /// Fills the menu of the catalogues with those of the files that are open now, and that of the lines with their sets.
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
+        if menu === linesMenu { return fillLinesMenu() }
         let current = viewer, controller = DocumentWindowController.all.first { $0.viewer === current }
         func add(_ title: String, _ action: Selector) -> NSMenuItem {
             let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")

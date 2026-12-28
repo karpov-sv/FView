@@ -6,14 +6,15 @@ public struct SpectralLines: Sendable {
     /// Absorption of the atmosphere, in the same wavelengths.
     let bands: [(label: String, range: ClosedRange<Double>)]
 
-    public init(name: String, lines: [(label: String, wavelength: Double)], bands: [(label: String, range: ClosedRange<Double>)] = []) {
+    /// Those of the sky, and of lamps, do not move with the object.
+    public let isSky: Bool
+
+    public init(name: String, isSky: Bool = false, lines: [(label: String, wavelength: Double)], bands: [(label: String, range: ClosedRange<Double>)] = []) {
         self.name = name
+        self.isSky = isSky
         self.lines = lines
         self.bands = bands
     }
-
-    /// Those of the sky do not move with the object.
-    public var isSky: Bool { name == "Sky" }
 
     /// In km/s.
     public static let lightSpeed = 299_792.458
@@ -121,7 +122,7 @@ public struct SpectralLines: Sendable {
             ("[N II]", 6548.05), ("[N II]", 6583.45), ("[S II]", 6716.44), ("[S II]", 6730.82), ("[Ar III]", 7135.79),
             ("[S III]", 9068.6), ("[S III]", 9530.6), ("[Fe II]", 12566.8), ("[Fe II]", 16435.5),
         ]),
-        SpectralLines(name: "Sky", lines: [
+        SpectralLines(name: "Sky", isSky: true, lines: [
             ("Hg", 4358.34), ("Hg", 5460.74), ("O I", 5577.34), ("Na", 5889.95), ("O I", 6300.30), ("O I", 6363.78),
         ], bands: [
             // Table 1 of Buton et al. (2013), for a resolution of 3 Å
