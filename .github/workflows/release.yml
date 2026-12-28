@@ -1,0 +1,60 @@
+# Makes a draft of a release for a tag as v0.1.0, which has to be the MARKETING_VERSION of project.yml.
+name: Release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: read
+env:
+  DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+jobs:
+  tests:
+    uses: ./.github/workflows/tests.yml
+  release:
+    needs: tests
+    runs-on: macos-26
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # All the commits, for the number of the build and the notes
+          fetch-depth: 0
+      - name: Check the version
+        run: |
+          version=$(xcodebuild -project FView.xcodeproj -target FView -configuration Release -showBuildSettings 2>/dev/null | awk '$1 == "MARKETING_VERSION" { print $3 }')
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::The tag is $GITHUB_REF_NAME, and the version of the project is $version"
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - name: Build
+        run: |
+          xcodebuild -quiet -project FView.xcodeproj -scheme FView -configuration Release -derivedDataPath build/DerivedData \
+            -destination "generic/platform=macOS" CURRENT_PROJECT_VERSION="$(git rev-list --count HEAD)" build
+      - name: Pack
+        run: |
+          app=build/DerivedData/Build/Products/Release/FView.app
+          codesign --verify --deep --strict "$app"
+          lipo "$app/Contents/MacOS/FView" -verify_arch arm64 x86_64
+          mkdir -p build/release
+          ditto -c -k --keepParent "$app" "build/release/FView-$VERSION.zip"
+          cd build/release
+          shasum -a 256 "FView-$VERSION.zip" > "FView-$VERSION.zip.sha256"
+      - name: Write the notes
+        run: |
+          previous=$(git describe --tags --abbrev=0 "$GITHUB_REF_NAME^" 2>/dev/null || true)
+          {
+            echo "For macOS 14 and later, on Apple silicon and Intel. The app is not notarised by Apple, so it has to be [allowed to open](https://github.com/$GITHUB_REPOSITORY#installation) the first time."
+            if [ -n "$previous" ]; then
+              printf '\n## Changes since %s\n\n' "$previous"
+              git log --no-merges --reverse --format='- %s' "$previous..$GITHUB_REF_NAME"
+            fi
+          } > build/release/notes.md
+      - name: Make a draft of the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "FView $VERSION" --notes-file build/release/notes.md \
+            "build/release/FView-$VERSION.zip" "build/release/FView-$VERSION.zip.sha256"

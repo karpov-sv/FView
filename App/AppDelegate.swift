@@ -269,7 +269,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         }
         let style = NSMutableParagraphStyle()
         style.alignment = .center
-        let text = NSAttributedString(string: lines.joined(separator: "\n"), attributes: [.font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize), .foregroundColor: NSColor.secondaryLabelColor, .paragraphStyle: style])
+        let attributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize), .foregroundColor: NSColor.secondaryLabelColor, .paragraphStyle: style]
+        // The LGPL asks for this
+        lines.append("\nIncludes CFITSIO, by NASA, and SEP-X, © E. Bertin and the SEP developers, under the LGPL")
+        let text = NSMutableAttributedString(string: lines.joined(separator: "\n"), attributes: attributes)
+        if let folder = Bundle.main.url(forResource: "Licences", withExtension: nil) {
+            text.append(NSAttributedString(string: "\nLicences", attributes: attributes.merging([.link: folder]) { $1 }))
+        }
         NSApp.orderFrontStandardAboutPanel(options: [.credits: text])
     }
 }

@@ -72,6 +72,17 @@ targets:
     dependencies:
       - target: FITSKit
     postBuildScripts:
+      # They have to come with the app
+      - name: Licences
+        basedOnDependencyAnalysis: false
+        outputFiles: [$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/Licences]
+        script: |
+          folder="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/Licences"
+          rm -rf "$folder"
+          mkdir -p "$folder/SEP-X"
+          cp "$SRCROOT/LICENSE" "$folder/FView.txt"
+          cp "$SRCROOT/Vendor/cfitsio/License.txt" "$folder/CFITSIO.txt"
+          cp "$SRCROOT/Vendor/sep/README" "$SRCROOT/Vendor/sep/AUTHORS.md" "$SRCROOT/Vendor/sep/"*_LICENSE.txt "$folder/SEP-X/"
       # For the About window. Each time, as neither the time nor the commit is in the sources.
       - name: Build info
         basedOnDependencyAnalysis: false

@@ -10,7 +10,13 @@ It is written in Swift, with Metal for the images, and needs nothing but the sys
 
 ## Installation
 
-There are no binaries yet. Building takes Xcode, and no Apple developer account:
+Download `FView-….zip` from [Releases](https://github.com/karpov-sv/FView/releases), unpack it and move the app into `/Applications`. It is for both Apple silicon and Intel.
+
+The app is not notarised by Apple, so macOS does not open it the first time. Try to open it, close the message, then go to **System Settings → Privacy & Security**, scroll down to **Security**, click **Open Anyway** and confirm. This has to be done once for each version downloaded.
+
+### Building
+
+It takes Xcode, and no Apple developer account:
 
 ```sh
 ./build.sh install
@@ -183,6 +189,14 @@ The Xcode project is made by [XcodeGen](https://github.com/yonaskolb/XcodeGen): 
 ```sh
 xcodebuild -project FView.xcodeproj -scheme FView -derivedDataPath build/DerivedData test
 ```
+
+The tests also run on GitHub for each push. To make a release, set `MARKETING_VERSION` in `project.yml`, run `xcodegen`, commit and push, and then push a tag with the same version:
+
+```sh
+git tag v0.1.0 && git push origin v0.1.0
+```
+
+GitHub runs the tests, builds the app and makes a draft of the release, to be checked and published by hand.
 
 `FITSKit` has the reading and the mathematics, `App` the interface, and `Vendor/cfitsio` the sources of CFITSIO, with one bug fixed in `getkey.c`, under [their own licence](Vendor/cfitsio/License.txt), and `Vendor/sep` those of SEP-X, under [the LGPL](Vendor/sep/README). `CLAUDE.md` describes the architecture.
 

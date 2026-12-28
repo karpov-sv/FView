@@ -754,6 +754,7 @@
 				115D919A6D6E3B6DE58CB860 /* Sources */,
 				34FB551840D6A1077E358789 /* Resources */,
 				1636D6B895091DACE220BC03 /* Frameworks */,
+				925EC54F0B781749CB91D245 /* Licences */,
 				DBEEF7D7489AFAE6E9F97F6D /* Build info */,
 			);
 			buildRules = (
@@ -894,6 +895,26 @@
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
 			shellScript = "ditto \"${SCRIPT_INPUT_FILE_0}\" \"${SCRIPT_OUTPUT_FILE_0}\"\n";
+		};
+		925EC54F0B781749CB91D245 /* Licences */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = Licences;
+			outputFileListPaths = (
+			);
+			outputPaths = (
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/Licences",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "folder=\"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/Licences\"\nrm -rf \"$folder\"\nmkdir -p \"$folder/SEP-X\"\ncp \"$SRCROOT/LICENSE\" \"$folder/FView.txt\"\ncp \"$SRCROOT/Vendor/cfitsio/License.txt\" \"$folder/CFITSIO.txt\"\ncp \"$SRCROOT/Vendor/sep/README\" \"$SRCROOT/Vendor/sep/AUTHORS.md\" \"$SRCROOT/Vendor/sep/\"*_LICENSE.txt \"$folder/SEP-X/\"\n";
 		};
 		DBEEF7D7489AFAE6E9F97F6D /* Build info */ = {
 			isa = PBXShellScriptBuildPhase;

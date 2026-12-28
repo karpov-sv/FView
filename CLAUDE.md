@@ -20,6 +20,8 @@ xcodebuild -project FView.xcodeproj -scheme FView -derivedDataPath build/Derived
 xcodebuild -project FView.xcodeproj -scheme FView -derivedDataPath build/DerivedData -only-testing:Tests/Tests/testTiles test
 ```
 
+Releases are made by `.github/workflows/release.yml` from a pushed tag, `v` and the `MARKETING_VERSION`, as drafts, signed ad hoc. The version of Xcode is pinned in both workflows.
+
 ## Architecture
 
 - `Vendor/cfitsio`: CFITSIO sources, built as a static library. The only change is in `ffgttb` of `getkey.c`, where three errors were compared and not assigned (`return(*status == BAD_NAXES)`), and a damaged header gave a random number of columns: to be made again after an update, unless it has it. Swift mostly sees the short function names (`ffgpxvll`, not `fits_read_pixll`), the long ones being macros. Always pass a real `anynul` pointer: CFITSIO crashes on NaN pixels without it.
