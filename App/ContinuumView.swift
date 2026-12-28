@@ -112,3 +112,51 @@ struct LineSearchView: View {
         .padding(8)
     }
 }
+
+/// Suggests redshifts by the lines of a spectrum, in the inspector.
+struct RedshiftView: View {
+    let model: SpectrumModel
+    @AppStorage("showsRedshifts") private var isExpanded = true
+
+    var body: some View {
+        DisclosureGroup(isExpanded: $isExpanded) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Button("Suggest") { Task { await model.suggestRedshifts() } }.disabled(model.isSuggesting || model.isFindingLines)
+                        .help("Compare the lines, found or fitted by hand, with those that stars, galaxies and quasars usually have. They are found first if there are none")
+                    if model.isSuggesting { ProgressView().controlSize(.small) } else if let matches = model.redshifts, let best = matches.first {
+                        if best.count < 2 || matches.count > 1 && best.score - matches[1].score < 1.5 { Text("uncertain").foregroundStyle(.secondary) }
+                    } else if model.redshifts != nil {
+                        Text("none fits the lines").foregroundStyle(.secondary)
+                    }
+                }
+                if let matches = model.redshifts, !matches.isEmpty {
+                    VStack(spacing: 0) { ForEach(matches, id: \.redshift.value) { row($0) } }
+                        .help("The most likely first, with how many of the lines each explains. Click one to move the lines marked there, and to name those found by them")
+                }
+            }
+            .inspectorControls()
+        } label: { Text("Redshift").font(.headline) }
+        .padding(8)
+    }
+
+    private func row(_ match: RedshiftSearch.Match) -> some View {
+        let isChosen = model.isChosen(match)
+        return Button { model.choose(match) } label: {
+            HStack(spacing: 6) {
+                Text(SpectrumModel.text(model.redshift(of: match)))
+                Spacer(minLength: 0)
+                Text(match.kind.rawValue).foregroundStyle(isChosen ? .primary : .secondary)
+                Text("\(match.count) of \(model.lines.count)").foregroundStyle(isChosen ? .primary : .secondary).frame(width: 52, alignment: .trailing)
+            }
+            .lineLimit(1)
+            .font(.caption.monospacedDigit())
+            .padding(.horizontal, 4)
+            .padding(.vertical, 2)
+            .background(isChosen ? Color.accentColor.opacity(0.25) : .clear, in: RoundedRectangle(cornerRadius: 4))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isChosen ? .isSelected : [])
+    }
+}

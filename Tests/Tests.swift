@@ -2376,6 +2376,45 @@ final class Tests: XCTestCase {
         XCTAssertNil(hydrogen.all[0].redshift(at: .init(value: 1, error: 1), unit: "Hz", isVacuum: true))
     }
 
+    func testRedshiftSearch() throws {
+        func plot(_ lines: [(wavelength: Double, fwhm: Double, height: Double)], redshift: Double) -> Plot {
+            // Regular waves are enough for the noise
+            let x = (0..<2700).map { 3800 + 2 * Double($0) }
+            let y = x.indices.map { i -> Double in
+                var value = 1 + 0.02 * sin(Double(i * i % 1009))
+                for line in lines { value += line.height * exp(-4 * log(2) * pow((x[i] - line.wavelength * (1 + redshift)) / line.fwhm, 2)) }
+                return value
+            }
+            var plot = Plot(kind: "Spectrum", series: [Plot.Series(x: x, y: y)], xLabel: "", yLabel: "")
+            (plot.wavelengthUnit, plot.isVacuum) = ("Å", true)
+            return plot
+        }
+        func matches(_ plot: Plot) -> [RedshiftSearch.Match] { plot.redshifts(of: plot.lines(over: .init(), shape: .gaussian, search: .init()).flatMap(\.lines)) }
+
+        // In vacuum
+        let galaxy = try XCTUnwrap(matches(plot([(3728.5, 10, 0.8), (4862.7, 9, 0.4), (4960.3, 9, 0.3), (5008.2, 9, 0.9), (6564.6, 9, 1.2), (6585.3, 9, 0.4)], redshift: 0.2)).first)
+        XCTAssertEqual(galaxy.kind, .galaxy)
+        XCTAssertEqual(galaxy.redshift.value, 0.2, accuracy: 0.0002)
+        XCTAssertGreaterThanOrEqual(galaxy.count, 5)
+        XCTAssertEqual(galaxy.groups, ["H", "Nebular"])
+
+        let quasar = try XCTUnwrap(matches(plot([(1215.67, 60, 2), (1549.1, 70, 0.9), (1908.7, 80, 0.5)], redshift: 2.5)).first)
+        XCTAssertEqual(quasar.kind, .quasar)
+        XCTAssertEqual(quasar.redshift.value, 2.5, accuracy: 0.005)
+
+        let star = try XCTUnwrap(matches(plot([(3934.8, 10, -0.5), (3969.6, 10, -0.5), (4341.7, 12, -0.3), (4862.7, 12, -0.4), (6564.6, 12, -0.4)], redshift: -0.0003)).first)
+        XCTAssertEqual(star.kind, .star)
+        XCTAssertEqual(star.redshift.value, -0.0003, accuracy: 0.0002)
+
+        // Nothing to compare
+        XCTAssertTrue(plot([], redshift: 0).redshifts(of: []).isEmpty)
+        var other = plot([(5000, 10, 1)], redshift: 0)
+        let fits = other.lines(over: .init(), shape: .gaussian, search: .init()).flatMap(\.lines)
+        XCTAssertFalse(fits.isEmpty)
+        other.wavelengthUnit = nil
+        XCTAssertTrue(other.redshifts(of: fits).isEmpty)
+    }
+
     func testLineSearch() throws {
         var seed: UInt64 = 11
         func noise() -> Double {

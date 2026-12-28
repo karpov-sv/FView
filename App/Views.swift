@@ -487,6 +487,10 @@ struct InspectorView: View {
                         ContinuumView(viewer: model, model: spectrum)
                         Divider()
                         LineSearchView(model: spectrum)
+                        if spectrum.hasLines {
+                            Divider()
+                            RedshiftView(model: spectrum)
+                        }
                         Divider()
                     }
                     if let spectrum = model.spectrum, spectrum.hasFit, !model.showsData {

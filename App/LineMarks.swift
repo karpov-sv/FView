@@ -34,7 +34,12 @@ final class LineMarks {
 
     /// Moves all of them for a line to be where it was measured.
     func move(_ line: SpectralLines.Line, by redshift: Double) {
-        lines.insert(line.group)
+        move([line.group], by: redshift)
+    }
+
+    /// Shows these groups, at a redshift.
+    func move(_ groups: Set<String>, by redshift: Double) {
+        lines.formUnion(groups)
         self.redshift = redshift
         // Out of the reach of the slider
         if abs(redshift * Self.lightSpeed) > 3000 { shift = .redshift }

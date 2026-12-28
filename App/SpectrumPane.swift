@@ -402,6 +402,35 @@ final class SpectrumModel {
 
     var hasFoundLines: Bool { lines.contains(where: \.isFound) }
 
+    // MARK: Redshift
+
+    private(set) var isSuggesting = false
+
+    /// What the lines tell about the redshift, nil until it is asked for or if they are not the same any more.
+    var redshifts: [RedshiftSearch.Match]? { options.redshifts.flatMap { $0.centers == centers ? $0.matches : nil } }
+    private var centers: [Double] { lines.compactMap { $0.fit?.center.value } }
+
+    /// Finds the lines first, if there are none.
+    func suggestRedshifts() async {
+        guard !isSuggesting else { return }
+        isSuggesting = true
+        defer { isSuggesting = false }
+        if centers.isEmpty { await findLines() }
+        let plot = plot, fits = lines.compactMap(\.fit)
+        let matches = await Task.detached { plot.redshifts(of: fits) }.value
+        options.redshifts = (fits.map(\.center.value), matches)
+    }
+
+    /// With the motion of the Earth, if that is added to the others.
+    func redshift(of match: RedshiftSearch.Match) -> LineFit.Value {
+        let factor = 1 + motion / LineMarks.lightSpeed
+        return factor == 1 ? match.redshift : LineFit.Value(value: (1 + match.redshift.value) * factor - 1, error: match.redshift.error * factor)
+    }
+
+    func choose(_ match: RedshiftSearch.Match) { marks.move(match.groups, by: redshift(of: match).value) }
+
+    func isChosen(_ match: RedshiftSearch.Match) -> Bool { marks.redshift == redshift(of: match).value && match.groups.isSubset(of: marks.lines) }
+
     var fitDescription: String {
         guard selected != nil else { return "Drag over a line to fit it" }
         guard let fit else { return "No line found there" }
