@@ -118,6 +118,8 @@ Spectra have markers of common lines, shifted by a velocity or a redshift, and o
 
 <img src="Screenshots/spectrum.png" width="49%" alt="Spectrum of a quasar with markers of spectral lines, and the lines fitted listed in the inspector"> <img src="Screenshots/spectra.png" width="49%" alt="Spectra of five stars from A0 to M7 plotted together, spread apart, with the lines of hydrogen">
 
+<img src="Screenshots/continuum.png" width="49%" alt="The continuum of a quasar, and the lines found over it, listed in the inspector"> <img src="Screenshots/redshift.png" width="49%" alt="The narrow and broad parts of Hα with the lines of nitrogen and sulphur beside it, found and named by the redshift suggested">
+
 <img src="Screenshots/lightcurves.png" width="49%" alt="Light curves of an eclipsing binary in three sectors of TESS plotted together, with dates along the axis"> <img src="Screenshots/dips.png" width="49%" alt="The same light curves folded with the period found by looking for dips, with two different eclipses, and the periodogram under them">
 
 ## Tables
