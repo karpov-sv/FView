@@ -101,12 +101,13 @@ final class CalibrationModel {
         return basis.objects == image.source && (result.photometry == .aperture || basis.psf == image.options.psf?.psf.id)
     }
 
-    /// For the same objects measured by another PSF, or by none. Tells whether the zero point is to be found anew for that.
+    /// For the objects measured by another PSF, or by none, or with more of them. Tells whether the zero point is to be found anew for that.
     func replace(_ found: FoundObjects, psf: UUID?) -> Bool {
         guard let result, basis?.objects == found.source, result.photometry == .aperture || psf != nil else { return false }
+        let isOther = input?.objects.count != found.objects.count
         input?.objects = found.objects
         input?.psf = psf
-        guard result.photometry == .psf, options.photometry == .psf, !isWorking else { return false }
+        guard result.photometry == .psf || isOther, options.photometry == result.photometry, !isWorking else { return false }
         refit()
         return true
     }

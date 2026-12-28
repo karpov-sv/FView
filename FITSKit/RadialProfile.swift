@@ -302,8 +302,7 @@ extension FITSFile {
         let half = AperturePhotometry.outer * radius + 2, x = Double(center.x), y = Double(center.y)
         let left = max(0, Int(x - half)), right = min(axes[0], Int(x + half) + 1), bottom = max(0, Int(y - half)), top = min(axes[1], Int(y + half) + 1)
         guard left < right, bottom < top else { return nil }
-        var plain = correction
-        plain?.smoothing = .none
+        let plain = correction?.plain
         var pixels = [Double](repeating: .nan, count: (right - left) * (top - bottom))
         try select(hdu)
         try readRectangle(axes, plane: plane, x: left, y: bottom, width: right - left, height: top - bottom, into: &pixels, corrected: plain)

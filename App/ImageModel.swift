@@ -177,10 +177,10 @@ final class ImageModel {
         guard !isLoading else { return }
         isLoading = true
         loading = Task {
-            var done: (plane: Int, corrections: Corrections)?
-            while done?.plane != plane || done?.corrections != corrections.effective {
-                let wanted = (plane: plane, corrections: corrections.effective)
-                await load(plane: wanted.plane, wanted.corrections)
+            var done: (plane: Int, corrections: Corrections, stars: UUID?)?
+            while done?.plane != plane || done?.corrections != corrections.effective || done?.stars != hiddenStars?.id {
+                let stars = hiddenStars, wanted = (plane: plane, corrections: corrections.effective, stars: stars?.id)
+                await load(plane: wanted.plane, wanted.corrections, without: stars)
                 done = wanted
             }
             isLoading = false
@@ -194,26 +194,54 @@ final class ImageModel {
 
     /// The corrections it was read with last.
     @ObservationIgnored private var shown: Corrections?
+    /// What these are, without what follows.
+    @ObservationIgnored private var plainCorrection: ImageCorrection?
+    /// And the objects that it is without.
+    @ObservationIgnored private var shownStars: UUID?
 
-    private func load(plane: Int, _ corrections: Corrections) async {
+    /// Whether there are objects fitted by the PSF in what is shown.
+    var canHideStars: Bool {
+        guard let found = options.found, options.psf != nil, found.objects.hasPSF else { return false }
+        return found.source.isSame(as: source)
+    }
+
+    /// Those to be taken off the image.
+    private var hiddenStars: FoundObjects? { options.hidesStars && canHideStars ? options.found : nil }
+
+    func hideStars(_ hides: Bool) {
+        options.hidesStars = hides
+        updateStars()
+    }
+
+    /// To be called once those found have changed.
+    func updateStars() {
+        if options.found?.objects.hasPSF != true { options.hidesStars = false }
+        if hiddenStars?.id != shownStars { load() }
+    }
+
+    private func load(plane: Int, _ corrections: Corrections, without stars: FoundObjects?) async {
         // The levels are quite different without the background or the bias, and so are the cuts set by hand
         let level = corrections.level, oldLevel = shown?.level ?? level
         let before = display, known = level != oldLevel ? options.manualCuts[level] : nil
         let interval = known != nil ? nil : before.interval ?? (level != oldLevel ? AppSettings.shared.display.interval ?? .zscale : nil)
         let current = known ?? cuts, region = interval != nil && before.isLocal ? visible : nil
-        let isSame = corrections == shown && overview?.planeIndex == plane, old = correction
+        let isSame = corrections == shown && overview?.planeIndex == plane, old = (correction: correction, plain: plainCorrection), hasSameStars = stars?.id == shownStars, psf = options.psf?.psf
+        // To be compared with what it was
+        let keepsCuts = isSame && !hasSameStars
         do {
-            let (image, correction, limits, histogram) = try await reader.read { [hdu] file in
-                let correction = isSame ? old : try file.correction(corrections, of: hdu, plane: plane)
+            let (image, correction, plain, limits, histogram) = try await reader.read { [hdu] file in
+                let plain = isSame ? old.plain : try file.correction(corrections, of: hdu, plane: plane)
+                var correction = isSame && hasSameStars ? old.correction : plain
+                if !(isSame && hasSameStars), let stars, let psf { correction = try file.correction(plain, without: stars.objects, by: psf, of: hdu) }
                 let image = try file.readPlane(hdu, maxSize: Self.overviewSize, plane: plane, corrected: correction)
                 let part = region.map { file.readPart(hdu, x: $0.x, y: $0.y, of: image, maxSize: Self.overviewSize, corrected: correction) } ?? image
-                let limits = interval.map { part.limits($0) }.map { (low: Double($0.low), high: Double($0.high)) } ?? current
-                return (image, correction, limits, Histogram(part.pixels, including: limits))
+                let limits = (keepsCuts ? nil : interval).map { part.limits($0) }.map { (low: Double($0.low), high: Double($0.high)) } ?? current
+                return (image, correction, plain, limits, Histogram(part.pixels, including: limits))
             }
-            let isCorrected = corrections != (shown ?? Corrections())
+            let isCorrected = corrections != (shown ?? Corrections()) || stars?.id != shownStars
             overview = image
-            self.correction = correction
-            shown = corrections
+            (self.correction, plainCorrection) = (correction, plain)
+            (shown, shownStars) = (corrections, stars?.id)
             if isCorrected {
                 correctionNumber += 1
                 statistics = nil
@@ -508,6 +536,28 @@ final class ImageModel {
         } catch {
             psfProblem = task.isCancelled ? nil : error.localizedDescription
             return nil
+        }
+    }
+
+    /// Looks for more objects without the light of those known, and fits them all. Tells whether it was done.
+    func detectAgain() async -> Bool {
+        guard findingPSF == nil, let psf = options.psf, psf.source == source, let found = options.found, found.source == source, found.objects.hasPSF else { return false }
+        psfProblem = nil
+        let detection = detection
+        let task = Task { [self] in
+            let area = try await detectionArea(), work = Task.detached { (psf, try area.detectAgain(detection, besides: found.objects, by: psf.psf)) }
+            return try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
+        }
+        findingPSF = task
+        defer { findingPSF = nil }
+        do {
+            var new = FoundObjects(objects: try await task.value.1, source: found.source)
+            new.isSearchedAgain = true
+            options.found = new
+            return true
+        } catch {
+            psfProblem = task.isCancelled ? nil : error.localizedDescription
+            return false
         }
     }
 

@@ -111,12 +111,12 @@ public struct Calibration: Sendable {
         if let faintest = options.faintest { stars = stars.filtered { stars.magnitudes[$0] <= faintest } }
         guard stars.count > 0 else { throw FITSError("No stars of the catalogue are left to calibrate by") }
 
-        let radius = options.radius.map { $0 / 3600 } ?? width / 2
-        let points = SkyPoints(ra: objects.map { $0.element.sky!.longitude }, dec: objects.map { $0.element.sky!.latitude }), others = SkyPoints(ra: stars.ra, dec: stars.dec)
+        let radius = options.radius.map { $0 / 3600 } ?? width / 2, photometry = options.photometry
+        let points = SkyPoints(ra: objects.map { $0.element.sky(by: photometry)!.longitude }, dec: objects.map { $0.element.sky(by: photometry)!.latitude }), others = SkyPoints(ra: stars.ra, dec: stars.dec)
         let pairs = points.matches(others, within: radius)
         guard !pairs.isEmpty else { throw FITSError(String(format: "No objects within %.2g″ of the stars of the catalogue. The coordinates of the image may be wrong", radius * 3600)) }
 
-        let photometry = options.photometry, its = pairs.map { objects[$0.0] }, lights = its.map { $0.element.light(by: photometry) }
+        let its = pairs.map { objects[$0.0] }, lights = its.map { $0.element.light(by: photometry) }
         let magnitudes = pairs.map { stars.magnitudes[$0.1] }, colours = stars.hasColour ? pairs.map { stars.first[$0.1] - stars.second[$0.1] } : nil
         let fit = try Fit(magnitudes: lights.map(\.magnitude), errors: lights.map(\.magnitudeError), flags: its.map { $0.element.flags(by: photometry) }, x: its.map(\.element.x), y: its.map(\.element.y),
                           catalogue: magnitudes, catalogueErrors: pairs.map { stars.errors[$0.1] }, colours: colours, options: options)

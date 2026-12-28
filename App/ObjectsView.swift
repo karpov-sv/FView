@@ -51,9 +51,15 @@ struct FoundObjects {
             plain.smoothing = .none
             self.corrections = plain
         }
+
+        /// Whether it is the same image, whatever is looked for in it.
+        func isSame(as other: Source) -> Bool { plane == other.plane && corrections == other.corrections }
     }
+    let id = UUID()
     let objects: DetectedObjects
     let source: Source
+    /// Whether more of them were looked for, without the light of the others.
+    var isSearchedAgain = false
 }
 
 /// Finds objects in an image, to be marked over it.
@@ -122,6 +128,11 @@ struct ObjectsView: View {
                         .inspectorValues()
                         PSFView(viewer: viewer, model: model)
                     }
+                }
+                // Also with other settings chosen, for the image not to stay like that
+                if model.canHideStars {
+                    Toggle("Subtract fitted objects", isOn: Binding(get: { model.options.hidesStars }, set: { model.hideStars($0) }))
+                        .help("Subtract the light of the objects, as fitted by the PSF, from the image shown, to see how well it fits and what is left. Objects and magnitudes are still measured with it")
                 }
             }
             .inspectorControls()
@@ -224,6 +235,7 @@ extension ViewerModel {
     /// Forgets what was found, with its table and its marks.
     func clearObjects(of image: ImageModel) {
         image.options.found = nil
+        image.updateStars()
         clear(.objects, of: image)
         clearPSF(of: image)
     }

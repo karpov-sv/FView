@@ -1041,8 +1041,9 @@ final class Tests: XCTestCase {
         XCTAssertThrowsError(try area.psf(of: try area.detect(detection)))
     }
 
-    func testPSFPhotometry() throws {
-        // Pairs of stars that overlap, and single ones, all getting wider to the right
+    /// Pairs of stars that overlap, and single ones, all getting wider to the right.
+    /// - Parameter apart: From one of a pair to the other.
+    private func starPairs(apart: (x: Double, y: Double)) throws -> (file: FITSFile, psf: PSF, stars: [(x: Double, y: Double, flux: Double, isPaired: Bool)]) {
         let width = 260, height = 200, nodes = 41, middle = (x: 130.0, y: 100.0)
         func star(_ sigma: Double) -> [Double] {
             var values: [Double] = []
@@ -1066,7 +1067,7 @@ final class Tests: XCTestCase {
         for k in 0..<30 {
             let x = 22 + 42 * Double(k % 6) + 3 * random(), y = 22 + 38 * Double(k / 6) + 3 * random(), flux = 20_000 + 20_000 * random()
             stars.append((x, y, flux, k % 3 != 0))
-            if k % 3 != 0 { stars.append((x + 6, y + 3.5, 0.4 * flux, true)) }
+            if k % 3 != 0 { stars.append((x + apart.x, y + apart.y, 0.4 * flux, true)) }
         }
         // Positions as of FITS
         for star in stars {
@@ -1075,7 +1076,12 @@ final class Tests: XCTestCase {
         }
         let cards = ["CTYPE1  = 'RA---TAN'", "CTYPE2  = 'DEC--TAN'", "CRPIX1  = 130", "CRPIX2  = 100", "CRVAL1  = 180", "CRVAL2  = 10", "CDELT1  = -0.0002777777777777778", "CDELT2  = 0.0002777777777777778",
                      "DATASEC = '[8:255,5:196]'"]
-        let file = try FITSFile(url: write { self.image($0, [width, height], values, cards, &$1) }), hdu = file.hdus[0]
+        let file = try FITSFile(url: write { self.image($0, [width, height], values, cards, &$1) })
+        return (file, psf, stars)
+    }
+
+    func testPSFPhotometry() throws {
+        let (file, psf, stars) = try starPairs(apart: (6, 3.5)), hdu = file.hdus[0]
         let area = try file.detectionArea(of: hdu, plane: 0, corrected: nil, cell: 64), plain = try area.detect(Detection())
         XCTAssertFalse(plain.hasPSF)
         XCTAssertEqual([area.x, area.y], [7, 4])
@@ -1126,6 +1132,64 @@ final class Tests: XCTestCase {
         XCTAssertEqual(try column("FLUX_PSF")[0], found.objects[0].psf!.light.flux, accuracy: 0.01)
         guard case .table(_, let before) = try XCTUnwrap(try found.withoutPSF.table(name: "x").hdus.last).content else { return XCTFail("Not a table") }
         XCTAssertFalse(before.contains { $0.name.hasSuffix("_PSF") })
+    }
+
+    func testDetectingAgain() throws {
+        // Too close for them to be told apart at first
+        let (file, psf, stars) = try starPairs(apart: (4.6, 2.5)), hdu = file.hdus[0]
+        let area = try file.detectionArea(of: hdu, plane: 0, corrected: nil, cell: 64), first = try area.measured(try area.detect(Detection()), by: psf)
+        XCTAssertLessThan(first.count, stars.count - 10)
+        let found = try area.detectAgain(Detection(), besides: first, by: psf)
+        XCTAssertEqual(found.count, stars.count)
+        XCTAssertEqual(found.addedCount, stars.count - first.count)
+        for (now, before) in zip(found.objects, first.objects) { XCTAssertEqual([now.x, now.y, Double(now.pass)], [before.x, before.y, 1]) }
+        for star in stars {
+            let light = try XCTUnwrap(found.objects.compactMap(\.psf).min { hypot($0.x - star.x, $0.y - star.y) < hypot($1.x - star.x, $1.y - star.y) })
+            XCTAssertEqual(light.x, star.x, accuracy: 0.06)
+            XCTAssertEqual(light.y, star.y, accuracy: 0.06)
+            XCTAssertEqual(light.light.flux / star.flux, 1, accuracy: 0.03)
+        }
+        // There is nothing more, and by the same PSF they are the same
+        XCTAssertEqual(try area.detectAgain(Detection(), besides: found, by: psf).count, stars.count)
+        let anew = try area.measured(found, by: psf)
+        for (now, before) in zip(anew.objects, found.objects) { XCTAssertEqual(now.psf!.light.flux / before.psf!.light.flux, 1, accuracy: 0.01) }
+        XCTAssertEqual(found.withoutPSF.count, first.count)
+
+        // Without them only the noise is left, of 4, but what is measured is still there
+        let whole = try file.correction(nil, without: found, by: psf, of: hdu), part = try file.correction(nil, without: first, by: psf, of: hdu)
+        func deviation(_ correction: ImageCorrection?) throws -> Double {
+            let pixels = try file.readTile(hdu, plane: 0, x: 10, y: 10, width: 240, height: 180, binning: 1, corrected: correction).map(Double.init), mean = pixels.reduce(0, +) / Double(pixels.count)
+            return (pixels.reduce(0) { $0 + ($1 - mean) * ($1 - mean) } / Double(pixels.count)).squareRoot()
+        }
+        XCTAssertGreaterThan(try deviation(nil), 100)
+        XCTAssertGreaterThan(try deviation(part), 20)
+        XCTAssertLessThan(try deviation(whole), 5)
+        XCTAssertEqual(try file.detectionArea(of: hdu, plane: 0, corrected: whole, cell: 64).pixels, area.pixels)
+        XCTAssertEqual(whole.notes, ["subtracted \(stars.count) objects as fitted by the PSF"])
+        let point = CGPoint(x: stars[0].x - 0.5, y: stars[0].y - 0.5)
+        XCTAssertEqual(try file.readAperture(hdu, plane: 0, around: point, radius: 5, gain: nil, corrected: whole), try file.readAperture(hdu, plane: 0, around: point, radius: 5, gain: nil))
+
+        // The first ones of the pairs were found between the two stars
+        let sky = try XCTUnwrap(area.sky), positions = stars.map { sky.position(x: $0.x, y: $0.y)! }
+        for star in positions { XCTAssertLessThan(found.objects.map { SkyCoordinates.separation($0.sky(by: .psf)!, star) }.min()! * 3600, 0.1) }
+        guard case .table(_, let columns)? = try found.table(name: "x").hdus.last?.content else { return XCTFail("Not a table") }
+        // What is left of a galaxy is no star
+        for (top, scale) in [(60.0, 4.0), (400, 2.5)] {
+            let side = 150
+            var pixels: [Float] = [], seed: UInt64 = 5
+            for i in 0..<side * side {
+                var noise = 0.0
+                for _ in 0..<12 {
+                    seed = seed &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+                    noise += Double(seed >> 33) / Double(1 << 31) - 0.5
+                }
+                pixels.append(Float(300 + 4 * noise + top * exp(-hypot(Double(i % side) - 75, Double(i / side) - 75) / scale)))
+            }
+            let sole = DetectionArea(x: 0, y: 0, width: side, height: side, pixels: pixels, cell: 64, sky: nil, gain: 0, saturation: nil), galaxy = try sole.measured(try sole.detect(Detection()), by: psf)
+            XCTAssertEqual(galaxy.count, 1)
+            XCTAssertEqual(try sole.detectAgain(Detection(), besides: galaxy, by: psf).count, 1)
+        }
+        for name in ["PASS", "RA_PSF", "DEC_PSF"] { XCTAssert(columns.contains { $0.name == name }) }
     }
 
     func testSplinePlanes() {

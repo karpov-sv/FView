@@ -17,6 +17,8 @@ final class HDUOptions {
     /// What stars look like in it, found by those.
     var psf: FoundPSF?
     @ObservationIgnored var psfOptions = PSFOptions()
+    /// Whether the image is shown without those fitted by it.
+    var hidesStars = false
     /// The tables made of it that are among the files.
     @ObservationIgnored var tables: [MadeKind: MadeFile] = [:]
     @ObservationIgnored let calibration = CalibrationModel()

@@ -68,6 +68,20 @@ public struct DetectionArea: Sendable {
         return DetectedObjects(objects: objects, width: typical, radius: radius)
     }
 
+    /// What there is besides the light of the objects known.
+    /// - Parameters:
+    ///   - pixels: Without the background, but with that light.
+    ///   - limits: The deviations to compare what is left with.
+    func detect(_ detection: Detection, in rest: [Float], limits: [Float], pixels: [Float], noise: [Float], radius: Double) throws -> [DetectedObjects.Object] {
+        Self.lock.lock()
+        defer { Self.lock.unlock() }
+        let catalogue = try extract(detection, rest, limits)
+        defer { sep_catalog_free(catalogue) }
+        let all: sep_catalog = catalogue.pointee
+        if all.nobj <= 0 { return [] }
+        return measure(all, rest, noise, circles: pixels, radius: radius, gain: detection.gain ?? gain).sorted { $0.flux > $1.flux }
+    }
+
     /// The pixels without the background, and the deviations of its noise.
     func withoutBackground() throws -> (pixels: [Float], noise: [Float]) {
         Self.lock.lock()
@@ -144,8 +158,10 @@ public struct DetectionArea: Sendable {
         return widths.isEmpty ? .nan : Double(widths[widths.count / 2])
     }
 
-    /// - Parameter pixels: Without the background.
-    private func measure(_ all: sep_catalog, _ pixels: [Float], _ noise: [Float], radius: Double, gain: Double) -> [DetectedObjects.Object] {
+    /// - Parameters:
+    ///   - pixels: Without the background.
+    ///   - circles: Those to measure the circles in, if they are other ones.
+    private func measure(_ all: sep_catalog, _ pixels: [Float], _ noise: [Float], circles: [Float]? = nil, radius: Double, gain: Double) -> [DetectedObjects.Object] {
         // Which object each pixel is of, from 1
         var owners = [Int32](repeating: 0, count: pixels.count)
         for i in 0..<Int(all.nobj) { for k in 0..<Int(all.npix[i]) { if let pixel = all.pix[i]?[k] { owners[Int(pixel)] = Int32(i + 1) } } }
@@ -161,7 +177,10 @@ public struct DetectionArea: Sendable {
                         // Pixels of the others are left out of the ellipses, which are large, but not of the circles
                         var separated = image
                         (separated.segmap, separated.sdtype) = (owners.baseAddress, SEP_TINT)
-                        return (0..<Int(all.nobj)).map { measure(all, $0, &image, &separated, radius: radius) }
+                        return (circles ?? pixels).withUnsafeBytes { circles in
+                            image.data = circles.baseAddress
+                            return (0..<Int(all.nobj)).map { measure(all, $0, &image, &separated, radius: radius) }
+                        }
                     }
                 }
             }
@@ -207,6 +226,8 @@ public struct DetectedObjects: Sendable {
         let count, flags: Int
         /// Once the PSF of the image is known.
         var psf: PSFLight?
+        /// 1 for those found at first, and then of the search in what is left without the others.
+        var pass = 1
     }
     struct Flux {
         let flux, error: Double
@@ -248,6 +269,12 @@ public struct DetectedObjects: Sendable {
             columns += [
                 column("X_PSF", "pix", "Centre by the PSF, the first pixel being 1", isShort: false) { $0.psf?.x ?? .nan },
                 column("Y_PSF", "pix", "Centre by the PSF, the first pixel being 1", isShort: false) { $0.psf?.y ?? .nan },
+            ]
+            if objects.contains(where: { $0.psf?.sky != nil }) {
+                columns.append(column("RA_PSF", "deg", "Of X_PSF and Y_PSF, of the system of the image", isShort: false) { $0.psf?.sky?.longitude ?? .nan })
+                columns.append(column("DEC_PSF", "deg", "Of X_PSF and Y_PSF, of the system of the image", isShort: false) { $0.psf?.sky?.latitude ?? .nan })
+            }
+            columns += [
                 column("XERR_PSF", "pix", "Error of X_PSF") { $0.psf?.xError ?? .nan },
                 column("YERR_PSF", "pix", "Error of Y_PSF") { $0.psf?.yError ?? .nan },
                 column("FLUX_PSF", nil, "By the PSF, together with the objects around") { $0.light(by: .psf).flux },
@@ -281,21 +308,26 @@ public struct DetectedObjects: Sendable {
             column("NPIX", "Pixels over the threshold", \.count),
             column("FLAGS", "1: blend, 2: at the edge, 8: a line, 16 and 32: apertures not whole", \.flags),
         ]
+        if addedCount > 0 { columns.append(column("PASS", "1: found at first, more: without the light of those found before", \.pass)) }
         return try FITSFile(tables: [NewTable(name: "OBJECTS", columns: columns)], name: name)
     }
 }
 
 extension FITSFile {
-    private static let mostPixels = 400_000_000
+    static let mostPixels = 400_000_000
+
+    func detectionRange(of hdu: FITSHDU, _ axes: [Int], corrected correction: ImageCorrection?) -> (x: Range<Int>, y: Range<Int>) {
+        let x = correction?.x ?? 0..<axes[0], y = correction?.y ?? 0..<axes[1]
+        guard let section = DataSection(hdu.header, axes: axes), section.x.overlaps(x), section.y.overlaps(y) else { return (x, y) }
+        return (section.x.clamped(to: x), section.y.clamped(to: y))
+    }
 
     /// Pixels after the corrections, but not smoothed: the noise of the neighbours is then the same, and would be taken for objects. Without the overscan.
     public func detectionArea(of hdu: FITSHDU, plane: Int, corrected correction: ImageCorrection?, cell: Int) throws -> DetectionArea {
         guard case .image(let axes, _) = hdu.content, axes.count >= 2 else { throw FITSError("Not an image") }
-        var x = correction?.x ?? 0..<axes[0], y = correction?.y ?? 0..<axes[1]
-        if let section = DataSection(hdu.header, axes: axes), section.x.overlaps(x), section.y.overlaps(y) { (x, y) = (section.x.clamped(to: x), section.y.clamped(to: y)) }
+        let (x, y) = detectionRange(of: hdu, axes, corrected: correction)
         guard x.count * y.count <= Self.mostPixels else { throw FITSError("The image is too large to find objects in: crop it first") }
-        var plain = correction
-        plain?.smoothing = .none
+        let plain = correction?.plain
         try select(hdu)
         var pixels = [Float](repeating: .nan, count: x.count * y.count)
         try readRectangle(axes, plane: plane, x: x.lowerBound, y: y.lowerBound, width: x.count, height: y.count, into: &pixels, corrected: plain)

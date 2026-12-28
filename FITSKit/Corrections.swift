@@ -69,6 +69,8 @@ public struct ImageCorrection: Sendable {
     /// What the flat is divided by.
     var flatLevel: Float = 1
     var background: BackgroundMap?
+    /// Taken off after the background.
+    var stars: StarLayer? { didSet { if let stars { notes.append("subtracted \(stars.count) objects as fitted by the PSF") } } }
     /// Done last, and only by what reads the pixels, as it needs those around too.
     var smoothing = Smoothing.none
     /// What was done, for the history in the header of the file saved.
@@ -80,6 +82,13 @@ public struct ImageCorrection: Sendable {
     struct Placed: Sendable {
         let frame: CalibrationFrame
         let x, y: Int
+    }
+
+    /// For what is found and measured in the image, and not only shown.
+    var plain: ImageCorrection {
+        var result = self
+        (result.stars, result.smoothing) = (nil, .none)
+        return result
     }
 
     init(x: Range<Int>, y: Range<Int>) { (self.x, self.y) = (x, y) }
@@ -132,6 +141,7 @@ public struct ImageCorrection: Sendable {
                 }
             }
             background?.subtract(from: part, x: kept.lowerBound, y: bottom + row)
+            stars?.subtract(from: part, x: kept.lowerBound, y: bottom + row)
         }
     }
 }

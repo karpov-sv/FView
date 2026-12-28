@@ -57,7 +57,17 @@ struct PSFView: View {
         if let problem = model.psfProblem, !model.isFindingPSF {
             Label(problem, systemImage: "exclamationmark.triangle").foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
         }
-        if let found { result(found).opacity(model.isFindingPSF ? 0.5 : 1) }
+        if let found {
+            result(found).opacity(model.isFindingPSF ? 0.5 : 1)
+            Button("Detect Again") { viewer.detectObjectsAgain() }.disabled(model.isFindingPSF || model.isDetecting)
+                .help("Look for objects in what is left without those found already, as stars too close to brighter ones, and fit them all together. It may be repeated")
+            if let objects = model.options.found, objects.isSearchedAgain, objects.source == model.source {
+                Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 8, verticalSpacing: 3) {
+                    InspectorValue(title: "Added", value: objects.objects.addedCount == 0 ? "None" : "\(objects.objects.addedCount)").help("Objects found only without the light of the others")
+                }
+                .inspectorValues()
+            }
+        }
     }
 
     @ViewBuilder
@@ -164,6 +174,12 @@ extension ViewerModel {
         }
     }
 
+    /// Finds more objects in what is left of the image shown without those known.
+    func detectObjectsAgain() {
+        guard let image, !image.isFindingPSF else { return }
+        Task { if await image.detectAgain() { publishMeasured(in: image) } }
+    }
+
     /// Those marked already are to be of the new one.
     func publishPSF(_ psf: PSF, of image: ImageModel) {
         if image.options.tables[.psf]?.file.flatMap(Document.of) != nil { publish(psf, of: image, marks: isMarking(.psf, of: image)) }
@@ -172,6 +188,7 @@ extension ViewerModel {
     /// Brings the objects in their table and in the calibration to what they are now, being the same ones but with other fluxes by the PSF, or without them.
     private func publishMeasured(in image: ImageModel) {
         guard let found = image.options.found else { return }
+        image.updateStars()
         // It makes the table once it is done
         if !image.options.calibration.replace(found, psf: image.options.psf?.psf.id) { publishObjects(of: image) }
     }
