@@ -42,7 +42,7 @@ public enum LineSearch {
         points.sort { x[$0] < x[$1] }
         let xs = points.map { x[$0] }
         let rest = points.map { i in y[i] - continuum.value(at: x[i]) - known.reduce(0) { $0 + $1.light(at: x[i]) } }
-        let noise = noise(rest), errors = error.map { error in points.map { error[$0] } }
+        let noise = noise(rest), correlation = LineFit.correlation(rest), errors = error.map { error in points.map { error[$0] } }
         let sigma: [Double]
         if let errors, errors.allSatisfy({ $0 > 0 }) { sigma = errors } else { sigma = noise }
 
@@ -64,10 +64,10 @@ public enum LineSearch {
             }
             if new.isEmpty { break }
             let all = lines.map(Candidate.init) + new
-            found = fit(all, xs, rest, errors == nil ? nil : sigma, noise, continuum, shape, options, kept: found)
+            found = fit(all, xs, rest, errors == nil ? nil : sigma, noise, correlation, continuum, shape, options, kept: found)
             // Those that are broader than they seemed may be together now
             let again = found.flatMap { $0 }.map(Candidate.init)
-            if groups(again).count < found.count { found = fit(again, xs, rest, errors == nil ? nil : sigma, noise, continuum, shape, options, kept: found) }
+            if groups(again).count < found.count { found = fit(again, xs, rest, errors == nil ? nil : sigma, noise, correlation, continuum, shape, options, kept: found) }
             // Many lines together may look as a broad one, but not in detail
             let bad = found.flatMap { group in group.filter { isRough($0, in: group, xs, rest, noise) } }
             if !bad.isEmpty {
@@ -204,7 +204,7 @@ public enum LineSearch {
     // MARK: Fit
 
     /// - Parameter kept: Groups fitted already, which stay if nothing is added to them.
-    private static func fit(_ candidates: [Candidate], _ x: [Double], _ y: [Double], _ error: [Double]?, _ noise: [Double], _ continuum: Continuum, _ shape: LineFit.Shape, _ options: Options, kept: [[LineFit]]) -> [[LineFit]] {
+    private static func fit(_ candidates: [Candidate], _ x: [Double], _ y: [Double], _ error: [Double]?, _ noise: [Double], _ correlation: [Double], _ continuum: Continuum, _ shape: LineFit.Shape, _ options: Options, kept: [[LineFit]]) -> [[LineFit]] {
         let groups = groups(candidates)
         func light(_ line: Candidate, _ x: Double) -> Double {
             let u = (x - line.center) / line.fwhm
@@ -224,7 +224,7 @@ public enum LineSearch {
                 while last - first < 3 * starts.count + 6, first > 0 || last < x.count { (first, last) = (max(first - 1, 0), min(last + 1, x.count)) }
                 let part = first..<last, near = others.filter { $0.center + 3 * $0.fwhm > x[first] && $0.center - 3 * $0.fwhm < x[last - 1] }
                 let values = part.map { i in y[i] - near.reduce(0) { $0 + light($1, x[i]) } }
-                let fits = LineFit.lines(x: Array(x[part]), light: values, error: error.map { Array($0[part]) }, over: continuum, starts: starts.map { ($0.amplitude, $0.center, $0.fwhm) }, shape: shape)
+                let fits = LineFit.lines(x: Array(x[part]), light: values, error: error.map { Array($0[part]) }, correlation: correlation, over: continuum, starts: starts.map { ($0.amplitude, $0.center, $0.fwhm) }, shape: shape)
                 let step = (x[last - 1] - x[first]) / Double(part.count - 1)
                 let isGood = fits.map { line in
                     options.allows(line.amplitude.value) && abs(line.flux.value) > 3 * line.flux.error && abs(line.amplitude.value) > 3 * line.amplitude.error

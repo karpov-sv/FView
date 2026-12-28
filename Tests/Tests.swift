@@ -2376,6 +2376,38 @@ final class Tests: XCTestCase {
         XCTAssertNil(hydrogen.all[0].redshift(at: .init(value: 1, error: 1), unit: "Hz", isVacuum: true))
     }
 
+    func testCorrelatedNoise() throws {
+        var seed: UInt64 = 21
+        func noise() -> Double {
+            func uniform() -> Double { seed = seed &* 6364136223846793005 &+ 1442695040888963407; return (Double(seed >> 11) + 0.5) / 9007199254740992 }
+            return (-2 * log(uniform())).squareRoot() * cos(2 * .pi * uniform())
+        }
+        let own = (0..<4002).map { _ in 0.03 * noise() }
+        let smooth = (0..<4000).map { i -> Double in
+            let sum: Double = own[i] + 2 * own[i + 1] + own[i + 2]
+            return sum / 6.0.squareRoot()
+        }
+        XCTAssertEqual(LineFit.correlation(own), [])
+        let correlation = LineFit.correlation(smooth)
+        XCTAssertEqual(try XCTUnwrap(correlation.first), 0.667, accuracy: 0.12)
+        XCTAssertEqual(1 + 2 * correlation.reduce(0, +), 2.67, accuracy: 0.7)
+        XCTAssertEqual(LineFit.correlation([1, 2, 3]), [])
+        XCTAssertEqual(LineFit.correlation([Double](repeating: 1, count: 500)), [])
+
+        // The errors are what the results differ by, with any noise
+        for noise in [own, smooth] {
+            let x = (0..<4000).map(Double.init), centers = (0..<40).map { 50 + 100 * Double($0) }
+            let y = x.indices.map { i -> Double in
+                let away: Double = (x[i].truncatingRemainder(dividingBy: 100) - 50) / 12
+                return 1 + noise[i] + 0.3 * exp(-4 * log(2) * away * away)
+            }
+            let fits = try centers.map { try XCTUnwrap(LineFit(x: x, y: y, error: nil, range: ($0 - 35)...($0 + 35), shape: .gaussian)) }
+            func scatter(_ values: [Double]) -> Double { (values.reduce(0) { $0 + $1 * $1 } / Double(values.count)).squareRoot() }
+            XCTAssertEqual(scatter(zip(fits, centers).map { ($0.center.value - $1) / $0.center.error }), 1, accuracy: 0.35)
+            XCTAssertEqual(scatter(fits.map { ($0.flux.value - 0.3 * 12 * 1.0645) / $0.flux.error }), 1, accuracy: 0.35)
+        }
+    }
+
     func testRedshiftSearch() throws {
         func plot(_ lines: [(wavelength: Double, fwhm: Double, height: Double)], redshift: Double) -> Plot {
             // Regular waves are enough for the noise

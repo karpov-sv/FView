@@ -140,12 +140,12 @@ public struct LineFit: Sendable, Equatable {
         }
         guard let found else { return [] }
 
-        let p = found.parameters, layout = found.layout, size = layout.size, variance = found.residual / (n - Double(size))
+        let p = found.parameters, layout = found.layout, size = layout.size, covariance = covariance(data, shape, found, correlation(y))
         /// With the uncertainty by its derivatives by the parameters.
         func value(_ value: Double, _ gradient: [(index: Int, by: Double)]) -> Value {
             var sum = 0.0
-            for a in gradient { for b in gradient { sum += a.by * found.inverse[a.index][b.index] * b.by } }
-            return Value(value: value, error: (max(sum, 0) * variance).squareRoot())
+            for a in gradient { for b in gradient { sum += a.by * covariance[a.index][b.index] * b.by } }
+            return Value(value: value, error: max(sum, 0).squareRoot())
         }
         let level = size - 2, slope = size - 1
         return (0..<layout.count).map { k -> LineFit in
@@ -160,8 +160,10 @@ public struct LineFit: Sendable, Equatable {
     }
 
     /// Fits lines known to be there over a continuum found already. Empty if that fails, or else all of them, in the same order.
-    /// - Parameter light: What is over the continuum.
-    static func lines(x: [Double], light: [Double], error: [Double]?, over level: Continuum, starts: [(amplitude: Double, center: Double, fwhm: Double)], shape: Shape) -> [LineFit] {
+    /// - Parameters:
+    ///   - light: What is over the continuum.
+    ///   - correlation: Of the noise.
+    static func lines(x: [Double], light: [Double], error: [Double]?, correlation: [Double], over level: Continuum, starts: [(amplitude: Double, center: Double, fwhm: Double)], shape: Shape) -> [LineFit] {
         let n = Double(x.count), layout = Layout(count: starts.count, sharesWidth: false, isLevel: true), free = n - Double(3 * starts.count)
         guard free >= 3, let low = x.min(), let high = x.max(), low < high else { return [] }
         let middle = (low + high) / 2, half = (high - low) / 2, scale = (light.reduce(0) { $0 + $1 * $1 } / n).squareRoot()
@@ -171,11 +173,11 @@ public struct LineFit: Sendable, Equatable {
         let first = layout.parameters(starts.map { ($0.amplitude / scale, ($0.center - middle) / half, $0.fwhm / half) }, [0, 0])
         // Many points are of use for the errors only
         guard let near = refine(data.averaged(max(400, 60 * starts.count)), shape, layout, first), let found = refine(data, shape, layout, near.parameters) else { return [] }
-        let p = found.parameters, variance = found.residual / free
+        let p = found.parameters, covariance = covariance(data, shape, found, correlation)
         func value(_ value: Double, _ gradient: [(index: Int, by: Double)]) -> Value {
             var sum = 0.0
-            for a in gradient { for b in gradient { sum += a.by * found.inverse[a.index][b.index] * b.by } }
-            return Value(value: value, error: (max(sum, 0) * variance).squareRoot())
+            for a in gradient { for b in gradient { sum += a.by * covariance[a.index][b.index] * b.by } }
+            return Value(value: value, error: max(sum, 0).squareRoot())
         }
         return starts.indices.map { k in
             let a = layout.amplitude(k), c = layout.center(k), w = layout.width(k), width = exp(p[w]), center = middle + p[c] * half
@@ -197,9 +199,85 @@ public struct LineFit: Sendable, Equatable {
             if !known.isEmpty { points = known }
         }
         let errors = error.map { error in points.map { error[$0] } }.flatMap { $0.allSatisfy { $0 > 0 && $0.isFinite } ? $0 : nil }
-        let fits = Self.lines(x: points.map { x[$0] }, light: points.map { y[$0] - level.value(at: x[$0]) }, error: errors, over: level,
+        let fits = Self.lines(x: points.map { x[$0] }, light: points.map { y[$0] - level.value(at: x[$0]) }, error: errors, correlation: correlation(y), over: level,
                               starts: lines.map { ($0.amplitude.value, $0.center.value, $0.fwhm.value) }, shape: shape)
         return fits.isEmpty ? nil : fits
+    }
+
+    // MARK: Noise
+
+    /// How much the noise of points is as that of the next ones, by the distance from one, as it is after resampling. Empty if it is independent,
+    /// or if there is no telling it from the lines.
+    static func correlation(_ y: [Double]) -> [Double] {
+        let most = 12
+        var known: [Int: Double] = [:]
+        /// The square of what points differ by from the middle of those at a distance on both sides: with noise, it grows until that is not correlated.
+        func spread(_ distance: Int) -> Double {
+            if let value = known[distance] { return value }
+            let step = max((y.count - 2 * distance) / 20000, 1)
+            var values: [Double] = []
+            for i in stride(from: 0, to: y.count - 2 * distance, by: step) {
+                let sides = y[i] + y[i + 2 * distance], value = abs(sides - 2 * y[i + distance])
+                if value.isFinite { values.append(value) }
+            }
+            values.sort()
+            // The smaller ones are between the lines
+            let usual = values.isEmpty ? 0 : values[values.count * 3 / 10] / 0.3853
+            known[distance] = usual * usual
+            return usual * usual
+        }
+        guard y.count >= 8 * most, spread(1) > 0 else { return [] }
+        let limit = 1.15 + 6 / Double(min(y.count, 20000)).squareRoot(), growth = (1...most).map { spread(2 * $0) / spread($0) }
+        // Lines, if there are many, make it grow further on, but slower than such noise does at first
+        guard let reach = growth.firstIndex(where: { $0 < limit }) ?? growth.indices.prefix(6).min(by: { growth[$0] < growth[$1] }).flatMap({ growth[$0] < 2 ? $0 : nil }), reach > 0 else { return [] }
+        // Of independent points it is 6 times the variance
+        let whole = (spread(reach + 1) + spread(2 * reach + 2)) / 2 / 6
+        var result = [Double](repeating: 0, count: reach + 1)
+        for k in stride(from: reach, to: 0, by: -1) {
+            let twice: Double = 2 * k <= reach ? result[2 * k] : 0, value: Double = (6 + 2 * twice - spread(k) / whole) / 8
+            result[k] = min(max(value, 0), 1)
+        }
+        return Array(result.dropFirst())
+    }
+
+    /// Of the parameters, by the scatter of the points around the fit.
+    private static func covariance(_ data: Points, _ shape: Shape, _ solution: Solution, _ correlation: [Double]) -> [[Double]] {
+        let layout = solution.layout, size = layout.size, inverse = solution.inverse
+        let free = Double(data.t.count - size + (layout.isLevel ? 2 : 0)), usual = solution.residual / free
+        let plain = inverse.map { $0.map { $0 * usual } }
+        guard !correlation.isEmpty else { return plain }
+        let rows = data.t.indices.map { i in derivatives(data.t[i], shape, layout, solution.parameters).map { $0 * data.w[i].squareRoot() } }
+        // What noise adds to the equations
+        var noise = [[Double]](repeating: [Double](repeating: 0, count: size), count: size)
+        for i in rows.indices {
+            for distance in 0...correlation.count where i + distance < rows.count {
+                let share = distance == 0 ? 0.5 : correlation[distance - 1], other = rows[i + distance]
+                for j in 0..<size {
+                    let by = share * rows[i][j]
+                    if by != 0 { for k in 0..<size { noise[j][k] += by * other[k] } }
+                }
+            }
+        }
+        noise = (0..<size).map { j in (0..<size).map { k in noise[j][k] + noise[k][j] } }
+        func product(_ a: [[Double]], _ b: [[Double]]) -> [[Double]] {
+            a.map { row in (0..<size).map { k in (0..<size).reduce(0) { $0 + row[$1] * b[$1][k] } } }
+        }
+        let part = product(inverse, noise), result = product(part, inverse)
+        // The fit takes more of such noise in
+        let taken = (0..<size).reduce(0) { $0 + part[$1][$1] }, variance = solution.residual / max(Double(data.t.count) - taken, free / 4)
+        return result.map { $0.map { $0 * variance } }
+    }
+
+    /// Of the fit by its parameters.
+    private static func derivatives(_ t: Double, _ shape: Shape, _ layout: Layout, _ p: [Double]) -> [Double] {
+        var row = [Double](repeating: 0, count: layout.size)
+        if !layout.isLevel { (row[layout.size - 2], row[layout.size - 1]) = (1, t) }
+        for k in 0..<layout.count {
+            let width = exp(p[layout.width(k)]), a = p[layout.amplitude(k)], u = (t - p[layout.center(k)]) / width, d = a * shape.derivative(u)
+            (row[layout.amplitude(k)], row[layout.center(k)]) = (shape.value(u), -d / width)
+            row[layout.width(k)] -= d * u
+        }
+        return row
     }
 
     // MARK: Least squares
