@@ -1523,6 +1523,24 @@ final class Tests: XCTestCase {
         XCTAssertEqual(rows.without(apart.trends).series.map(\.y), apart.curve.bands.map(\.values))
     }
 
+    func testVisits() throws {
+        func run(_ from: Double, _ length: Double, _ step: Double) -> [Double] { stride(from: 0, to: length, by: step).map { from + $0 } }
+        // Nights and visits of a day or two are one each, however many points there are
+        let nights = (0..<60).flatMap { run(Double($0), 0.125, 0.005) }, visits = (0..<20).flatMap { run(Double($0) * 180, 1.5, 0.066) }
+        XCTAssertEqual(Trend.visits(nights, window: 1, day: 1), 60)
+        XCTAssertEqual(Trend.visits(visits, window: 1, day: 1), 20)
+        XCTAssertEqual(Trend.visits(nights.map { $0 * 86400 }, window: 86400, day: 86400), 60)
+        XCTAssertEqual(Trend.visits(nights, window: 1, day: nil), 60)
+        // Those that go on for longer are many, also when it is by the window
+        XCTAssertEqual(Trend.visits(run(0, 12.01, 0.02), window: 1, day: 1), 121)
+        XCTAssertEqual(Trend.visits(run(0, 4, 0.02), window: 1, day: 1), 1)
+        XCTAssertEqual(Trend.visits(run(0, 2.001, 0.003), window: 0.2, day: 1), 100)
+        XCTAssertEqual(Trend.visits([5], window: 1, day: 1), 1)
+        // For a period close to a day not to be of the trend
+        let curve = LightCurve(bands: [.init(name: "", times: nights, values: nights.map { 14 + 0.1 * sin(2 * .pi * $0 / 0.9) + 0.01 * sin(1e4 * $0 * $0) }, errors: nil)], timeUnit: "d", areMagnitudes: true)
+        XCTAssertEqual(try XCTUnwrap(Periodogram(curve.withoutTrends(window: 1).curve, periods: 0.3...3, trendWindow: 1)).peaks[0].period, 0.9, accuracy: 0.001)
+    }
+
     func testTrendsWithPeriods() throws {
         func most(_ a: [Double], _ b: [Double]) -> Double { zip(a, b).map { abs($0 - $1) }.max()! }
         // Deep eclipses once a window, with another trend for each of the bands

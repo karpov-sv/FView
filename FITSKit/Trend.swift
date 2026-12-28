@@ -2,9 +2,6 @@ import Foundation
 
 /// The slow changes of a light curve, to be taken off before looking for what is faster, as `detrend_series` of lcserver does: a cubic spline
 /// for each stretch without long gaps, fitted without the points far from it.
-///
-/// Only the knots are counted in another way: by how much of the time has points, and not by the gaps alone, for those without any, as of TESS,
-/// to have a trend too.
 public struct Trend: Sendable {
     /// Of the points that it was fitted to, in increasing order.
     public let times: [Double]
@@ -66,6 +63,26 @@ public struct Trend: Sendable {
     /// and with a few cycles only the trend would lose a part to it.
     private static let longest = 2.0
 
+    /// How many times it was visited, of which each knot needs a few. Points without a gap of half a day are one visit, as those of a night or of WISE,
+    /// unless there are more days or windows of them than that takes, as of TESS: then as many as there are parts of the window with points.
+    static func visits(_ t: [Double], window: Double, day: Double?) -> Int {
+        let gap = day.map { $0 / 2 } ?? window / 2, longest = min(5 * window, day.map { $0 * 5 } ?? .infinity), part = min(window / 10, gap)
+        var count = 0, start = 0
+        for i in t.indices where i == t.count - 1 || t[i + 1] - t[i] > gap {
+            if t[i] - t[start] > longest {
+                var last = -1.0
+                for time in t[start...i] {
+                    let place = ((time - t[start]) / part).rounded(.down)
+                    if place != last { (count, last) = (count + 1, place) }
+                }
+            } else {
+                count += 1
+            }
+            start = i + 1
+        }
+        return count
+    }
+
     // MARK: Splines
 
     /// The splines of all the stretches at each point, four at most.
@@ -82,16 +99,14 @@ public struct Trend: Sendable {
 
         /// - Parameter t: In increasing order.
         init(_ t: [Double], window: Double, day: Double?) {
-            // Points of a night are one visit
-            let visit = min(window / 10, day.map { $0 / 2 } ?? .infinity)
             var stretches: [[Int]] = [[0]], short: [Int] = []
             for i in t.indices.dropFirst() {
                 if t[i] - t[i - 1] > window { stretches.append([]) }
                 stretches[stretches.count - 1].append(i)
             }
             var parts: [Part] = []
-            for rows in stretches { if rows.count < Trend.leastTogether { short += rows } else { parts.append(Part(rows, t, window: window, visit: visit)) } }
-            if !short.isEmpty { parts.append(Part(short, t, window: window, visit: visit)) }
+            for rows in stretches { if rows.count < Trend.leastTogether { short += rows } else { parts.append(Part(rows, t, window: window, day: day)) } }
+            if !short.isEmpty { parts.append(Part(short, t, window: window, day: day)) }
             var first = [Int](repeating: 0, count: t.count), values = [Double](repeating: 0, count: 4 * t.count), count = 0
             for part in parts {
                 for (i, row) in part.rows.enumerated() {
@@ -338,11 +353,9 @@ public struct Trend: Sendable {
 
 extension Trend.Columns.Part {
     /// - Parameter t: Of all the points.
-    fileprivate init(_ rows: [Int], _ t: [Double], window: Double, visit: Double) {
+    fileprivate init(_ rows: [Int], _ t: [Double], window: Double, day: Double?) {
         let low = t[rows[0]], span = t[rows[rows.count - 1]] - low
-        var visits = 1.0, start = low
-        for row in rows where t[row] - start > visit { (visits, start) = (visits + 1, t[row]) }
-        let intervals = Int(min((span / window).rounded(), (visits / Trend.leastVisits).rounded(.down)))
+        let visits = Trend.visits(rows.map { t[$0] }, window: window, day: day), intervals = Int(min((span / window).rounded(), (Double(visits) / Trend.leastVisits).rounded(.down)))
         self.rows = rows
         (first, values) = ([Int](repeating: 0, count: rows.count), [Double](repeating: 0, count: 4 * rows.count))
         guard intervals >= 1, rows.count > intervals + 3 else {
