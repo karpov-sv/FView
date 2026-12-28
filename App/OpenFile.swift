@@ -54,6 +54,15 @@ final class HDUOptions {
     @ObservationIgnored var apertureRadius = 20.0
 }
 
+/// What a table was made from. In the list it is under that, by its short title.
+struct TableOrigin {
+    weak var file: OpenFile?
+    let hdu: Int
+    let title: String
+    /// Among those of the same HDU.
+    var order = 0
+}
+
 /// A file that is open, whatever window it is in.
 @MainActor @Observable
 final class OpenFile: Identifiable {
@@ -63,6 +72,8 @@ final class OpenFile: Identifiable {
     /// Whether the file is not a FITS one, and has nothing but tables.
     let isConverted: Bool
     let problem: String?
+    /// Nil unless it was made here.
+    let origin: TableOrigin?
     /// In bytes. Nil for a folder.
     let size: Int?
     let reader: FileReader
@@ -80,8 +91,9 @@ final class OpenFile: Identifiable {
     /// Whether its HDUs are seen in the list.
     var isExpanded = true
 
-    init(_ file: FITSFile, name: String) {
+    init(_ file: FITSFile, name: String, origin: TableOrigin? = nil) {
         self.name = name
+        self.origin = origin
         url = file.url
         hdus = file.hdus
         isConverted = file.isConverted

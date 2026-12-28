@@ -614,7 +614,7 @@ extension ViewerModel {
         guard spectrum === model, let hdu = selected else { return nil }
         let measured = model.measured, isOne = current.hdus.filter(\.hasData).count < 2
         let name = (current.name as NSString).deletingPathExtension + (isOne ? "" : " \(current.name(of: hdu))") + " lines"
-        return replace(model.options.linesTable, name: name, by: { try measured.table(name: name) }) { model.options.linesTable = $0 }
+        return replace(model.options.linesTable, name: name, origin: TableOrigin(file: current, hdu: hdu.index, title: "Lines"), by: { try measured.table(name: name) }) { model.options.linesTable = $0 }
     }
 }
 

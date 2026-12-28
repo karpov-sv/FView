@@ -86,8 +86,8 @@ final class FileHandleView: NSView, NSDraggingSource {
 
     /// Between which files of a window a point of the screen is.
     static func index(in model: ViewerModel, at point: NSPoint = NSEvent.mouseLocation) -> Int {
-        for (i, file) in model.files.enumerated() {
-            let rows = all.allObjects.filter { $0.model === model && $0.file === file && $0.window != nil && !$0.isHiddenOrHasHiddenAncestor }
+        for (i, file) in model.files.enumerated() where model.origin(of: file) == nil {
+            let rows = all.allObjects.filter { $0.model === model && ($0.file === file || $0.file.flatMap(model.origin) === file) && $0.window != nil && !$0.isHiddenOrHasHiddenAncestor }
                 .map { $0.window!.convertToScreen($0.convert($0.bounds, to: nil)) }
             guard let first = rows.first else { continue }
             if point.y > rows.dropFirst().reduce(first, { $0.union($1) }).midY { return i }

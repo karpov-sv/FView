@@ -93,6 +93,7 @@ final class DocumentController: NSDocumentController {
 @objc(Document)
 final class Document: NSDocument {
     private var opened: FITSFile?
+    private var origin: TableOrigin?
     private(set) var file: OpenFile?
     fileprivate(set) weak var window: DocumentWindowController?
     /// The one to go to, if it is not up to the settings.
@@ -112,11 +113,12 @@ final class Document: NSDocument {
 
     /// Shows a file that is only in the memory.
     /// - Parameter ready: Called before it is shown.
-    static func show(_ file: FITSFile, name: String, in window: DocumentWindowController? = nil, staysBehind: Bool = false, ready: ((OpenFile) -> Void)? = nil) {
+    static func show(_ file: FITSFile, name: String, origin: TableOrigin? = nil, in window: DocumentWindowController? = nil, staysBehind: Bool = false, ready: ((OpenFile) -> Void)? = nil) {
         let document = Document()
         document.wanted = window
         document.staysBehind = staysBehind && window != nil
         document.opened = file
+        document.origin = origin
         document.displayName = name
         NSDocumentController.shared.addDocument(document)
         document.makeWindowControllers()
@@ -135,7 +137,7 @@ final class Document: NSDocument {
 
     override func makeWindowControllers() {
         guard file == nil, let opened else { return }
-        let file = OpenFile(opened, name: displayName)
+        let file = OpenFile(opened, name: displayName, origin: origin)
         self.file = file
         OpenFiles.shared.files.append(file)
         (NSDocumentController.shared as? DocumentController)?.place(self)
@@ -149,12 +151,19 @@ final class Document: NSDocument {
         window.becomeFirst()
     }
 
+    /// Together with the tables made of it.
     /// - Parameter other: Nil for a new one.
     func move(to other: DocumentWindowController?) {
+        let before = window, parts = window?.parts(of: self) ?? []
         // It has one already, or is there
-        if other == nil ? window?.documents.count == 1 : other === window { return showWindows() }
-        window?.release(self)
+        if other == nil ? before?.documents.count == parts.count + 1 : other === before { return showWindows() }
+        parts.forEach { before?.release($0) }
+        before?.release(self)
         if let other { other.add(self) } else { _ = DocumentWindowController(self) }
+        for part in parts {
+            part.staysBehind = true
+            window?.add(part)
+        }
         showWindows()
     }
 
@@ -266,18 +275,27 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSTo
         documents.append(document)
         document.window = self
         model.add(file, isSelected: !document.staysBehind)
+        followOrder()
         document.staysBehind = false
         invalidateRestorableState()
     }
 
+    /// The tables made of a file that are here.
+    fileprivate func parts(of document: Document) -> [Document] { documents.filter { $0.file.flatMap(model.origin) === document.file } }
+
+    /// The model keeps those made of a file after it.
+    private func followOrder() { documents = model.files.compactMap { file in documents.first { $0.file === file } } }
+
     /// Moves a file to a place in the list, maybe from another window.
     private func take(_ file: OpenFile, at index: Int) {
         guard let document = NSDocumentController.shared.documents.lazy.compactMap({ $0 as? Document }).first(where: { $0.file === file }) else { return }
-        var to = index
-        if document.window === self, let from = documents.firstIndex(where: { $0 === document }) { if from < to { to -= 1 } } else { document.move(to: self) }
+        // Those after it stay so
+        let next = documents.dropFirst(index).first { $0 !== document && $0.file.flatMap(model.origin) !== file }
+        if document.window !== self { document.move(to: self) }
         documents.removeAll { $0 === document }
-        documents.insert(document, at: min(max(to, 0), documents.count))
+        documents.insert(document, at: next.flatMap { next in documents.firstIndex { $0 === next } } ?? documents.count)
         model.arrange(documents.compactMap(\.file))
+        followOrder()
         invalidateRestorableState()
     }
 
@@ -298,11 +316,11 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSTo
 
     private func close(_ file: OpenFile) {
         guard let document = documents.first(where: { $0.file === file }) else { return }
-        if documents.count == 1 {
+        let parts = parts(of: document)
+        if documents.count == parts.count + 1 {
             window?.performClose(nil)
         } else {
-            release(document)
-            document.close()
+            (parts + [document]).forEach { $0.leave() }
         }
     }
 
@@ -365,6 +383,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSTo
     private func arrange(_ paths: [String]) {
         documents.sort { a, b in (paths.firstIndex(of: a.fileURL?.path ?? "") ?? paths.count) < (paths.firstIndex(of: b.fileURL?.path ?? "") ?? paths.count) }
         model.arrange(documents.compactMap(\.file))
+        followOrder()
     }
 
     // MARK: Zoom
@@ -407,7 +426,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSTo
             item.title = model.current.isConverted ? "Show Columns" : "Show Header"
             return model.selected != nil
         }
-        if item.action == #selector(moveFileToNewWindow(_:)) { return documents.count > 1 }
+        if item.action == #selector(moveFileToNewWindow(_:)) { return model.canMove(model.current) }
         if item.action == #selector(removeCatalogue(_:)), model.catalogue == nil { return false }
         if item.action == #selector(matchImages(_:)) {
             item.state = item.representedObject as? Matching == model.matching ? .on : .off

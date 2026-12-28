@@ -438,7 +438,7 @@ final class ViewerModel: Identifiable {
     // MARK: Files
 
     func add(_ file: OpenFile, isSelected: Bool = true) {
-        files.append(file)
+        files = ordered(files + [file])
         updateGroups()
         if isSelected { select(file) }
     }
@@ -446,6 +446,7 @@ final class ViewerModel: Identifiable {
     /// There has to be another one left.
     func remove(_ file: OpenFile) {
         guard files.count > 1, let i = files.firstIndex(where: { $0 === file }) else { return }
+        let origin = origin(of: file)
         closePlotWindows(of: file)
         // Another one side by side with it, for the rest to stay as they are
         let tiles = tiles
@@ -454,7 +455,27 @@ final class ViewerModel: Identifiable {
         files.remove(at: i)
         updateGroups()
         images = images.filter { $0.key.file != file.id }
-        if file === current { select(files[min(i, files.count - 1)]) }
+        if file === current { select(origin ?? files[min(i, files.count - 1)]) }
+    }
+
+    /// What a table was made from, if that is in this window too.
+    func origin(of file: OpenFile) -> OpenFile? { file.origin?.file.flatMap { origin in origin.origin == nil && files.contains { $0 === origin } ? origin : nil } }
+
+    /// The files without the tables made of them.
+    var roots: [OpenFile] { files.filter { origin(of: $0) == nil } }
+
+    /// The tables made of an HDU.
+    func parts(of file: OpenFile, hdu: Int) -> [OpenFile] { files.filter { $0.origin?.hdu == hdu && origin(of: $0) === file } }
+
+    /// Whether there would be anything left in the window.
+    func canMove(_ file: OpenFile) -> Bool { origin(of: file) != nil || roots.count > 1 }
+
+    /// With the tables after what they were made from.
+    private func ordered(_ new: [OpenFile]) -> [OpenFile] {
+        files = new
+        return roots.flatMap { root in
+            [root] + new.filter { origin(of: $0) === root }.sorted { ($0.origin!.hdu, $0.origin!.order) < ($1.origin!.hdu, $1.origin!.order) }
+        }
     }
 
     /// With the folder, if there is another one of the same name.
@@ -464,20 +485,22 @@ final class ViewerModel: Identifiable {
 
     /// From an HDU to the name of a file by the arrow keys, which is not to stop there.
     func step(to file: OpenFile) {
-        guard let i = files.firstIndex(where: { $0 === file }), let before = files.firstIndex(where: { $0 === current }) else { return }
+        let files = roots, now = origin(of: current) ?? current
+        guard let i = files.firstIndex(where: { $0 === file }), let before = files.firstIndex(where: { $0 === now }) else { return }
         if before < i, file.isExpanded, let first = file.listed.first {
             selection = file.reference(first.index)
         } else if before > i || !file.isExpanded {
             select(file)
         } else if i > 0 {
             let previous = files[i - 1]
-            if previous.isExpanded, let last = previous.listed.last { selection = previous.reference(last.index) } else { select(previous) }
+            guard previous.isExpanded, let last = previous.listed.last else { return select(previous) }
+            if let part = parts(of: previous, hdu: last.index).last, let table = part.listed.first { selection = part.reference(table.index) } else { selection = previous.reference(last.index) }
         }
     }
 
     /// Puts the same files in another order.
     func arrange(_ new: [OpenFile]) {
-        files = new
+        files = ordered(new)
         updateGroups()
     }
 

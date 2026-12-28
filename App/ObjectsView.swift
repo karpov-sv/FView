@@ -7,6 +7,8 @@ enum MadeKind: String {
     case objects, stars = "calibration", psf = "PSF stars"
 
     var title: String { self == .psf ? "PSF Stars" : rawValue.capitalized }
+    /// In the list of files.
+    var order: Int { self == .objects ? 0 : self == .psf ? 1 : 2 }
 }
 
 /// A table that was made, as it is among the files.
@@ -191,7 +193,8 @@ extension ViewerModel {
         // The image may be closed by now
         guard let source = files.first(where: { $0.reader === image.reader }) else { return nil }
         let images = source.hdus.filter(\.isImage).count, name = (source.name as NSString).deletingPathExtension + (images > 1 ? " \(source.name(of: image.hdu))" : "") + " " + made.kind.rawValue
-        return replace(image.options.tables[made.kind]?.file, name: name, by: { try made.table(name: name) }) { file in
+        let origin = TableOrigin(file: source, hdu: image.hdu.index, title: made.kind.title, order: made.kind.order)
+        return replace(image.options.tables[made.kind]?.file, name: name, origin: origin, by: { try made.table(name: name) }) { file in
             image.options.tables[made.kind] = MadeFile(file: file, made: made)
             if marks { self.mark(made, in: file, of: image) }
         }
@@ -199,13 +202,13 @@ extension ViewerModel {
 
     /// Puts a table that was made among the files, instead of the one before if it is still open, without going to it.
     @discardableResult
-    func replace(_ before: OpenFile?, name: String, by make: () throws -> FITSFile, ready: (OpenFile) -> Void) -> OpenFile? {
+    func replace(_ before: OpenFile?, name: String, origin: TableOrigin, by make: () throws -> FITSFile, ready: (OpenFile) -> Void) -> OpenFile? {
         let old = before.flatMap(Document.of), window = old?.window ?? DocumentWindowController.all.first { $0.viewer === self }
         do {
             let table = try make(), isShown = old != nil && old?.viewer?.current === old?.file
             var result: OpenFile?
             withoutActuallyEscaping(ready) { ready in
-                Document.show(table, name: name, in: window, staysBehind: true) { file in
+                Document.show(table, name: name, origin: origin, in: window, staysBehind: true) { file in
                     result = file
                     ready(file)
                 }

@@ -11,11 +11,13 @@ struct SidebarView: View {
         let group = Set(model.group)
         List(selection: selection) {
             // A file alone goes without its name
-            let isAlone = model.files.count == 1
-            ForEach(Array(model.files.enumerated()), id: \.element.id) { number, file in
+            let isAlone = model.roots.count == 1
+            ForEach(model.roots) { file in
+                let number = model.files.firstIndex { $0 === file } ?? 0
                 Group {
                     if !isAlone, file.listed.count == 1, let hdu = file.listed.first {
                         row(hdu, of: file, title: model.title(of: file), isFile: true, group).padding(.leading, 16).overlay(alignment: .top) { dropLine(number) }
+                        made(of: hdu, in: file, group).padding(.leading, 40)
                     } else {
                         // Not a DisclosureGroup, which adds its rows too late for the selected one to be highlighted
                         if !isAlone { FileRow(file: file, model: model, title: model.title(of: file)).contextMenu { menu(file) }.overlay(alignment: .top) { dropLine(number) } }
@@ -23,6 +25,7 @@ struct SidebarView: View {
                             ForEach(file.listed, id: \.index) { hdu in
                                 row(hdu, of: file, title: file.title(of: hdu), group).padding(.leading, isAlone ? 0 : 24)
                                     .overlay(alignment: .top) { if isAlone, hdu.index == file.listed.first?.index { dropLine(number) } }
+                                made(of: hdu, in: file, group).padding(.leading, isAlone ? 24 : 48)
                             }
                         }
                     }
@@ -43,8 +46,9 @@ struct SidebarView: View {
     private var selection: Binding<HDUReference> {
         Binding(get: {
             if let named { return named }
-            let isHidden = model.files.count > 1 && model.current.listed.count > 1 && !model.current.isExpanded
-            return isHidden ? model.current.reference(FileRow.index) : model.selection ?? model.current.reference(FileRow.index)
+            let file = model.origin(of: model.current) ?? model.current
+            let isHidden = model.roots.count > 1 && file.listed.count > 1 && !file.isExpanded
+            return isHidden ? file.reference(FileRow.index) : model.selection ?? model.current.reference(FileRow.index)
         }, set: { new in
             // The name of a file stands for what was shown of it last
             guard new.index == FileRow.index else {
@@ -68,8 +72,15 @@ struct SidebarView: View {
     }
 
     @ViewBuilder private func menu(_ file: OpenFile) -> some View {
-        if model.files.count > 1 { Button("Move to New Window") { model.moveToNewWindow?(file, nil) } }
-        Button("Close File") { model.close?(file) }
+        if model.canMove(file) { Button("Move to New Window") { model.moveToNewWindow?(file, nil) } }
+        Button(model.origin(of: file) == nil ? "Close File" : "Close Table") { model.close?(file) }
+    }
+
+    /// The tables made of an HDU, under it.
+    private func made(of hdu: FITSHDU, in file: OpenFile, _ group: Set<HDUReference>) -> some View {
+        ForEach(model.parts(of: file, hdu: hdu.index)) { part in
+            if let table = part.listed.first { row(table, of: part, title: part.origin?.title ?? part.name, group) }
+        }
     }
 
     private func row(_ hdu: FITSHDU, of file: OpenFile, title: String, isFile: Bool = false, _ group: Set<HDUReference>) -> some View {
