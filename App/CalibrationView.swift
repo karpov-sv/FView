@@ -286,49 +286,66 @@ struct CalibrationPane: View {
         // The points of each series, by their places among the stars, or the objects
         let parts = view == .depth ? [] : Self.states.filter { view != .map || $0.state == .used }.map { part in calibration.stars.indices.filter { calibration.stars[$0].state == part.state } }
         VStack(spacing: 0) {
-            HStack {
-                Text(verbatim: readout(calibration, view, parts)).textSelection(.enabled)
-                Spacer()
-                if view != .map {
-                    ForEach(Array(parts.enumerated()), id: \.offset) { i, rows in
-                        if !rows.isEmpty {
-                            HStack(spacing: 3) {
-                                Circle().fill(Color(nsColor: Self.states[i].colour)).frame(width: 7, height: 7)
-                                Text(verbatim: "\(Self.states[i].name) \(rows.count)")
-                            }
-                            .fixedSize()
-                        }
-                    }
-                } else {
-                    Picker("Of", selection: $model.quantity) {
-                        Text("Residuals").tag(Calibration.Quantity.residual)
-                        Text("Zero point").tag(Calibration.Quantity.zeroPoint)
-                        Text("Zero point of the fit").tag(Calibration.Quantity.model)
-                        Text("Distance to the catalogue").tag(Calibration.Quantity.separation)
-                    }
-                    .labelsHidden()
-                    .fixedSize()
+            ViewThatFits(in: .horizontal) {
+                HStack {
+                    legend(calibration, view, parts)
+                    switches(hasColour)
                 }
-                Picker("Plot", selection: $model.view) { ForEach(CalibrationModel.View.allCases.filter { hasColour || $0 != .colour }, id: \.self) { Text($0.rawValue) } }
-                    .pickerStyle(.segmented).labelsHidden().fixedSize()
-                    .help("The residuals against the magnitude and the colour, or over the image, and the signal over the noise of everything found")
-                Toggle("Grid", isOn: $viewer.showsPlotGrid)
-                PlotWindowButton(isDetached: model.isPlotDetached) { viewer.toggleCalibrationWindow(of: image) }
-                Button { viewer.showCalibrationPlot(false, of: image) } label: { Image(systemName: "xmark") }
-                    .buttonStyle(.borderless)
-                    .help("Close the plot")
+                .frame(height: 24)
+                VStack(spacing: 0) {
+                    HStack { legend(calibration, view, parts) }.frame(height: 24)
+                    HStack { switches(hasColour) }.frame(height: 24)
+                }
             }
             .font(.callout.monospacedDigit())
             .lineLimit(1)
             .controlSize(.small)
             .padding(.horizontal, 8)
-            .frame(height: 24)
             PlotPane(data: view == .depth ? depth(calibration) : view == .map ? map(calibration, parts) : residuals(calibration, parts, isByColour: view == .colour),
                      zoom: model.zooms[view], isLogarithmic: view == .depth, showsGrid: viewer.showsPlotGrid,
                      onClick: { select($0, view, parts) }, onHover: { hovered = $0 })
                 .id(view)
         }
         .onChange(of: view) { hovered = nil }
+    }
+
+    @ViewBuilder
+    private func legend(_ calibration: Calibration, _ view: CalibrationModel.View, _ parts: [[Int]]) -> some View {
+        // Of the same width whatever it says, for the rows of the bar not to change as the pointer moves
+        Text(verbatim: readout(calibration, view, parts)).textSelection(.enabled).frame(minWidth: 0, idealWidth: 200, maxWidth: .infinity, alignment: .leading)
+        if view != .map {
+            ForEach(Array(parts.enumerated()), id: \.offset) { i, rows in
+                if !rows.isEmpty {
+                    HStack(spacing: 3) {
+                        Circle().fill(Color(nsColor: Self.states[i].colour)).frame(width: 7, height: 7)
+                        Text(verbatim: "\(Self.states[i].name) \(rows.count)")
+                    }
+                    .fixedSize()
+                }
+            }
+        } else {
+            Picker("Of", selection: $model.quantity) {
+                Text("Residuals").tag(Calibration.Quantity.residual)
+                Text("Zero point").tag(Calibration.Quantity.zeroPoint)
+                Text("Zero point of the fit").tag(Calibration.Quantity.model)
+                Text("Distance to the catalogue").tag(Calibration.Quantity.separation)
+            }
+            .labelsHidden()
+            .fixedSize()
+        }
+    }
+
+    @ViewBuilder
+    private func switches(_ hasColour: Bool) -> some View {
+        Picker("Plot", selection: $model.view) { ForEach(CalibrationModel.View.allCases.filter { hasColour || $0 != .colour }, id: \.self) { Text($0.rawValue) } }
+            .pickerStyle(.segmented).labelsHidden().fixedSize()
+            .help("The residuals against the magnitude and the colour, or over the image, and the signal over the noise of everything found")
+        Spacer(minLength: 8)
+        Toggle("Grid", isOn: $viewer.showsPlotGrid).fixedSize()
+        PlotWindowButton(isDetached: model.isPlotDetached) { viewer.toggleCalibrationWindow(of: image) }
+        Button { viewer.showCalibrationPlot(false, of: image) } label: { Image(systemName: "xmark") }
+            .buttonStyle(.borderless)
+            .help("Close the plot")
     }
 
     // MARK: Selection
