@@ -207,7 +207,6 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSTo
         let inspector = NSSplitViewItem(inspectorWithViewController: controller(InspectorView(model: model)))
         inspector.minimumThickness = 280
         inspector.maximumThickness = 800
-        inspector.isCollapsed = !AppSettings.shared.showsInspector
         [sidebar, content, inspector].forEach(split.addSplitViewItem)
 
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 760),
@@ -220,6 +219,8 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSTo
         window.center()
         // The widths of the panes, and which are open
         split.splitView.autosaveName = "Document"
+        // Only after that: opened later, it would take most of the window if it was hidden when its width was set
+        inspector.isCollapsed = !AppSettings.shared.showsInspector
         super.init(window: window)
         shouldCascadeWindows = true
         inspection = inspector.observe(\.isCollapsed, options: .initial) { [weak model] item, _ in
