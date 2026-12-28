@@ -90,7 +90,7 @@ final class SpectrumModel {
     let earth: EarthMotion?
     var canCorrectMotion: Bool { earth?.velocity != nil && earth?.state != .applied }
     /// To be added to the velocities, in km/s.
-    private var motion: Double { options.correctsMotion && canCorrectMotion ? earth?.velocity ?? 0 : 0 }
+    var motion: Double { options.correctsMotion && canCorrectMotion ? earth?.velocity ?? 0 : 0 }
 
     init(_ plot: Plot, marks: LineMarks, options: HDUOptions, earth: EarthMotion?) {
         self.plot = plot
@@ -616,6 +616,7 @@ struct SpectrumPane: View {
     @Bindable var viewer: ViewerModel
     @Bindable var model: SpectrumModel
     @AppStorage("periodogramHeight") private var periodogramHeight = 200.0
+    @AppStorage("correlationHeight") private var correlationHeight = 200.0
 
     var body: some View {
         @Bindable var options = model.options
@@ -665,6 +666,10 @@ struct SpectrumPane: View {
             if model.plot.isLightCurve, period.showsPlot, period.isFound {
                 PaneDivider(height: $periodogramHeight, range: 120...600)
                 PeriodogramPane(viewer: viewer, model: period, unit: model.plot.timeUnit).frame(maxHeight: periodogramHeight)
+            }
+            if model.correlation.showsPlot, model.correlation.found != nil {
+                PaneDivider(height: $correlationHeight, range: 120...600)
+                CorrelationPane(viewer: viewer, spectrum: model).frame(maxHeight: correlationHeight)
             }
         }
         .onChange(of: model.measured) { viewer.updateLinesTable(of: model) }

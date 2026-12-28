@@ -2506,6 +2506,61 @@ final class Tests: XCTestCase {
         XCTAssertTrue(flat.lines(over: .init(), shape: .gaussian, search: .init()).isEmpty)
     }
 
+    func testCrossCorrelation() throws {
+        let c = SpectralLines.lightSpeed
+        var seed: UInt64 = 5
+        func random() -> Double {
+            seed = seed &* 6364136223846793005 &+ 1442695040888963407
+            return Double(seed >> 11) / 9007199254740992
+        }
+        let lines = (0..<120).map { _ in (5000 + 400 * random(), 0.6 * pow(random(), 2)) }
+        func plot(_ lines: [(Double, Double)], velocity: Double, noise: Double, start: Double = 5000, isVacuum: Bool = true) -> Plot {
+            let x = (0..<3000).map { start + 0.13 * Double($0) }
+            var y = x.map { 2 + sin($0 / 150) }
+            for (place, depth) in lines {
+                let place = place * (1 + velocity / c)
+                for i in max(Int((place - start) / 0.13) - 8, 0)..<max(min(Int((place - start) / 0.13) + 9, 3000), max(Int((place - start) / 0.13) - 8, 0)) {
+                    let away = (x[i] - place) / 0.4
+                    y[i] *= 1 - depth * exp(-4 * log(2) * away * away)
+                }
+            }
+            y = y.map { $0 + noise * (random() + random() + random() - 1.5) * 4 }
+            var plot = Plot(kind: "Spectrum", series: [Plot.Series(x: isVacuum ? x : x.map(SpectralLines.air), y: y)], xLabel: "", yLabel: "")
+            (plot.wavelengthUnit, plot.isVacuum) = ("Å", isVacuum)
+            return plot
+        }
+        func find(_ plot: Plot, _ template: CrossCorrelation.Template, _ range: ClosedRange<Double> = -500...500) throws -> CrossCorrelation {
+            try XCTUnwrap(CrossCorrelation(plot, .init(), template: template, range: range.lowerBound / c...range.upperBound / c))
+        }
+
+        // One in air, the other in vacuum, and with pixels of their own
+        let star = plot(lines, velocity: 123.4, noise: 0.05, isVacuum: false), template = plot(lines, velocity: 0, noise: 0, start: 5000.05)
+        let found = try find(star, .spectrum(template, .init())), peak = try XCTUnwrap(found.peaks.first)
+        XCTAssertGreaterThan(peak.significance, 10)
+        XCTAssertGreaterThan(peak.height, 0.6)
+        XCTAssertLessThan(peak.redshift.error * c, 0.6)
+        XCTAssertEqual(peak.redshift.value * c, 123.4, accuracy: 4 * peak.redshift.error * c)
+        XCTAssertEqual(peak.width * c, 33, accuracy: 12)
+        XCTAssertFalse(found.isInverted)
+        XCTAssertEqual(found.redshifts.count, found.values.count)
+
+        // Lines of the list are in absorption, and are given in air
+        let list = SpectralLines(name: "Own", isSky: false, lines: lines.filter { $0.1 > 0.1 }.map { (label: "", wavelength: SpectralLines.air($0.0)) })
+        let listed = try find(star, .lines([list]))
+        XCTAssertTrue(listed.isInverted)
+        XCTAssertEqual(try XCTUnwrap(listed.peaks.first).redshift.value * c, 123.4, accuracy: 2)
+
+        // Vacuum by the history of the header
+        XCTAssertTrue(FITSFile.isVacuum(FITSHeader(cards: [FITSCard("HISTORY All wavelengths are in vacuum w/ model adjusted")])))
+        XCTAssertFalse(FITSFile.isVacuum(FITSHeader(cards: [FITSCard("COMMENT Wavelengths are in air, not those of vacuum")])))
+
+        // A large shift, and a part of the spectrum that has nothing in common with the template
+        let far = try XCTUnwrap(CrossCorrelation(plot(lines, velocity: 0.03 * c, noise: 0.05, start: 5150), .init(), template: .spectrum(template, .init()), range: 0...0.06))
+        XCTAssertEqual(try XCTUnwrap(far.peaks.first).redshift.value, 0.03, accuracy: 1e-5)
+        XCTAssertNil(CrossCorrelation(star, .init(), template: .spectrum(plot(lines, velocity: 0, noise: 0, start: 8000), .init()), range: -0.001...0.001))
+        XCTAssertNil(CrossCorrelation(Plot(kind: "", series: star.series, xLabel: "", yLabel: ""), .init(), template: .spectrum(template, .init()), range: -0.001...0.001))
+    }
+
     func testContinuum() throws {
         var seed: UInt64 = 7
         func noise() -> Double {

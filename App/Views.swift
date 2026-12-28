@@ -490,6 +490,10 @@ struct InspectorView: View {
                         if spectrum.hasLines {
                             Divider()
                             RedshiftView(model: spectrum)
+                            if spectrum.plot.canCorrelate {
+                                Divider()
+                                CorrelationView(viewer: model, spectrum: spectrum)
+                            }
                         }
                         Divider()
                     }

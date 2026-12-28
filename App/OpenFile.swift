@@ -49,6 +49,7 @@ final class HDUOptions {
     var lineSearch = LineSearch.Options()
     /// Those suggested by the lines with these centres.
     var redshifts: (centers: [Double], matches: [RedshiftSearch.Match])?
+    @ObservationIgnored let correlation = CorrelationModel()
     /// Whether their velocities are corrected for the motion of the Earth.
     var correctsMotion = false
     /// The table of them, if it was made.
