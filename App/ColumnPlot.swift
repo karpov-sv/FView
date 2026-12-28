@@ -293,11 +293,11 @@ final class ColumnPlotModel {
         return own[band.count == 1 ? band.lowercased() : String(band.suffix(1)).lowercased()] ?? others[i % others.count]
     }
 
-    /// Each point is there twice when folded.
+    /// Each point is there a few times when folded.
     private func original(_ point: PlotPoint) -> PlotPoint? {
         guard let plot, point.series < plot.series.count, !plot.series[point.series].x.isEmpty else { return nil }
         let count = plot.series[point.series].x.count
-        return point.index < count * (isFolded ? 2 : 1) ? PlotPoint(series: point.series, index: point.index % count) : nil
+        return point.index < count * (isFolded ? PeriodModel.copies : 1) ? PlotPoint(series: point.series, index: point.index % count) : nil
     }
 
     func select(_ point: PlotPoint) {

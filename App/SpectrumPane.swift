@@ -457,14 +457,14 @@ final class SpectrumModel {
         let added = (compositions.values.first ?? composition(isLogarithmic: false)).added
         if let hovered, hovered.series >= plot.series.count, hovered.series - plot.series.count < added.count {
             let (member, i) = added[hovered.series - plot.series.count]
-            guard let series = member.plot?.series[i], hovered.index < series.x.count * (isFolded ? 2 : 1) else { return "" }
+            guard let series = member.plot?.series[i], hovered.index < series.x.count * (isFolded ? PeriodModel.copies : 1) else { return "" }
             return value(of: series, at: hovered.index % series.x.count, showsDates) + "   " + member.name
         }
-        guard var hovered, hovered.series < plot.series.count, hovered.index < plot.series[hovered.series].x.count * (isFolded ? 2 : 1) else {
+        guard var hovered, hovered.series < plot.series.count, hovered.index < plot.series[hovered.series].x.count * (isFolded ? PeriodModel.copies : 1) else {
             return ([plot.kind] + plot.notes + (plot.typicalRange == nil ? [] : ["far values are out of the range"])).joined(separator: "   ")
         }
         let series = plot.series[hovered.series]
-        // Each of them is there twice when folded
+        // Each of them is there a few times when folded
         hovered = PlotPoint(series: hovered.series, index: hovered.index % series.x.count)
         var text = value(of: series, at: hovered.index, showsDates)
         if let band = series.band { text += "   " + (band.isEmpty ? "no band" : band) }

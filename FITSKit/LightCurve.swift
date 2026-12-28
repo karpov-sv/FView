@@ -46,6 +46,19 @@ public struct LightCurve: Sendable {
 
     public var times: [Double] { bands.flatMap(\.times) }
 
+    /// When it is the brightest or the faintest, by a smooth curve with this period: the time closest to the middle of all the points. Nil if they do not tell.
+    ///
+    /// By the band with the most points, as the maxima of the others may be earlier or later.
+    /// - Parameter trendWindow: Of the trend to be fitted together with it, if there is one.
+    public func extremum(period: Double, isBrightest: Bool, harmonics: Int = 3, trendWindow: Double? = nil) -> Double? {
+        let bands = prepared().bands
+        guard period > 0, period.isFinite, var band = bands.max(by: { $0.times.count < $1.times.count }), let start = band.times.min() else { return nil }
+        band.times = band.times.map { $0 - start }
+        guard let phase = PeriodFit.extremum(band, period: period, harmonics: harmonics, trend: trendWindow.map { ($0, Self.day(timeUnit)) }, isHighest: isBrightest != areMagnitudes) else { return nil }
+        let count = bands.reduce(0) { $0 + $1.times.count }, middle = bands.reduce(0) { $0 + $1.times.reduce(0) { $0 + ($1 - start) } } / Double(count), first = phase * period
+        return start + first + ((middle - first) / period).rounded() * period
+    }
+
     /// Points to be used, with one over the squares of the errors, or ones if there are none in any of the bands.
     struct Prepared {
         /// The values are about their weighted mean, which is the level.

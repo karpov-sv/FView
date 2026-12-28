@@ -1802,6 +1802,38 @@ final class Tests: XCTestCase {
         XCTAssertEqual(curve.bands.map(\.times.count), [10, 10, 10])
     }
 
+    func testExtremum() throws {
+        let (t, y, error) = variable(300, period: 0.567, span: 60), zero = 2_460_000.0
+        // As `variable` makes it, in magnitudes
+        let shape = (0..<10000).map { i -> Double in
+            let phase = 2 * Double.pi * Double(i) / 10000
+            return 0.3 * sin(phase) + 0.1 * cos(2 * phase)
+        }
+        let faint = Double(shape.indices.max { shape[$0] < shape[$1] }!) / 10000, bright = Double(shape.indices.min { shape[$0] < shape[$1] }!) / 10000
+        func off(_ time: Double?, _ phase: Double) throws -> Double {
+            let cycles = (try XCTUnwrap(time) - zero) / 0.567 - phase
+            return abs(cycles - cycles.rounded())
+        }
+        func curve(_ bands: [LightCurve.Band], areMagnitudes: Bool = true) -> LightCurve { LightCurve(bands: bands, timeUnit: "d", areMagnitudes: areMagnitudes) }
+        let magnitudes = curve([.init(name: "", times: t, values: y, errors: error)]), brightest = try XCTUnwrap(magnitudes.extremum(period: 0.567, isBrightest: true))
+        XCTAssertLessThan(try off(brightest, bright), 0.02)
+        XCTAssertLessThan(try off(magnitudes.extremum(period: 0.567, isBrightest: false), faint), 0.02)
+        XCTAssertLessThanOrEqual(abs(brightest - t.reduce(0, +) / 300), 0.567 / 2 + 1e-6)
+        // Fluxes grow
+        let fluxes = curve([.init(name: "", times: t, values: y.map { pow(10, 6 - 0.4 * $0) }, errors: nil)], areMagnitudes: false)
+        XCTAssertLessThan(try off(fluxes.extremum(period: 0.567, isBrightest: true), bright), 0.03)
+        // Of the band with more points, though the other one is later
+        let two = curve([.init(name: "a", times: t[..<100].map { $0 + 0.15 }, values: Array(y[..<100]), errors: nil), .init(name: "b", times: t, values: y, errors: nil)])
+        XCTAssertLessThan(try off(two.extremum(period: 0.567, isBrightest: true), bright), 0.03)
+        // With a trend
+        let slow = curve([.init(name: "", times: t, values: zip(t, y).map { $1 + 0.5 * sin(($0 - zero) / 8) }, errors: error)])
+        XCTAssertLessThan(try off(slow.extremum(period: 0.567, isBrightest: true, trendWindow: 5), bright), 0.03)
+        // Points in a small part of the cycle, or the same, tell nothing
+        XCTAssertNil(magnitudes.extremum(period: 1000, isBrightest: true))
+        XCTAssertNil(curve([.init(name: "", times: t, values: t.map { _ in 5 }, errors: nil)]).extremum(period: 0.567, isBrightest: true))
+        XCTAssertNil(curve([]).extremum(period: 0.567, isBrightest: true))
+    }
+
     func testSiderealAliases() throws {
         // A star seen at the same sidereal time for a season of each year
         let year = 365.25, sidereal = 1 + 1 / year, own = 0.7648571

@@ -42,8 +42,10 @@ final class PeriodModel {
     private(set) var problem: String?
     /// The one chosen, whether by hand or not.
     private(set) var period: Double?
-    /// When the phase is 0. Nil for the first point.
+    /// When the phase is 0. Nil for the usual.
     var epoch: Double?
+    /// Whether that is when it is the faintest, and not the brightest.
+    var startsAtMinimum = false
     var isFolded = false
     /// Whether the periodogram is seen under the light curve.
     var showsPlot = true
@@ -71,6 +73,13 @@ final class PeriodModel {
     }
 
     @ObservationIgnored private var trends: (trends: [Trend?], by: Removal, of: Int)?
+
+    /// What the maximum or the minimum depends on.
+    private struct Shape: Equatable {
+        let period: Double, isBrightest: Bool, harmonics: Int, window: Double?, of: Int
+    }
+
+    @ObservationIgnored private var extremum: (time: Double?, by: Shape)?
     /// The one that the periodogram is of, and the window of the trends taken off it.
     private var searched: (of: Int, window: Double?)?
 
@@ -116,9 +125,19 @@ final class PeriodModel {
         method == .waves ? known(curve).range : known(curve).range.flatMap { BoxSearch.usualRange($0, isDays: curve.timeUnit == "d", step: known(curve).step) }
     }
     /// The middle of a dip, if one was found with this period, or half or twice of it.
-    func usualEpoch(of curve: LightCurve) -> Double {
-        let middle = period.flatMap { period in [1, 2, 0.5].lazy.compactMap { ratio in self.boxes?.peaks.first { abs($0.period * ratio / period - 1) < 1e-9 }?.middle }.first }
-        return middle ?? known(curve).epoch ?? 0
+    var middle: Double? {
+        period.flatMap { period in [1, 2, 0.5].lazy.compactMap { ratio in self.boxes?.peaks.first { abs($0.period * ratio / period - 1) < 1e-9 }?.middle }.first }
+    }
+    /// That, or the maximum or the minimum, or the first point if there is nothing else.
+    func usualEpoch(of curve: LightCurve) -> Double { middle ?? extremum(of: curve) ?? known(curve).epoch ?? 0 }
+
+    private func extremum(of curve: LightCurve) -> Double? {
+        guard let period else { return nil }
+        let shape = Shape(period: period, isBrightest: !startsAtMinimum, harmonics: periodogram?.fittedHarmonics ?? 3, window: trendWindow(of: curve), of: curve.fingerprint)
+        if let extremum, extremum.by == shape { return extremum.time }
+        let new = curve.extremum(period: period, isBrightest: shape.isBrightest, harmonics: shape.harmonics, trendWindow: shape.window)
+        extremum = (new, shape)
+        return new
     }
     /// That with the period chosen.
     var dip: BoxSearch.Peak? { boxes?.peaks.first { $0.period == period } }
@@ -157,6 +176,8 @@ final class PeriodModel {
             searched = (curve.fingerprint, window)
             showsPlot = true
             choose(new.0?.peaks.first?.period ?? new.1?.peaks.first?.period)
+            // To be seen at once, as that is what tells whether it is right
+            isFolded = period != nil
         }
     }
 
@@ -195,7 +216,16 @@ final class PeriodModel {
 
     func phase(of time: Double, in curve: LightCurve) -> Double? { period.map { Periodogram.phases([time], period: $0, epoch: epoch ?? usualEpoch(of: curve))[0] } }
 
-    /// What is plotted against the phase, twice for the shape to be seen wherever it begins, with the medians of the series that are of the light curve.
+    /// The phases plotted, with the whole cycle in the middle, as in lcserver, and what is at its ends seen on both sides.
+    private static let phases = -0.6...1.6
+    /// How many times each point is there, one cycle after another, though not all of them are in this range.
+    static let copies = 3
+
+    /// The same points in each of the cycles.
+    private static func repeated(_ phases: [Double]) -> [Double] { (0..<copies).flatMap { cycle in phases.map { $0 + Double(cycle - 1) } } }
+    private static func copied(_ values: [Double]) -> [Double] { (0..<copies).flatMap { _ in values } }
+
+    /// What is plotted against the phase, with the medians of the series that are of the light curve.
     func folded(_ data: PlotData, _ curve: LightCurve, measured: [Int]) -> PlotData {
         guard let period else { return data }
         var data = data
@@ -205,19 +235,24 @@ final class PeriodModel {
             let phases = Periodogram.phases(series.x, period: period, epoch: epoch)
             if measured.contains(i) {
                 let medians = Periodogram.medians(phases: phases, values: series.y)
-                data.series.append(.init(x: medians.phases + medians.phases.map { $0 + 1 }, y: medians.values + medians.values, style: .points,
-                                         error: medians.errors + medians.errors, pointSize: 5, colour: .labelColor, isReadable: false))
+                data.series.append(.init(x: Self.repeated(medians.phases), y: Self.copied(medians.values), style: .points,
+                                         error: Self.copied(medians.errors), pointSize: 5, colour: .labelColor, isReadable: false))
             }
-            series.x = phases + phases.map { $0 + 1 }
-            series.y += series.y
-            series.error = series.error.map { $0 + $0 }
+            series.x = Self.repeated(phases)
+            series.y = Self.copied(series.y)
+            series.error = series.error.map(Self.copied)
             data.series[i] = series
         }
         if let dip {
             let half = dip.duration / dip.period / 2, middle = Periodogram.phases([dip.middle], period: period, epoch: epoch)[0]
-            data.markers += [0, 1, 2].map { middle + $0 }.filter { $0 <= 2.02 }.map { .init(x: max($0 - half, -0.02), end: min($0 + half, 2.02), label: "", isDimmed: true) }
+            for cycle in [-1.0, 0, 1] {
+                let place = middle + cycle, dip = place - half...place + half
+                guard dip.overlaps(Self.phases) else { continue }
+                let seen = dip.clamped(to: Self.phases)
+                data.markers.append(.init(x: seen.lowerBound, end: seen.upperBound, label: "", isDimmed: true))
+            }
         }
-        (data.xRange, data.xLabel) = (-0.02...2.02, "Phase, with a period of " + Self.text(period) + (curve.timeUnit.map { " " + $0 } ?? ""))
+        (data.xRange, data.xLabel) = (Self.phases, "Phase, with a period of " + Self.text(period) + (curve.timeUnit.map { " " + $0 } ?? ""))
         return data
     }
 
@@ -308,7 +343,7 @@ struct FoldToggle: View {
 
     var body: some View {
         Toggle("Fold", isOn: $model.isFolded).disabled(model.period == nil)
-            .help(model.period == nil ? "Find the period in the inspector first, or type it there" : "Plot the light curve against the phase, two cycles of it, with the medians")
+            .help(model.period == nil ? "Find the period in the inspector first, or type it there" : "Plot the light curve against the phase, a whole cycle with parts of it repeated on both sides, with the medians")
     }
 }
 
@@ -563,7 +598,18 @@ struct PeriodView<Bands: View>: View {
             if dip.duration > 0.25 * dip.period { warning("This is too long for an eclipse, so the star may change all the time. Look for waves instead") }
             if dip.isAlternating { warning("Every other dip is deeper, so the period is likely to be twice as long") }
         }
-        InspectorRow("Phase 0 at") { field("Phase 0 at", $model.epoch, usual: model.usualEpoch(of: curve), digits: 10) }.help("The time when the phase is 0. If left empty, it is the middle of the dip, or the first point if none was looked for")
-        Toggle("Fold", isOn: $model.isFolded).disabled(model.period == nil).help("Plot the light curve against the phase, two cycles of it, with the medians")
+        InspectorRow("Phase 0 at") {
+            field("Phase 0 at", $model.epoch, usual: model.usualEpoch(of: curve), digits: 12)
+            // The middle of a dip is known better
+            if model.middle == nil {
+                Picker("Phase 0 at the", selection: $model.startsAtMinimum) {
+                    Text("Max").tag(false)
+                    Text("Min").tag(true)
+                }
+                .labelsHidden().fixedSize().disabled(model.period == nil || model.epoch != nil)
+            }
+        }
+        .help("The time when the phase is 0. If left empty, it is the middle of the dip, if one was found, or else the maximum or the minimum of light, by a smooth curve in the band with the most points")
+        Toggle("Fold", isOn: $model.isFolded).disabled(model.period == nil).help("Plot the light curve against the phase, a whole cycle with parts of it repeated on both sides, with the medians")
     }
 }

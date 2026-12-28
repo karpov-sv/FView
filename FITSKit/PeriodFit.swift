@@ -247,6 +247,31 @@ struct PeriodFit {
         return white > 0 ? max((binned / white).squareRoot(), 1) : 1
     }
 
+    // MARK: The shape
+
+    /// The phase, by the times as they are given, at which the smooth curve with this period is the highest or the lowest. Nil if the points do not tell.
+    static func extremum(_ curve: LightCurve.Prepared, period: Double, harmonics: Int, trend: (window: Double, day: Double?)?, isHighest: Bool) -> Double? {
+        let band = Band(curve, trend: trend), phases = Periodogram.phases(band.times, period: period, epoch: 0).sorted()
+        guard let first = phases.first, let last = phases.last else { return nil }
+        let gap = zip(phases.dropFirst(), phases).reduce(first + 1 - last) { max($0, $1.0 - $1.1) }
+        // More harmonics would have waves of their own where there are no points
+        guard let n = (1...max(harmonics, 1)).last(where: { band.times.count - band.columns > 2 * $0 + 2 && gap * Double($0 + 1) < 1 }) else { return nil }
+        let coefficients = band.solve(1 / period, harmonics: n).coefficients
+        guard coefficients.contains(where: { $0 != 0 }) else { return nil }
+        var h = [Double](repeating: 0, count: 2 * n)
+        func height(_ phase: Double) -> Double {
+            h.withUnsafeMutableBufferPointer { fill($0, phase, n) }
+            let value = zip(h, coefficients).reduce(0) { $0 + $1.0 * $1.1 }
+            return isHighest ? value : -value
+        }
+        var step = 0.005, best = (0..<200).map { Double($0) * step }.max { height($0) < height($1) }!
+        while step > 1e-7 {
+            step /= 4
+            best = (-4...4).map { best + Double($0) * step }.max { height($0) < height($1) }!
+        }
+        return best - best.rounded(.down)
+    }
+
     // MARK: All of them
 
     /// The peaks refined, the best first, each with its number among those given, or nil if the best one was not among them.
