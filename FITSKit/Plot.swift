@@ -430,7 +430,7 @@ extension FITSFile {
            let wave = try? readPixels(companion, start: [1], count: rows[0].count) {
             return wavelengthPlot(rows.map { Plot.Series(x: wave, y: $0) },
                                   unit: companion.header.string("BUNIT").map(Units.wavelength), label: label,
-                                  isVacuum: Self.isVacuum(hdu.header))
+                                  isVacuum: isVacuum(hdu))
         }
         guard let solution = SpectralAxis(hdu.header, axis: axis) ?? inheritedAxis(hdu) else {
             return Plot(kind: "1D data", series: rows.map { Plot.Series(x: (0..<$0.count).map { Double($0 + 1) }, y: $0) },
@@ -442,7 +442,7 @@ extension FITSFile {
                         xLabel: Self.label(solution.name ?? "Axis \(axis)", unit: solution.unit), yLabel: label)
         }
         return wavelengthPlot(series, unit: solution.unit, label: label, name: solution.quantity,
-                              isVacuum: solution.isVacuum || Self.isVacuum(hdu.header))
+                              isVacuum: solution.isVacuum || isVacuum(hdu))
     }
 
     private func wavelengthPlot(_ series: [Plot.Series], unit: String?, label: String,
@@ -459,9 +459,13 @@ extension FITSFile {
         return plot
     }
 
+    private func isVacuum(_ hdu: FITSHDU) -> Bool { Self.isVacuum(hdu.header) || hdu.index > 0 && hdus.first.map { Self.isVacuum($0.header) } ?? false }
+
     static func isVacuum(_ header: FITSHeader) -> Bool {
         header.double("VACUUM") == 1 || header.string("VACUUM") == "T"
             || (header.string("AIRORVAC") ?? "").lowercased().hasPrefix("vac")
+            // As in CALSPEC: "All wavelengths are in vacuum"
+            || header.cards.contains { $0.value == nil && $0.comment.range(of: "wavelengths? (is |are )?(in )?vacuum", options: [.regularExpression, .caseInsensitive]) != nil }
     }
 
     private static func label(_ name: String, unit: String?) -> String {
@@ -544,7 +548,7 @@ extension FITSFile {
             }
             var plot = wavelengthPlot(series, unit: unit, label: Self.label(flux.name, unit: flux.unit),
                                       // Logarithms are the SDSS way, and its wavelengths are vacuum ones
-                                      isVacuum: isLogarithm || x.normalizedName.contains("vac") || Self.isVacuum(hdu.header))
+                                      isVacuum: isLogarithm || x.normalizedName.contains("vac") || isVacuum(hdu))
             if series.count > 1 { plot.notes.insert("\(rows) spectra", at: 0) }
             return plot
         case .lightCurve(let time, let flux):
