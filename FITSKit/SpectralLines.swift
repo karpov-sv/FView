@@ -70,7 +70,10 @@ public struct SpectralLines: Sendable {
         let there = groups.flatMap { group in zip(group.all, group.positions(unit: unit, isVacuum: isVacuum, redshift: redshift) ?? []).map { (line: $0, position: $1.position) } }
         var result = known
         let pairs = fits.indices.filter { known[$0] == nil }.flatMap { i in
-            there.filter { fits[i].range.contains($0.position) }.map { (fit: i, line: $0.line, distance: abs($0.position - fits[i].center.value)) }
+            there.filter { line in
+                // The range of those found by themselves is not chosen
+                fits[i].range.contains(line.position) && (fits[i].level == nil || abs(line.position - fits[i].center.value) < fits[i].fwhm.value)
+            }.map { (fit: i, line: $0.line, distance: abs($0.position - fits[i].center.value)) }
         }
         for pair in pairs.sorted(by: { $0.distance < $1.distance }) where result[pair.fit] == nil {
             let fit = fits[pair.fit]

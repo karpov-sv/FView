@@ -25,6 +25,8 @@ public struct Continuum: Sendable, Equatable {
     private let values: [Double]
     private let isLogarithmicX, isLogarithmicY: Bool
     private let scale: Double
+    /// Of the details not followed, in the same units as the step.
+    private let length: Double
 
     /// Nil if there are too few points.
     /// - Parameters:
@@ -62,7 +64,7 @@ public struct Continuum: Sendable, Equatable {
         let whole = high - low, usual = isLogarithmicX ? min(Self.usualLength, whole / 2) : whole / 8
         let length = min(max(usual * pow(2, options.stiffness), 8 * step), 2 * whole)
         guard let values = Self.fit(cells, length: length / step, isUpper: options.level == .upper) else { return nil }
-        (self.first, self.step, self.values, self.scale) = (low + step / 2, step, values, scale)
+        (self.first, self.step, self.values, self.scale, self.length) = (low + step / 2, step, values, scale, length)
         (self.isLogarithmicX, self.isLogarithmicY) = (isLogarithmicX, isLogarithmicY)
     }
 
@@ -72,6 +74,9 @@ public struct Continuum: Sendable, Equatable {
         let value = values[i] + (values[i + 1] - values[i]) * (place - Double(i))
         return (isLogarithmicY ? exp(value) : value) * scale
     }
+
+    /// FWHM of the broadest lines that it does not follow.
+    func longest(at x: Double) -> Double { length / 4 * (isLogarithmicX ? x : 1) }
 
     // MARK: Fit
 
@@ -213,10 +218,15 @@ extension Plot {
     /// Whether it is a spectrum that may have a continuum.
     public var hasContinuum: Bool { !isLightCurve && style != .points }
 
+    /// Its absorption bands.
+    var atmosphere: [ClosedRange<Double>] {
+        wavelengthUnit.map { unit in SpectralLines.all.filter(\.isSky).flatMap { $0.ranges(unit: unit, isVacuum: isVacuum, redshift: 0) ?? [] }.map(\.range) } ?? []
+    }
+
     /// Those of its series, without the bands of the atmosphere.
     public func continua(_ options: Continuum.Options) -> [Continuum?] {
         guard hasContinuum else { return series.map { _ in nil } }
-        let ignored = wavelengthUnit.map { unit in SpectralLines.all.filter(\.isSky).flatMap { $0.ranges(unit: unit, isVacuum: isVacuum, redshift: 0) ?? [] }.map(\.range) } ?? []
+        let ignored = atmosphere
         return series.map { $0.isFlagged ? nil : Continuum(x: $0.x, y: $0.y, error: $0.error, isWavelength: wavelengthUnit != nil, ignored: ignored, options: options) }
     }
 

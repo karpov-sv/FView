@@ -46,6 +46,7 @@ final class HDUOptions {
     @ObservationIgnored var selectedLine: UUID?
     @ObservationIgnored var lineModel = LineFit.Model()
     var continuum = ContinuumOptions()
+    var lineSearch = LineSearch.Options()
     /// Whether their velocities are corrected for the motion of the Earth.
     var correctsMotion = false
     /// The table of them, if it was made.

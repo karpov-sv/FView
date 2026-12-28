@@ -72,3 +72,43 @@ struct ContinuumView: View {
         if (before.isShown ? before.display : .asIs) != (after.isShown ? after.display : .asIs) { (model.plotZoom.y, viewer.overplotZoom.y) = (nil, nil) }
     }
 }
+
+/// Finds the lines of a spectrum, in the inspector.
+struct LineSearchView: View {
+    let model: SpectrumModel
+    @AppStorage("showsLineSearch") private var isExpanded = true
+
+    var body: some View {
+        @Bindable var options = model.options
+        DisclosureGroup(isExpanded: $isExpanded) {
+            VStack(alignment: .leading, spacing: 6) {
+                InspectorRow("Lines") {
+                    Picker("Lines", selection: $options.lineSearch.kind) {
+                        ForEach(LineSearch.Options.Kind.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                }
+                InspectorRow("Threshold") {
+                    Picker("Threshold", selection: $options.lineSearch.threshold) {
+                        ForEach([3.0, 4, 5, 7, 10, 20, 50], id: \.self) { Text("\($0.formatted()) σ").tag($0) }
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                }
+                .help("How much a line has to stand out from the continuum and from what is around it, in the deviations of the noise, or of the other lines where these are everywhere")
+                HStack {
+                    Button("Find") { Task { await model.findLines() } }.disabled(model.isFindingLines)
+                        .help("Find the lines over the continuum and fit them, those that overlap together. They are instead of those found before; the lines fitted by hand stay")
+                    if model.isFindingLines { ProgressView().controlSize(.small) } else if let count = model.foundCount {
+                        Text(count == 0 ? "none found" : "\(count) found").foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    if model.hasFoundLines { Button("Clear") { model.removeFoundLines() }.help("Remove the lines found, but not those fitted by hand") }
+                }
+            }
+            .inspectorControls()
+        } label: { Text("Find Lines").font(.headline) }
+        .padding(8)
+    }
+}

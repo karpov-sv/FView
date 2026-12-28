@@ -46,9 +46,16 @@ public struct LineFit: Sendable, Equatable {
     /// Positive in absorption. Nil if there is no positive continuum to compare with.
     public let equivalentWidth: Value?
     private let slope: Double
+    /// That of the whole spectrum, if it was fitted over it and not over a line of its own.
+    public private(set) var level: Continuum?
 
-    public func continuum(at x: Double) -> Double { continuum.value + slope * (x - center.value) }
-    public func value(at x: Double) -> Double { continuum(at: x) + amplitude.value * shape.value((x - center.value) / fwhm.value) }
+    public func continuum(at x: Double) -> Double { level?.value(at: x) ?? continuum.value + slope * (x - center.value) }
+    public func value(at x: Double) -> Double { continuum(at: x) + light(at: x) }
+    /// Without the continuum.
+    func light(at x: Double) -> Double {
+        let u = (x - center.value) / fwhm.value
+        return abs(u) > 20 && shape == .gaussian ? 0 : amplitude.value * shape.value(u)
+    }
 
     /// How many lines were fitted together with it, with itself.
     public let together: Int
@@ -66,7 +73,7 @@ public struct LineFit: Sendable, Equatable {
 
     /// The sum of lines fitted together.
     public static func value(of lines: [LineFit], at x: Double) -> Double {
-        lines.first.map { first in lines.reduce(first.continuum(at: x)) { $0 + $1.amplitude.value * $1.shape.value((x - $1.center.value) / $1.fwhm.value) } } ?? .nan
+        lines.first.map { first in lines.reduce(first.continuum(at: x)) { $0 + $1.light(at: x) } } ?? .nan
     }
 
     /// A single line. Nil if there is none to see.
@@ -152,6 +159,49 @@ public struct LineFit: Sendable, Equatable {
         }.sorted { $0.center.value < $1.center.value }
     }
 
+    /// Fits lines known to be there over a continuum found already. Empty if that fails, or else all of them, in the same order.
+    /// - Parameter light: What is over the continuum.
+    static func lines(x: [Double], light: [Double], error: [Double]?, over level: Continuum, starts: [(amplitude: Double, center: Double, fwhm: Double)], shape: Shape) -> [LineFit] {
+        let n = Double(x.count), layout = Layout(count: starts.count, sharesWidth: false, isLevel: true), free = n - Double(3 * starts.count)
+        guard free >= 3, let low = x.min(), let high = x.max(), low < high else { return [] }
+        let middle = (low + high) / 2, half = (high - low) / 2, scale = (light.reduce(0) { $0 + $1 * $1 } / n).squareRoot()
+        guard scale > 0, scale.isFinite else { return [] }
+        let typical = error.map { $0.sorted()[$0.count / 2] } ?? 1
+        let data = Points(t: x.map { ($0 - middle) / half }, v: light.map { $0 / scale }, w: error?.map { typical * typical / ($0 * $0) } ?? [Double](repeating: 1, count: x.count))
+        let first = layout.parameters(starts.map { ($0.amplitude / scale, ($0.center - middle) / half, $0.fwhm / half) }, [0, 0])
+        // Many points are of use for the errors only
+        guard let near = refine(data.averaged(max(400, 60 * starts.count)), shape, layout, first), let found = refine(data, shape, layout, near.parameters) else { return [] }
+        let p = found.parameters, variance = found.residual / free
+        func value(_ value: Double, _ gradient: [(index: Int, by: Double)]) -> Value {
+            var sum = 0.0
+            for a in gradient { for b in gradient { sum += a.by * found.inverse[a.index][b.index] * b.by } }
+            return Value(value: value, error: (max(sum, 0) * variance).squareRoot())
+        }
+        return starts.indices.map { k in
+            let a = layout.amplitude(k), c = layout.center(k), w = layout.width(k), width = exp(p[w]), center = middle + p[c] * half
+            let unit = shape.area * width * half * scale, total = p[a] * unit, gradient = [(a, unit), (w, total)], continuum = level.value(at: center)
+            var line = LineFit(shape: shape, range: low...high, amplitude: value(p[a] * scale, [(a, scale)]), center: value(center, [(c, half)]), fwhm: value(width * half, [(w, width * half)]),
+                               flux: value(total, gradient), continuum: Value(value: continuum, error: 0),
+                               equivalentWidth: continuum > 0 ? value(-total / continuum, gradient.map { ($0.0, -$0.1 / continuum) }) : nil, slope: 0, together: starts.count)
+            line.level = level
+            return line
+        }
+    }
+
+    /// Lines fitted over the continuum of the spectrum, with another profile. Nil if they were not, or cannot be.
+    public static func refitted(_ lines: [LineFit], x: [Double], y: [Double], error: [Double]?, shape: Shape) -> [LineFit]? {
+        guard let first = lines.first, let level = first.level else { return nil }
+        var points = x.indices.filter { first.range.contains(x[$0]) && y[$0].isFinite }
+        if let error {
+            let known = points.filter { error[$0].isFinite && error[$0] > 0 }
+            if !known.isEmpty { points = known }
+        }
+        let errors = error.map { error in points.map { error[$0] } }.flatMap { $0.allSatisfy { $0 > 0 && $0.isFinite } ? $0 : nil }
+        let fits = Self.lines(x: points.map { x[$0] }, light: points.map { y[$0] - level.value(at: x[$0]) }, error: errors, over: level,
+                              starts: lines.map { ($0.amplitude.value, $0.center.value, $0.fwhm.value) }, shape: shape)
+        return fits.isEmpty ? nil : fits
+    }
+
     // MARK: Least squares
 
     private struct Points {
@@ -182,6 +232,8 @@ public struct LineFit: Sendable, Equatable {
     /// Where the parameters are: the amplitude and the centre of each line, the logarithms of FWHM, and the continuum with its slope.
     private struct Layout {
         let count: Int, sharesWidth: Bool
+        /// Whether the continuum is taken off already: its parameters stay as they are.
+        var isLevel = false
         var size: Int { 2 * count + (sharesWidth ? 1 : count) + 2 }
         func amplitude(_ k: Int) -> Int { 2 * k }
         func center(_ k: Int) -> Int { 2 * k + 1 }
@@ -277,7 +329,7 @@ public struct LineFit: Sendable, Equatable {
             var row = [Double](repeating: 0, count: size)
             for i in t.indices {
                 var r = v[i] - p[size - 2] - p[size - 1] * t[i]
-                (row[size - 2], row[size - 1]) = (1, t[i])
+                if !layout.isLevel { (row[size - 2], row[size - 1]) = (1, t[i]) }
                 if layout.sharesWidth { row[layout.width(0)] = 0 }
                 for k in 0..<layout.count {
                     let a = p[layout.amplitude(k)], u = (t[i] - p[layout.center(k)]) / widths[k], s = shape.value(u), d = a * shape.derivative(u)
@@ -292,6 +344,7 @@ public struct LineFit: Sendable, Equatable {
                 }
             }
             for j in 0..<size { for k in 0..<j { matrix[k][j] = matrix[j][k] } }
+            if layout.isLevel { (matrix[size - 2][size - 2], matrix[size - 1][size - 1]) = (1, 1) }
             return (matrix, right)
         }
 

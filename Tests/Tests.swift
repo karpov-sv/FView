@@ -2376,6 +2376,52 @@ final class Tests: XCTestCase {
         XCTAssertNil(hydrogen.all[0].redshift(at: .init(value: 1, error: 1), unit: "Hz", isVacuum: true))
     }
 
+    func testLineSearch() throws {
+        var seed: UInt64 = 11
+        func noise() -> Double {
+            func uniform() -> Double { seed = seed &* 6364136223846793005 &+ 1442695040888963407; return (Double(seed >> 11) + 0.5) / 9007199254740992 }
+            return (-2 * log(uniform())).squareRoot() * cos(2 * .pi * uniform())
+        }
+        let x = (0..<1500).map { 5000 + 2 * Double($0) }, level = x.map { 2 + ($0 - 5000) / 3000 }
+        // Two are blended, one is narrow over a broad one, and one is in the band of the atmosphere
+        let lines: [(center: Double, fwhm: Double, amplitude: Double)] = [(5300, 12, 0.5), (5600, 10, -0.4), (5900, 14, 0.6), (5918, 14, 0.4), (6300, 150, 0.4), (6310, 9, 0.5), (7650, 20, -1)]
+        var y = level
+        for i in x.indices {
+            for line in lines { y[i] += line.amplitude * exp(-4 * log(2) * pow((x[i] - line.center) / line.fwhm, 2)) }
+            y[i] += 0.02 * noise()
+        }
+        var plot = Plot(kind: "Spectrum", series: [Plot.Series(x: x, y: y)], xLabel: "", yLabel: "")
+        plot.wavelengthUnit = "Å"
+        let groups = plot.lines(over: .init(), shape: .gaussian, search: .init()), found = groups.flatMap(\.lines)
+        XCTAssertEqual(found.count, 6, "\(found.map(\.center))")
+        for line in lines.dropLast() {
+            let fit = try XCTUnwrap(found.min { abs($0.center.value - line.center) + abs($0.fwhm.value - line.fwhm) < abs($1.center.value - line.center) + abs($1.fwhm.value - line.fwhm) })
+            XCTAssertEqual(fit.center.value, line.center, accuracy: max(5 * fit.center.error, 0.02 * line.fwhm))
+            XCTAssertEqual(fit.amplitude.value, line.amplitude, accuracy: max(5 * fit.amplitude.error, 0.03))
+            XCTAssertEqual(fit.fwhm.value, line.fwhm, accuracy: max(5 * fit.fwhm.error, 0.05 * line.fwhm))
+            let own = 2 + (line.center - 5000) / 3000
+            XCTAssertEqual(fit.continuum.value, own, accuracy: 0.05)
+            XCTAssertEqual(try XCTUnwrap(fit.equivalentWidth).value, -fit.flux.value / fit.continuum.value, accuracy: 1e-6)
+        }
+        XCTAssertEqual(groups.filter { $0.lines.count > 1 }.map(\.lines.count).sorted(), [2, 2])
+
+        // Of one kind, over a threshold, and without those known
+        XCTAssertEqual(plot.lines(over: .init(), shape: .gaussian, search: .init(kind: .absorption)).flatMap(\.lines).map { $0.center.value.rounded() }, [5600])
+        XCTAssertTrue(plot.lines(over: .init(), shape: .gaussian, search: .init(threshold: 500)).isEmpty)
+        let first = try XCTUnwrap(found.first), rest = plot.lines(over: .init(), known: [0: [first]], shape: .gaussian, search: .init()).flatMap(\.lines)
+        XCTAssertEqual(rest.count, 5)
+        XCTAssertFalse(rest.contains { abs($0.center.value - first.center.value) < 20 })
+        let other = try XCTUnwrap(LineFit.refitted([first], x: x, y: y, error: nil, shape: .lorentzian)?.first)
+        XCTAssertEqual(other.center.value, first.center.value, accuracy: 0.5)
+        XCTAssertEqual(other.shape, .lorentzian)
+
+        // Nothing in the noise, or without it
+        let empty = Plot(kind: "Spectrum", series: [Plot.Series(x: x, y: x.map { _ in 1 + 0.1 * noise() })], xLabel: "", yLabel: "")
+        XCTAssertTrue(empty.lines(over: .init(), shape: .gaussian, search: .init()).isEmpty)
+        let flat = Plot(kind: "Spectrum", series: [Plot.Series(x: x, y: level)], xLabel: "", yLabel: "")
+        XCTAssertTrue(flat.lines(over: .init(), shape: .gaussian, search: .init()).isEmpty)
+    }
+
     func testContinuum() throws {
         var seed: UInt64 = 7
         func noise() -> Double {

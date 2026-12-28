@@ -110,6 +110,14 @@ final class PlotZoom {
     var x: ClosedRange<Double>?
     /// Nil to follow the points in sight.
     var y: ClosedRange<Double>?
+    /// Of the view that has it.
+    fileprivate var onChange: (() -> Void)?
+
+    /// Goes to a range from outside of the plot.
+    func show(_ range: ClosedRange<Double>) {
+        (x, y) = (range, nil)
+        onChange?()
+    }
 }
 
 struct PlotPane: NSViewRepresentable {
@@ -153,7 +161,9 @@ final class PlotView: NSView {
 
     private var data = PlotData(series: [], xLabel: "", yLabel: "")
     private var isLogarithmic = false
-    var zoom = PlotZoom()
+    var zoom = PlotZoom() {
+        didSet { zoom.onChange = { [weak self] in self?.layoutAxes() } }
+    }
     private var fullX: ClosedRange<Double> { get { zoom.full } set { zoom.full = newValue } }
     private var zoomX: ClosedRange<Double>? { get { zoom.x } set { zoom.x = newValue } }
     private var zoomY: ClosedRange<Double>? { get { zoom.y } set { zoom.y = newValue } }

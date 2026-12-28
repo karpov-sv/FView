@@ -14,6 +14,8 @@ struct FittedLine: Identifiable {
     /// What it is, if told by hand. Otherwise it is the closest of those marked.
     var identified: SpectralLines.Line?
     var fit: LineFit?
+    /// Whether it was found by itself, over the continuum of the spectrum.
+    var isFound = false
 }
 
 /// A spectrum or a light curve, and what is marked on it.
@@ -65,6 +67,18 @@ final class SpectrumModel {
         set {
             nextModel = newValue
             guard let selected, selected.model != newValue else { return }
+            // Those found by themselves stay over the continuum
+            let its = plot.series[selected.series], together = blend(selected)
+            if selected.isFound, newValue.count == selected.model.count,
+               let fits = LineFit.refitted(together.compactMap(\.fit), x: its.x, y: its.y, error: its.error, shape: newValue.shape), fits.count == together.count {
+                for (line, fit) in zip(together, fits) {
+                    guard let i = lines.firstIndex(where: { $0.id == line.id }) else { continue }
+                    let blend = selected.blend, identified = line.identified
+                    lines[i] = FittedLine(series: line.series, range: line.range, model: newValue, blend: blend, identified: identified, fit: fit, isFound: true)
+                    if line.id == selected.id { selectedLine = lines[i].id }
+                }
+                return
+            }
             put(fitted(selected.series, selected.range, newValue), insteadOf: [selected.blend], near: selected.fit?.center.value)
         }
     }
@@ -355,6 +369,39 @@ final class SpectrumModel {
 
     var hasFit: Bool { !lines.isEmpty }
 
+    // MARK: Search
+
+    private(set) var isFindingLines = false
+    /// How many were found last time. Nil until then.
+    private(set) var foundCount: Int?
+
+    /// Finds lines over the continuum, instead of those found before. Those fitted by hand stay.
+    func findLines() async {
+        guard !isFindingLines, plot.hasContinuum else { return }
+        isFindingLines = true
+        defer { isFindingLines = false }
+        // For it to be seen what they are measured from
+        options.continuum.isShown = true
+        let plot = plot, continuum = options.continuum.options, search = options.lineSearch, shape = nextModel.shape
+        let known = Dictionary(grouping: lines.filter { !$0.isFound && $0.fit != nil }, by: \.series).mapValues { $0.compactMap(\.fit) }
+        let found = await Task.detached { plot.lines(over: continuum, known: known, shape: shape, search: search) }.value
+        let new = found.flatMap { series, fits -> [FittedLine] in
+            let blend = UUID(), model = LineFit.Model(shape: shape, count: fits.count)
+            return fits.map { FittedLine(series: series, range: $0.range, model: model, blend: blend, fit: $0, isFound: true) }
+        }
+        // What they were told to be is kept
+        put(new, insteadOf: Set(lines.filter(\.isFound).map(\.blend)), near: nil)
+        foundCount = new.count
+    }
+
+    func removeFoundLines() {
+        lines.removeAll(where: \.isFound)
+        foundCount = nil
+        if selectedIndex == nil { selectedLine = lines.first?.id }
+    }
+
+    var hasFoundLines: Bool { lines.contains(where: \.isFound) }
+
     var fitDescription: String {
         guard selected != nil else { return "Drag over a line to fit it" }
         guard let fit else { return "No line found there" }
@@ -371,6 +418,7 @@ final class SpectrumModel {
     static func text(_ value: LineFit.Value, _ unit: String? = nil) -> String {
         // Two digits of the uncertainty
         let digits = value.error > 0 ? Int(floor(log10(value.error))) - 1 : -6
+        if value.error == 0 { return String(format: "%.5g", value.value) + (unit.map { " " + $0 } ?? "") }
         let isPlain = (-8...0).contains(digits) && abs(value.value) < 1e7
         let numbers = isPlain ? String(format: "%.\(-digits)f ± %.\(-digits)f", value.value, value.error)
             : value.error > 0 && value.value != 0 ? String(format: "%.\(min(max(Int(floor(log10(abs(value.value)))) - digits, 1), 9))e ± %.1e", value.value, value.error)
@@ -383,7 +431,7 @@ final class SpectrumModel {
         guard let fitted = selected else { return [] }
         let unit = plot.wavelengthUnit
         func text(_ x: Double) -> String { String(format: "%.7g", x) }
-        let range = MeasuredRow(title: "Range", value: "\(text(fitted.range.lowerBound)) – \(text(fitted.range.upperBound))" + (unit.map { " " + $0 } ?? ""), help: "As selected to fit in")
+        let range = MeasuredRow(title: "Range", value: "\(text(fitted.range.lowerBound)) – \(text(fitted.range.upperBound))" + (unit.map { " " + $0 } ?? ""), help: fitted.isFound ? "Of the points that it was fitted in" : "As selected to fit in")
         guard let fit else { return [MeasuredRow(title: "Profile", value: "no line found"), range] }
         var rows = [MeasuredRow(title: "Centre", value: Self.text(fit.center, unit))]
         if let unit, let (line, redshift) = identity {
@@ -647,6 +695,16 @@ private struct FitControls: View {
 }
 
 extension ViewerModel {
+    /// Shows a line fitted with some of what is around it.
+    func zoom(to line: FittedLine, of model: SpectrumModel) {
+        guard let fit = line.fit, !model.isFolded else { return }
+        let xs = model.plot.series[line.series].x.filter(\.isFinite)
+        guard let low = xs.min(), let high = xs.max(), low < high else { return }
+        // Not closer than a few points
+        let reach = max(5 * fit.fwhm.value, 10 * (high - low) / Double(xs.count)), center = fit.center.value
+        (model.overplot == nil ? model.plotZoom : overplotZoom).show(max(center - reach, low)...min(center + reach, high))
+    }
+
     /// Goes to the table of the lines fitted in the spectrum shown, which is made if there is none.
     func showLinesTable(of model: SpectrumModel) {
         if let file = model.options.linesTable, let document = Document.of(file) { return document.showWindows() }
@@ -670,10 +728,12 @@ extension ViewerModel {
 
 /// The lines fitted, to choose one of them, and their mean velocity.
 private struct FittedLineList: View {
+    let viewer: ViewerModel
     let model: SpectrumModel
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        // A long one scrolls by itself
+        let list = VStack(alignment: .leading, spacing: 0) {
             ForEach(model.lines) { line in
                 let identity = model.identity(of: line), isSelected = line.id == model.selectedLine
                 Button { model.select(line) } label: {
@@ -691,10 +751,13 @@ private struct FittedLineList: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .simultaneousGesture(TapGesture(count: 2).onEnded { viewer.zoom(to: line, of: model) })
+                .accessibilityAction(named: "Zoom to Line") { viewer.zoom(to: line, of: model) }
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
         }
-        .help("The lines fitted: what they are, their centres, and velocities in km/s. Click one to see the rest of it")
+        .help("The lines fitted: what they are, their centres, and velocities in km/s. Click one to see the rest of it, or double-click it to zoom the plot on it")
+        if model.lines.count > 12 { ScrollView { list }.frame(height: 200) } else { list }
         if let mean = model.mean {
             Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 8, verticalSpacing: 3) {
                 InspectorValue(title: "Mean, km/s", value: SpectrumModel.text(SpectrumModel.velocity(mean.redshift)))
@@ -714,7 +777,7 @@ struct LineFitView: View {
 
     var body: some View {
         MeasuredSection(title: model.lines.count > 1 ? "Line Fits" : "Line Fit", rows: model.fitRows, copied: model.lines.count > 1 ? model.measured.text : nil,
-                        isExpanded: AppStorage(wrappedValue: true, "showsLineFit"), top: { if model.lines.count > 1 { FittedLineList(model: model) } }) {
+                        isExpanded: AppStorage(wrappedValue: true, "showsLineFit"), top: { if model.lines.count > 1 { FittedLineList(viewer: viewer, model: model) } }) {
             if model.fit != nil, model.hasLines {
                 InspectorRow("Identify as") { lines }
                 if model.canCorrectMotion {

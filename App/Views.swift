@@ -486,6 +486,8 @@ struct InspectorView: View {
                     if let spectrum = model.spectrum, spectrum.plot.hasContinuum, !model.showsData {
                         ContinuumView(viewer: model, model: spectrum)
                         Divider()
+                        LineSearchView(model: spectrum)
+                        Divider()
                     }
                     if let spectrum = model.spectrum, spectrum.hasFit, !model.showsData {
                         LineFitView(viewer: model, model: spectrum)
