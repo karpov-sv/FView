@@ -2376,6 +2376,61 @@ final class Tests: XCTestCase {
         XCTAssertNil(hydrogen.all[0].redshift(at: .init(value: 1, error: 1), unit: "Hz", isVacuum: true))
     }
 
+    func testContinuum() throws {
+        var seed: UInt64 = 7
+        func noise() -> Double {
+            func uniform() -> Double { seed = seed &* 6364136223846793005 &+ 1442695040888963407; return (Double(seed >> 11) + 0.5) / 9007199254740992 }
+            return (-2 * log(uniform())).squareRoot() * cos(2 * .pi * uniform())
+        }
+        let x = (0..<1500).map { 4000 + 2.5 * Double($0) }
+        func level(_ x: Double) -> Double { 1e-15 * (3 - 2 * pow((x - 6000) / 3000, 2)) }
+        func line(_ x: Double, _ at: Double, _ width: Double) -> Double { exp(-4 * log(2) * pow((x - at) / width, 2)) }
+        func worst(_ continuum: Continuum?, _ level: (Double) -> Double) throws -> Double {
+            let continuum = try XCTUnwrap(continuum)
+            return x.map { abs(continuum.value(at: $0) / level($0) - 1) }.max()!
+        }
+        // Emission, narrow and broad, and absorption
+        let y = x.map { (x: Double) -> Double in
+            let emission: Double = 1.5 * line(x, 5007, 15) + 0.8 * line(x, 6563, 150), absorption: Double = 0.6 * line(x, 5890, 20)
+            return level(x) * (1 + emission - absorption + 0.02 * noise())
+        }
+        XCTAssertLessThan(try worst(Continuum(x: x, y: y), level), 0.03)
+        // The other way along the axis, and values that may be negative
+        XCTAssertLessThan(try worst(Continuum(x: x.reversed(), y: y.reversed()), level), 0.03)
+        let faint = try XCTUnwrap(Continuum(x: x, y: x.map { 0.1 + noise() + 20 * line($0, 5007, 15) }))
+        XCTAssertLessThan(x.map { abs(faint.value(at: $0) - 0.1) }.max()!, 0.4)
+        // Under a forest of lines only the upper one is right, and it is not over the noise when there are none
+        let centers = (0..<250).map { (i: Int) -> Double in 4000 + 15 * Double(i) + Double(i * i % 7) }
+        let forest = x.map { (x: Double) -> Double in
+            var part = 1.0
+            for center in centers { part *= 1 - 0.5 * line(x, center, 7) }
+            return level(x) * (part + 0.005 * noise())
+        }
+        let upper = Continuum.Options(level: .upper)
+        XCTAssertGreaterThan(try worst(Continuum(x: x, y: forest), level), 0.2)
+        XCTAssertLessThan(try worst(Continuum(x: x, y: forest, options: upper), level), 0.1)
+        // Less sure at the ends
+        let calm = try XCTUnwrap(Continuum(x: x, y: x.map { level($0) * (1 + 0.02 * noise()) }, options: upper))
+        XCTAssertLessThan(x[60..<1440].map { abs(calm.value(at: $0) / level($0) - 1) }.max()!, 0.02)
+        // What is ignored or has no error does not matter
+        let bad = zip(x, y).map { (6800...6950).contains($0) ? 0.3 * $1 : $1 }
+        XCTAssertLessThan(try worst(Continuum(x: x, y: bad, ignored: [6790...6960]), level), 0.03)
+        XCTAssertLessThan(try worst(Continuum(x: x, y: bad, error: x.map { (6800...6950).contains($0) ? 0 : 1 }), level), 0.03)
+        XCTAssertNil(Continuum(x: [1, 2, 3], y: [1, 2, 3]))
+        XCTAssertNil(Continuum(x: x, y: x.map { _ in .nan }))
+        XCTAssertNil(Continuum(x: x, y: x.map { _ in 0 }))
+        XCTAssertLessThan(try worst(Continuum(x: x, y: x.map { _ in 2 }), { _ in 2 }), 1e-6)
+
+        var plot = Plot(kind: "Spectrum", series: [Plot.Series(x: x, y: y, error: y.map { $0 * 0.02 })], xLabel: "", yLabel: "")
+        plot.wavelengthUnit = "Å"
+        let flat = plot.without(plot.continua(.init()), isRatio: true).series[0], difference = plot.without(plot.continua(.init()), isRatio: false).series[0]
+        XCTAssertEqual(flat.y[403], y[403] / level(x[403]), accuracy: 0.05)
+        XCTAssertEqual(try XCTUnwrap(flat.error)[200], 0.02, accuracy: 0.005)
+        XCTAssertEqual(difference.y[403] * 1e15, (y[403] - level(x[403])) * 1e15, accuracy: 0.1)
+        plot.isLightCurve = true
+        XCTAssertFalse(plot.hasContinuum)
+    }
+
     func testLineSets() throws {
         let sets = LineSet.extended
         XCTAssertEqual(sets.map(\.name), ["H Series", "Hot Stars", "Cool Stars", "Supernovae", "Forbidden", "UV Resonance", "DIBs", "Night Sky", "He-Ne-Ar", "Cu-Ar", "Fe-Ar", "Hg-Kr-Xe"])

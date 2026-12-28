@@ -483,6 +483,10 @@ struct InspectorView: View {
                 VStack(spacing: 0) {
                     OverviewView(model: model)
                     Divider()
+                    if let spectrum = model.spectrum, spectrum.plot.hasContinuum, !model.showsData {
+                        ContinuumView(viewer: model, model: spectrum)
+                        Divider()
+                    }
                     if let spectrum = model.spectrum, spectrum.hasFit, !model.showsData {
                         LineFitView(viewer: model, model: spectrum)
                         Divider()

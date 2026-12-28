@@ -37,6 +37,9 @@ final class SpectrumModel {
     @ObservationIgnored private var compositions: [Bool: Composition] = [:]
     /// The trends taken off in these.
     @ObservationIgnored private var composedRemoval: PeriodModel.Removal?
+    @ObservationIgnored private var composedContinuum: ContinuumOptions?
+    /// Of its own series, with the options they were found for.
+    @ObservationIgnored private var knownContinua: (options: Continuum.Options, continua: [Continuum?])?
     /// Nil until it is asked for.
     @ObservationIgnored private var knownCurve: LightCurve??
     var hovered: PlotPoint?
@@ -153,6 +156,8 @@ final class SpectrumModel {
         // Asking for it is what makes the view follow it
         let overplot = overplot, removal = isFlat ? curve.flatMap { period.removal(of: $0) } : nil
         if removal != composedRemoval { (compositions, composedRemoval) = ([:], removal) }
+        let continuum = options.continuum.isShown && options.continuum.display != .asIs && plot.hasContinuum ? options.continuum : nil
+        if continuum != composedContinuum { (compositions, composedContinuum) = ([:], continuum) }
         if let known = compositions[isLogarithmic] { return known }
         let new = compose(overplot, isLogarithmic: isLogarithmic)
         compositions[isLogarithmic] = new
@@ -170,8 +175,16 @@ final class SpectrumModel {
     }
 
     private func compose(_ overplot: Overplot?, isLogarithmic: Bool) -> Composition {
-        let trends = composedRemoval == nil ? nil : trends, plot = trends.map { self.plot.without($0.own) } ?? self.plot
-        let flat = trends.map { trends in Dictionary(uniqueKeysWithValues: (overplot?.others ?? []).compactMap { member in member.plot.map { (member.id, $0.without(trends.others[member.id] ?? [])) } }) }
+        let trends = composedRemoval == nil ? nil : trends
+        var plot = trends.map { self.plot.without($0.own) } ?? self.plot
+        var flat = trends.map { trends in Dictionary(uniqueKeysWithValues: (overplot?.others ?? []).compactMap { member in member.plot.map { (member.id, $0.without(trends.others[member.id] ?? [])) } }) }
+        if let its = composedContinuum {
+            let isRatio = its.display == .divided
+            plot = plot.without(continua, isRatio: isRatio)
+            // The others by their own, found in the same way
+            flat = Dictionary(uniqueKeysWithValues: (overplot?.others ?? []).compactMap { member in member.plot.map { (member.id, $0.without($0.continua(its.options), isRatio: isRatio)) } })
+            plot.yLabel = isRatio ? "Relative to the continuum" : plot.yLabel + ", without the continuum"
+        }
         /// Of any of them, as it is to be plotted.
         func its(_ member: Overplot.Member) -> Plot? { flat == nil ? member.plot : member.id == overplot?.selected ? plot : flat?[member.id] ?? member.plot }
         let others = overplot?.others ?? [], isNormalized = overplot?.isNormalized == true && !others.isEmpty
@@ -256,6 +269,30 @@ final class SpectrumModel {
 
     private func typicalRange(_ plot: Plot, _ change: (scale: Double, shift: Double)) -> ClosedRange<Double>? {
         plot.typicalRange.map { $0.lowerBound * change.scale + change.shift...$0.upperBound * change.scale + change.shift }
+    }
+
+    // MARK: Continuum
+
+    private var continua: [Continuum?] {
+        let options = options.continuum.options
+        if let knownContinua, knownContinua.options == options { return knownContinua.continua }
+        let new = plot.continua(options)
+        knownContinua = (options, new)
+        return new
+    }
+
+    var hasNoContinuum: Bool { options.continuum.isShown && continua.allSatisfy { $0 == nil } }
+
+    /// Values of a curve over one of its series as they are to be plotted.
+    private func shown(_ ys: [Double], at xs: [Double], series: Int, _ change: (scale: Double, shift: Double)) -> [Double] {
+        var ys = ys
+        if let display = composedContinuum?.display, continua.indices.contains(series), let continuum = continua[series] {
+            ys = zip(xs, ys).map { x, y in
+                let level = continuum.value(at: x)
+                return display == .divided ? level > 0 ? y / level : .nan : y - level
+            }
+        }
+        return ys.map { $0 * change.scale + change.shift }
     }
 
     var hasLines: Bool { plot.wavelengthUnit.map(LineMarks.canMark) ?? false }
@@ -429,15 +466,17 @@ final class SpectrumModel {
         if let fit {
             let low = fit.range.lowerBound, high = fit.range.upperBound
             let fits = together.compactMap(\.fit), xs = Self.points(of: fits)
-            let change = composition.change, first = data.series.count
-            data.series.append(.init(x: xs, y: xs.map { LineFit.value(of: fits, at: $0) * change.scale + change.shift }, isReadable: false))
-            data.series.append(.init(x: [low, high], y: [low, high].map { fit.continuum(at: $0) * change.scale + change.shift }, isReadable: false))
+            let change = composition.change, first = data.series.count, series = together[0].series
+            // Straight only if nothing is taken off
+            let ends = composedContinuum == nil ? [low, high] : xs
+            data.series.append(.init(x: xs, y: shown(xs.map { LineFit.value(of: fits, at: $0) }, at: xs, series: series, change), isReadable: false))
+            data.series.append(.init(x: ends, y: shown(ends.map(fit.continuum), at: ends, series: series, change), isReadable: false))
             // Not to be taken for one of the others
             if !composition.added.isEmpty { (data.series[first].colour, data.series[first + 1].colour) = (.labelColor, .secondaryLabelColor) }
             // Each of them, the selected one being clearer
             for line in together where together.count > 1 {
                 guard let its = line.fit else { continue }
-                data.series.append(.init(x: xs, y: xs.map { its.value(at: $0) * change.scale + change.shift }, colour: NSColor.systemOrange.withAlphaComponent(line.id == selectedLine ? 0.9 : 0.4), isReadable: false))
+                data.series.append(.init(x: xs, y: shown(xs.map(its.value), at: xs, series: series, change), colour: NSColor.systemOrange.withAlphaComponent(line.id == selectedLine ? 0.9 : 0.4), isReadable: false))
             }
         }
         // After it, for the colours of the selected one to be the same with them and without
@@ -446,7 +485,18 @@ final class SpectrumModel {
             // Once for all of them
             guard blend.first?.id == line.id, !fits.isEmpty else { continue }
             let xs = Self.points(of: fits), change = composition.change
-            data.series.append(.init(x: xs, y: xs.map { LineFit.value(of: fits, at: $0) * change.scale + change.shift }, colour: .secondaryLabelColor, isReadable: false))
+            data.series.append(.init(x: xs, y: shown(xs.map { LineFit.value(of: fits, at: $0) }, at: xs, series: line.series, change), colour: .secondaryLabelColor, isReadable: false))
+        }
+        if options.continuum.isShown {
+            for (i, continuum) in continua.enumerated() {
+                guard let continuum, let low = plot.series[i].x.lazy.filter(\.isFinite).min(), let high = plot.series[i].x.lazy.filter(\.isFinite).max() else { continue }
+                // Even along the axis, and along its logarithm
+                let xs = Set((0...1000).flatMap { i -> [Double] in
+                    let part = Double(i) / 1000
+                    return [low + (high - low) * part] + (low > 0 ? [low * pow(high / low, part)] : [])
+                }).sorted()
+                data.series.append(.init(x: xs, y: shown(xs.map(continuum.value), at: xs, series: i, composition.change), colour: .systemPurple, isReadable: false))
+            }
         }
         if let unit = plot.wavelengthUnit { data.markers = marks.markers(unit: unit, isVacuum: plot.isVacuum, motion: motion) }
         return data
