@@ -136,6 +136,8 @@ Spectra have markers of common lines, shifted by a velocity or a redshift, and o
 
 <img src="Screenshots/lightcurves.png" width="49%" alt="Light curves of an eclipsing binary in three sectors of TESS plotted together, with dates along the axis"> <img src="Screenshots/dips.png" width="49%" alt="The same light curves folded with the period found by looking for dips, with two different eclipses, and the periodogram under them">
 
+<img src="Screenshots/periodchange.png" alt="The eclipsing binary SV Cen in seven sectors of TESS, folded with a period that gets shorter, and the O−C of its primary and secondary minima from 2019 to 2026 under it">
+
 ## Tables
 
 - Any number of rows, read as they are scrolled to. Click a header to sort, and copy the selected rows to paste them in a spreadsheet.
