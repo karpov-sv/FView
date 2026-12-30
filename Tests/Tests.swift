@@ -2142,6 +2142,9 @@ final class Tests: XCTestCase {
         XCTAssertEqual((cycles(found.extremum(isHighest: true)) - 0.8).remainder(dividingBy: 1), 0, accuracy: 1e-3)
         XCTAssertEqual(found.locals.count, 3)
         for its in found.locals { XCTAssertEqual(its.period.value, found.period(at: its.time).value, accuracy: 5 * its.period.error) }
+        // A constant period is far from them
+        XCTAssertEqual(found.preferredOrder, 1)
+        XCTAssertGreaterThan(found.reduced[0], 100 * found.reduced[1])
         // A few points in each tell nothing
         let few = (0..<72).map { 59500 + Double($0) * 0.21 }
         let sparse = LightCurve(bands: [.init(name: "", times: few, values: few.map(light), errors: nil)], timeUnit: "d", areMagnitudes: false)

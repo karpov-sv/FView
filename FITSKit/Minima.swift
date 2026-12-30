@@ -164,13 +164,13 @@ extension PeriodChange {
         let late = eclipses.secondary.map { ($0.phase - eclipses.primary.phase) } ?? 0.5
         let cycles = minima.map { $0.cycle + ($0.isSecondary ? (late < 0 ? -1.0 : 0) + 0.5 : 0) }
 
-        /// What is added to the phase known, for the sums not to lose digits.
+        /// What is added to the phase known, for the sums not to lose digits. That is without the terms of higher orders, or a constant period would still have the change in it.
         struct Solution { var constant, late: Double, steps: [Double], covariance: [Double], chi2: Double }
         func solve(_ order: Int, _ errors: [Double], _ kept: [Bool]) -> Solution {
             let its = Clock(half: clock.half, count: order + 1), size = order + 2 + (hasBoth ? 1 : 0)
             var a = [Double](repeating: 0, count: size * size), b = [Double](repeating: 0, count: size), chi2 = 0.0
             func row(_ i: Int) -> [Double] { [1] + its.integrals(minima[i].time).map { $0 / clock.half } + (hasBoth ? [isSecondary[i] ? -1 : 0] : []) }
-            let targets = minima.indices.map { cycles[$0] - clock.phase(minima[$0].time, known) }
+            let start = Array(known.prefix(order + 1)), targets = minima.indices.map { cycles[$0] - its.phase(minima[$0].time, start) }
             for i in minima.indices where kept[i] {
                 let x = row(i), weight = 1 / (errors[i] * errors[i])
                 for p in 0..<size {
@@ -186,10 +186,10 @@ extension PeriodChange {
         }
         /// How much later each is than the fit, in cycles.
         func residuals(_ s: Solution) -> [Double] {
-            let its = Clock(half: clock.half, count: s.steps.count)
+            let its = Clock(half: clock.half, count: s.steps.count), start = Array(known.prefix(s.steps.count))
             return minima.indices.map { i in
                 let time = minima[i].time
-                return clock.phase(time, known) + s.constant + its.phase(time, s.steps) - cycles[i] - (isSecondary[i] ? s.late : 0)
+                return its.phase(time, start) + s.constant + its.phase(time, s.steps) - cycles[i] - (isSecondary[i] ? s.late : 0)
             }
         }
         var errors = minima.map { $0.error * frequency }, kept = [Bool](repeating: true, count: minima.count)
