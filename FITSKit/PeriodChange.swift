@@ -153,13 +153,15 @@ public struct PeriodChange: Sendable, Equatable {
         for pass in 0...4 {
             guard let new = harmonics == nil ? fitter.stagesOfBestShape() : fitter.stages() else { return nil }
             stages = new
+            // Before the scales, or they would be of a wrong count
+            stages[order] = fitter.across(stages[order])
             guard hasErrors, pass < 4, fitter.scale(&factors, by: stages[order]) else { break }
             fitter.series = series.map { its in
                 let factor = factors[its.group] ?? 1
                 return Series(group: its.group, times: its.times, values: its.values, weights: its.weights.map { $0 / (factor * factor) })
             }
         }
-        for k in stages.indices { stages[k] = fitter.across(stages[k]) }
+        for k in stages.indices.dropLast() { stages[k] = fitter.across(stages[k]) }
         var doubt: Doubt?
         for k in stages.indices.dropFirst() {
             guard let again = fitter.again(stages[k]) else { continue }

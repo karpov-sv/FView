@@ -2249,6 +2249,11 @@ final class Tests: XCTestCase {
             XCTAssertEqual(found.preferredOrder, 0)
             XCTAssertEqual(found.reduced[0], found.reduced[1], accuracy: 0.1 * found.reduced[1])
         }
+        // With errors as they are, nothing has to be scaled: not even after a start with a wrong count
+        let known = LightCurve(bands: bands.map { .init(name: $0.name, group: $0.group, times: $0.times, values: $0.values, errors: $0.times.map { _ in 0.01 }) }, timeUnit: "d", areMagnitudes: false)
+        let scaled = try XCTUnwrap(PeriodChange(known, period: 1.6581, order: 1, harmonics: 3))
+        XCTAssertEqual(scaled.period(at: scaled.middle).value, period, accuracy: 2e-5)
+        for its in scaled.scales { XCTAssertEqual(its.scale, 1, accuracy: 0.05) }
         let minima = try XCTUnwrap(PeriodChange(minimaOf: curve, period: 1.6581, order: 1))
         XCTAssertEqual(minima.period(at: minima.middle).value, period, accuracy: 2e-5)
         for its in minima.shifts where its.isUsed { XCTAssertEqual((its.time / period - (its.isSecondary ? 0.5 : 0)).remainder(dividingBy: 1), 0, accuracy: 0.03) }
