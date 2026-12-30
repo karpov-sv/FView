@@ -638,6 +638,7 @@ struct SpectrumPane: View {
                     }
                 } switches: {
                     if model.plot.isLightCurve {
+                        BrightnessPicker(viewer: viewer, model: model)
                         FoldToggle(model: period)
                         DetrendToggle(model: period)
                     }
@@ -865,6 +866,24 @@ struct PlotOrDataPicker: View {
             .pickerStyle(.segmented)
             .labelsHidden()
             .fixedSize()
+        }
+    }
+}
+
+/// Which column a light curve is of. Only there if there are more of them.
+private struct BrightnessPicker: View {
+    let viewer: ViewerModel
+    let model: SpectrumModel
+
+    var body: some View {
+        let columns = viewer.brightnessColumns
+        if !columns.isEmpty {
+            Picker("Brightness", selection: Binding { model.plot.brightness ?? "" } set: { viewer.choose(brightness: $0) }) {
+                ForEach(columns, id: \.key) { Text(verbatim: $0.name).tag($0.key) }
+            }
+            .labelsHidden()
+            .fixedSize()
+            .help("The column that the light curve is of, for all of its group. Detrended fluxes, as PDCSAP_FLUX, KSPSAP_FLUX and DET_FLUX of TESS, are without the changes of the instrument, but for stars that vary a lot they may lack a part of these variations too: SAP_FLUX is as measured")
         }
     }
 }

@@ -86,6 +86,8 @@ final class OpenFile: Identifiable {
     let graphs: [Int: FITSFile.GraphKind]
     /// Read so far, and nil for what cannot be plotted.
     @ObservationIgnored private var plots: [Int: Plot?] = [:]
+    /// The columns that light curves are of, where chosen by hand.
+    @ObservationIgnored private var brightness: [Int: String] = [:]
     /// By HDU. Stay when going from one to another.
     @ObservationIgnored private var rowSelections: [Int: RowSelection] = [:]
     @ObservationIgnored private var options: [Int: HDUOptions] = [:]
@@ -133,9 +135,25 @@ final class OpenFile: Identifiable {
     func plot(of hdu: FITSHDU) async -> Plot? {
         if let known = plots[hdu.index] { return known }
         // For images it takes the header only to tell that they are no spectra
-        let plot = (try? await reader.read { $0.plot(for: hdu) }) ?? nil
+        let column = brightness[hdu.index], plot = (try? await reader.read { $0.plot(for: hdu, brightness: column) }) ?? nil
+        // Another one may have been chosen meanwhile
+        guard column == brightness[hdu.index] else { return await self.plot(of: hdu) }
         plots[hdu.index] = .some(plot)
         return plot
+    }
+
+    func brightness(of hdu: Int) -> String? { brightness[hdu] }
+
+    /// The light curve is to be read anew then. Tells whether there is such a column, and it is another one.
+    func choose(brightness new: String, of hdu: Int) -> Bool {
+        guard brightness[hdu] != new, FITSFile.brightnessColumns(of: hdus[hdu]).contains(where: { $0.key == new }) else { return false }
+        brightness[hdu] = new
+        plots[hdu] = nil
+        // These were of the other one
+        let options = options(of: hdus[hdu])
+        (options.fittedLines, options.selectedLine) = ([], nil)
+        for zoom in [options.plotZoom, options.groupZoom?.zoom, options.period.foldedZoom] { zoom?.y = nil }
+        return true
     }
 
     func rowSelection(of hdu: FITSHDU) -> RowSelection {

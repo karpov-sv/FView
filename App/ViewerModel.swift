@@ -229,6 +229,7 @@ final class ViewerModel: Identifiable {
     func toggleInGroup(_ hdu: HDUReference, of other: HDUReference? = nil) {
         guard let other = other ?? selection else { return }
         groups.toggle(hdu, inGroupOf: other)
+        shareBrightness()
         overplot()
     }
 
@@ -239,7 +240,51 @@ final class ViewerModel: Identifiable {
 
     private func updateGroups() {
         groups.update(files.map { ($0.id, $0.hdus, $0.graphs) })
+        shareBrightness()
         overplot()
+    }
+
+    // MARK: Brightness of light curves
+
+    private func file(of hdu: HDUReference) -> OpenFile? { files.first { $0.id == hdu.file } }
+
+    /// Columns to choose from for the light curve shown: those that all of its group have, but for light curves with nothing to choose from. None if there is only one.
+    var brightnessColumns: [FITSFile.BrightnessColumn] {
+        guard let selection, let hdu = selected else { return [] }
+        var columns = FITSFile.brightnessColumns(of: hdu)
+        for other in group where other != selection {
+            let its = file(of: other).map { FITSFile.brightnessColumns(of: $0.hdus[other.index]) } ?? []
+            if its.count > 1 { columns.removeAll { column in !its.contains { $0.key == column.key } } }
+        }
+        return columns.count > 1 ? columns : []
+    }
+
+    /// For all of the group, as light curves of different quantities are not to be mixed.
+    func choose(brightness: String) {
+        guard let selection, let spectrum, spectrum.plot.isLightCurve, spectrum.plot.brightness != brightness else { return }
+        spectrum.removeAllFits()
+        let changed = (group.isEmpty ? [selection] : group).filter { file(of: $0)?.choose(brightness: brightness, of: $0.index) == true }
+        overplotZoom.y = nil
+        for hdu in changed { spectra[hdu] = nil }
+        Task {
+            await withTaskGroup(of: Void.self) { tasks in
+                for hdu in changed { if let file = file(of: hdu) { tasks.addTask { _ = await file.plot(of: file.hdus[hdu.index]) } } }
+            }
+            guard self.selection == selection, self.spectrum === spectrum, let plot = current.knownPlot(of: current.hdus[selection.index]) ?? nil else { return }
+            spectra[selection] = nil
+            show(plot, isSameGroup: true)
+        }
+    }
+
+    /// For those that came to a group later.
+    private func shareBrightness() {
+        for file in files {
+            for index in file.graphs.keys where file.graphs[index] == .time && file.brightness(of: index) == nil {
+                let hdu = file.reference(index)
+                guard let chosen = groups.group(of: hdu).lazy.compactMap({ self.file(of: $0)?.brightness(of: $0.index) }).first, file.choose(brightness: chosen, of: index) else { continue }
+                spectra[hdu] = nil
+            }
+        }
     }
 
     /// Without holding the window, which may be closed meanwhile.

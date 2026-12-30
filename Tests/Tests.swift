@@ -2024,6 +2024,35 @@ final class Tests: XCTestCase {
         XCTAssertEqual(curve.bands.map(\.times.count), [10, 10, 10])
     }
 
+    /// Fluxes of the same star as measured and detrended, with the names that QLP gives them in the older sectors of TESS and in the later ones.
+    func testBrightnessColumns() throws {
+        func file(_ detrended: String) throws -> FITSFile {
+            let names = ["TIME", "SAP_FLUX", detrended, detrended + "_ERR", "SAP_BKG", "QUALITY", detrended + "_SML"]
+            let columns = names.enumerated().map { k, name -> NewColumn in
+                let column = NewColumn(name: name, unit: k == 0 ? "d" : nil, comment: nil, kind: .real)
+                for i in 0..<50 { column.append(name == "QUALITY" ? 0.0 : Double(100 * k + i)) }
+                return column
+            }
+            return try FITSFile(tables: [NewTable(name: "LIGHTCURVE", columns: columns)], name: "x")
+        }
+        for name in ["KSPSAP_FLUX", "DET_FLUX"] {
+            let file = try file(name), hdu = try XCTUnwrap(file.hdus.last), columns = FITSFile.brightnessColumns(of: hdu)
+            XCTAssertEqual(columns.map(\.name), ["SAP_FLUX", name, name + "_SML"])
+            XCTAssertEqual(columns.map(\.key), ["sap_flux", "det_flux", "det_flux_sml"])
+            let usual = try XCTUnwrap(file.plot(for: hdu)), measured = try XCTUnwrap(file.plot(for: hdu, brightness: "sap_flux"))
+            XCTAssertEqual(usual.brightness, "det_flux")
+            XCTAssertEqual(usual.series[0].y.first, 200)
+            XCTAssertEqual(usual.series[0].error?.first, 300)
+            XCTAssertEqual(measured.brightness, "sap_flux")
+            XCTAssertEqual(measured.series[0].y.first, 100)
+            XCTAssertEqual(measured.yLabel, "SAP_FLUX")
+            // Those of the other column are not for it
+            XCTAssertNil(measured.series[0].error)
+            XCTAssertEqual(file.plot(for: hdu, brightness: "pdcsap_flux")?.brightness, "det_flux")
+            XCTAssertEqual(file.plot(for: hdu, brightness: "quality")?.brightness, "det_flux")
+        }
+    }
+
     func testPeriodChange() throws {
         // Three visits, far enough for the cycles between them to be lost with a constant period, each at a level of its own
         let middle = 60_000.0, f = 1 / 1.77, rate = -4e-6

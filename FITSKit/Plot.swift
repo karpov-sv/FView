@@ -33,6 +33,8 @@ public struct Plot: Sendable {
     public var isVacuum = false
     /// That it was observed with, by the header.
     public var telescope: String?
+    /// The column of a light curve, by the `key` of `brightnessColumns`.
+    public var brightness: String?
     /// Whether the horizontal axis is one of time, and the unit of it if known: d, h, min or s.
     public var isLightCurve = false
     public var timeUnit: String?
@@ -262,6 +264,29 @@ extension FITSFile {
         return name.hasPrefix("mag_") && column.isReal && !["err", "lim", "sig", "unc", "rms", "corr", "zp", "flag"].contains(where: name.contains)
     }
 
+    /// A column that a light curve may be of. The key is the same for the same quantity in different files.
+    public struct BrightnessColumn: Sendable, Equatable {
+        public let key, name: String
+    }
+
+    /// QLP calls its detrended flux by another name in the later sectors of TESS.
+    private static func brightnessKey(_ column: FITSColumn) -> String {
+        let name = column.normalizedName, before = "kspsap_flux"
+        return name.hasPrefix(before) ? "det_flux" + name.dropFirst(before.count) : name
+    }
+
+    private static func isBrightness(_ column: FITSColumn) -> Bool {
+        let name = column.normalizedName
+        if brightnessNames.contains(name) || isBandMagnitude(column) { return true }
+        return column.isReal && name.contains("flux") && !["err", "lim", "sig", "unc", "rms", "zp", "flag", "bkg", "background", "ivar", "var", "mask", "qual"].contains(where: name.contains)
+    }
+
+    /// Those that the light curve of an HDU may be of, in their order there. Empty if it is not a light curve.
+    public static func brightnessColumns(of hdu: FITSHDU) -> [BrightnessColumn] {
+        guard case .table(_, let columns) = hdu.content, case .lightCurve(let time, _)? = graphColumns(hdu, columns) else { return [] }
+        return columns.filter { isNumeric($0) && $0.repeatCount == 1 && $0.index != time.index && isBrightness($0) }.map { BrightnessColumn(key: brightnessKey($0), name: $0.name) }
+    }
+
     /// Enough for any real spectrum or light curve, and fast enough to read.
     private static let maxPoints = 2_000_000
     private static let maxSeries = 200
@@ -293,12 +318,13 @@ extension FITSFile {
     }
 
     /// The graph to show for an HDU, or nil when it is not a spectrum or a light curve.
-    public func plot(for hdu: FITSHDU) -> Plot? {
+    /// - Parameter brightness: The key of the column for a light curve. The usual one if it is nil, or if there is no such.
+    public func plot(for hdu: FITSHDU, brightness: String? = nil) -> Plot? {
         guard hdu.hasData else { return nil }
         let plot: Plot?
         switch hdu.content {
         case .image(let axes, _): plot = try? imagePlot(hdu, axes: axes)
-        case .table(let rows, let columns): plot = try? tablePlot(hdu, rows: rows, columns: columns)
+        case .table(let rows, let columns): plot = try? tablePlot(hdu, rows: rows, columns: columns, brightness: brightness)
         }
         guard var plot = plot else { return nil }
         plot.telescope = hdu.header.string("TELESCOP") ?? hdus.first?.header.string("TELESCOP")
@@ -520,7 +546,7 @@ extension FITSFile {
         return nil
     }
 
-    private func tablePlot(_ hdu: FITSHDU, rows: Int, columns: [FITSColumn]) throws -> Plot? {
+    private func tablePlot(_ hdu: FITSHDU, rows: Int, columns: [FITSColumn], brightness: String?) throws -> Plot? {
         let numeric = columns.filter(Self.isNumeric)
         switch Self.graphColumns(hdu, columns) {
         case nil: return nil
@@ -554,8 +580,9 @@ extension FITSFile {
                                       isVacuum: isLogarithm || x.normalizedName.contains("vac") || isVacuum(hdu))
             if series.count > 1 { plot.notes.insert("\(rows) spectra", at: 0) }
             return plot
-        case .lightCurve(let time, let flux):
+        case .lightCurve(let time, let usual):
             let scalars = numeric.filter { $0.repeatCount == 1 }
+            let flux = brightness.flatMap { key in scalars.first { $0.index != time.index && Self.isBrightness($0) && Self.brightnessKey($0) == key } } ?? usual
             let error = Self.find(["\(flux.normalizedName)_err", "\(flux.normalizedName)err", "error", "err", "\(flux.normalizedName)_error"]
                                   + (flux.isMagnitude ? ["magerr", "mag_err"] : []), in: scalars)
             let series = try tableSeries(hdu, rows: rows, x: time, y: flux, error: error)
@@ -563,6 +590,7 @@ extension FITSFile {
                             xLabel: Self.label(time.name, unit: time.unit), yLabel: Self.label(flux.name, unit: flux.unit),
                             invertedY: flux.isMagnitude)
             plot.isLightCurve = true
+            plot.brightness = Self.brightnessKey(flux)
             plot.timeUnit = Self.timeUnit(time, hdu.header)
             plot.dates = DateAxis(time, hdu.header, times: series.flatMap(\.x))
             if plot.timeUnit == "d" { plot.timeZero = Self.timeZero(time.normalizedName, series.flatMap(\.x)) }
