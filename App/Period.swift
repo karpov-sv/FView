@@ -54,13 +54,15 @@ final class PeriodModel {
     }
     /// Whether the light curves of all the surveys and filters are of the same shape.
     var sharesShape = false
+    /// Of the shapes. Nil for as many as they need.
+    var changeHarmonics: Int?
     /// The one that the light curve is folded with, if there is one.
     private(set) var change: PeriodChange?
     private(set) var isFittingChange = false
     private(set) var changeProblem: String?
     /// What it was fitted to.
     private var changed: Fit?
-    private struct Fit: Equatable { let of: Int, window: Double?, sharesShape: Bool }
+    private struct Fit: Equatable { let of: Int, window: Double?, sharesShape: Bool, harmonics: Int? }
     @ObservationIgnored private var fitting: Task<PeriodChange?, Never>?
     /// Whether the periodogram is seen under the light curve.
     var showsPlot = true
@@ -231,7 +233,7 @@ final class PeriodModel {
         if chosenView != .periodogram { hovered = nil }
     }
 
-    private func fit(of curve: LightCurve) -> Fit { Fit(of: curve.fingerprint, window: trendWindow(of: curve), sharesShape: sharesShape) }
+    private func fit(of curve: LightCurve) -> Fit { Fit(of: curve.fingerprint, window: trendWindow(of: curve), sharesShape: sharesShape, harmonics: changeHarmonics) }
 
     /// Whether the points or how they are fitted have changed since.
     func isChangeOutdated(for curve: LightCurve) -> Bool { changed.map { $0 != fit(of: curve) } ?? false }
@@ -241,14 +243,16 @@ final class PeriodModel {
         guard let period, changeOrder > 0 else { return }
         forgetChange()
         isFittingChange = true
-        let order = changeOrder, fit = fit(of: curve), harmonics = periodogram?.fittedHarmonics ?? 3
-        let worker = Task.detached(priority: .userInitiated) { PeriodChange(curve, period: period, order: order, trendWindow: fit.window, isShared: fit.sharesShape, harmonics: harmonics) }
+        let order = changeOrder, fit = fit(of: curve)
+        let worker = Task.detached(priority: .userInitiated) { PeriodChange(curve, period: period, order: order, trendWindow: fit.window, isShared: fit.sharesShape, harmonics: fit.harmonics) }
         fitting = worker
         Task {
             let new = await worker.value
             guard fitting == worker, !worker.isCancelled else { return }
             isFittingChange = false
             guard let new else { return changeProblem = "There are too few points for this, or they are over less than three periods" }
+            // As the middle of the dip was before
+            if middle != nil { startsAtMinimum = true }
             (change, changed, isFolded, showsPlot, hovered) = (new, fit, true, true, nil)
             for zoom in changeZooms.values { (zoom.x, zoom.y) = (nil, nil) }
             if view != .periods { view = .delays }
@@ -753,6 +757,16 @@ struct PeriodView<Bands: View>: View {
             }
         }
         .help("Whether the period changes with time: steadily, or as a polynomial of this order for more than that")
+        if model.changeOrder > 0 {
+            InspectorRow("Shape") {
+                Picker("Shape", selection: $model.changeHarmonics) {
+                    Text("Auto").tag(Int?.none)
+                    ForEach(PeriodChange.harmonics, id: \.self) { Text($0 == 1 ? "1 harmonic" : "\($0) harmonics").tag(Int?.some($0)) }
+                }
+                .labelsHidden().fixedSize()
+            }
+            .help("How detailed the shape of the light curve is: as much as the points ask for, or this many harmonics. A few are enough for a star that pulsates, but short eclipses need a dozen or more")
+        }
         if model.changeOrder > 0, Set(curve.bands.map(\.group)).count > 1 {
             InspectorRow { Toggle("Same shape for all", isOn: $model.sharesShape) } title: { Text("") }
                 .help("Fit the light curves of all the surveys and filters with the same shape, and not only those of the same survey in the same filter. This links their phases, but is only right if they do look the same")
@@ -768,6 +782,7 @@ struct PeriodView<Bands: View>: View {
                     InspectorValue(title: "Rate, s/yr", value: Self.text(.init(value: rate.value * yearly, error: rate.error * yearly), digits: 3)).help("The same, in seconds per year")
                 }
                 InspectorValue(title: "From, to", value: PeriodModel.text(change.period(at: change.start).value) + ", " + PeriodModel.text(change.period(at: change.end).value)).help("The period at the first point and at the last one")
+                InspectorValue(title: "Harmonics", value: "\(change.harmonics)").help("How many of them the shape of the light curve was fitted with")
                 InspectorValue(title: "χ² ratio", value: String(format: "%.3g", change.reduced[0] / change.reduced[change.order])).help("How many times worse the best constant period fits")
             }
             .inspectorValues()

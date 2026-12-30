@@ -24,6 +24,8 @@ public struct PeriodChange: Sendable, Equatable {
     }
 
     public static let maxOrder = 6
+    /// The numbers of harmonics to choose from: a star that pulsates needs a few, and short eclipses a dozen or more, or the phase would be found wrong.
+    public static let harmonics = [1, 2, 3, 4, 6, 8, 12, 16, 20]
 
     /// Of the frequency as a polynomial: 1 is for a steady change.
     public let order: Int
@@ -43,6 +45,8 @@ public struct PeriodChange: Sendable, Equatable {
     public let shifts: [Shift]
     /// Of those that are certain by themselves.
     public let locals: [Local]
+    /// How many the shapes have.
+    public var harmonics: Int { shape.count / 2 }
     /// Of the group with the most points: the cosine and the sine of each harmonic of the phase.
     private let shape: [Double]
 
@@ -106,21 +110,22 @@ public struct PeriodChange: Sendable, Equatable {
     /// - Parameters:
     ///   - period: To start from, to about a twentieth of it.
     ///   - trendWindow: Of the trends to be fitted together with it, if there are any.
+    ///   - harmonics: Of the shapes. Nil for as many as the light curve needs.
     ///   - isShared: Whether all the bands have the same shape, and not only those of the same group.
-    public init?(_ curve: LightCurve, period: Double, order: Int, trendWindow: Double? = nil, isShared: Bool = false, harmonics: Int = 3) {
+    public init?(_ curve: LightCurve, period: Double, order: Int, trendWindow: Double? = nil, isShared: Bool = false, harmonics: Int? = nil) {
         let (bands, hasErrors) = curve.prepared(), times = bands.flatMap(\.times)
-        guard period > 0, period.isFinite, (0...Self.maxOrder).contains(order), let start = times.min(), let end = times.max(), end - start > 3 * period else { return nil }
+        guard period > 0, period.isFinite, harmonics ?? 1 > 0, (0...Self.maxOrder).contains(order), let start = times.min(), let end = times.max(), end - start > 3 * period else { return nil }
         let middle = (start + end) / 2, day = LightCurve.day(curve.timeUnit)
         let series = bands.map { band -> Series in
             let sorted = band.times.indices.sorted { band.times[$0] < band.times[$1] }
             return Series(group: isShared ? "" : band.group, times: sorted.map { band.times[$0] - middle }, values: sorted.map { band.values[$0] }, weights: sorted.map { band.weights[$0] })
         }
-        var fitter = Fitter(series: series, clock: Clock(half: (end - start) / 2, count: order + 1), harmonics: harmonics, trend: trendWindow.map { ($0, day) }, hasErrors: hasErrors, frequency: 1 / period,
+        var fitter = Fitter(series: series, clock: Clock(half: (end - start) / 2, count: order + 1), harmonics: harmonics ?? 3, trend: trendWindow.map { ($0, day) }, hasErrors: hasErrors, frequency: 1 / period,
                             window: Self.usualWindow(span: end - start, period: period, day: day))
         // A few points with errors much too small would outweigh thousands of others, so those of each group are scaled to its scatter
         var factors: [String: Double] = [:], stages: [Fitted] = []
         for pass in 0...4 {
-            guard let new = fitter.stages() else { return nil }
+            guard let new = harmonics == nil ? fitter.stagesOfBestShape() : fitter.stages() else { return nil }
             stages = new
             guard hasErrors, pass < 4, fitter.scale(&factors, by: stages[order]) else { break }
             fitter.series = series.map { its in
@@ -315,7 +320,7 @@ private struct Fitter {
 
     var series: [PeriodChange.Series]
     let clock: PeriodChange.Clock
-    let harmonics: Int
+    var harmonics: Int
     let trend: (window: Double, day: Double?)?
     let hasErrors: Bool
     /// To start from.
@@ -469,6 +474,33 @@ private struct Fitter {
             stages.append(best)
         }
         return Task.isCancelled ? nil : stages
+    }
+
+    /// The same with as many harmonics as are needed at the period to start from, and once more if there are others at the phase found: a period that changes smears any shape.
+    mutating func stagesOfBestShape() -> [Fitted]? {
+        guard let first = bestHarmonics([frequency]) else { return nil }
+        harmonics = first
+        guard let stages = stages(), let next = bestHarmonics(stages.last!.coefficients) else { return nil }
+        guard next != first else { return stages }
+        harmonics = next
+        return self.stages()
+    }
+
+    /// By the Bayesian information criterion, in units of the scatter about the most detailed shape. Nil if there are too few points for any.
+    private func bestHarmonics(_ coefficients: [Double]) -> Int? {
+        let clock = PeriodChange.Clock(half: clock.half, count: coefficients.count), count = series.reduce(0) { $0 + $1.times.count }
+        let found = inParallel(PeriodChange.harmonics.count) { k -> (harmonics: Int, chi2: Double, parameters: Int)? in
+            var its = self
+            its.harmonics = PeriodChange.harmonics[k]
+            let (enough, others) = its.groups(series), members = (enough + others).flatMap(\.members)
+            let parameters = coefficients.count + members.reduce(0) { $0 + $1.columns } + 2 * its.harmonics * enough.count
+            guard !enough.isEmpty, count - parameters > 1 else { return nil }
+            let chi2 = enough.reduce(members.reduce(0) { $0 + $1.whole }) { $0 - its.shape($1.members) { clock.phase($0, coefficients) }.explained }
+            return (its.harmonics, chi2, parameters)
+        }.compactMap { $0 }
+        guard let last = found.last, !Task.isCancelled else { return nil }
+        let scale = max(last.chi2 / Double(count - last.parameters), .leastNormalMagnitude), points = log(Double(count))
+        return found.min { $0.chi2 / scale + Double($0.parameters) * points < $1.chi2 / scale + Double($1.parameters) * points }!.harmonics
     }
 
     // MARK: Stretches

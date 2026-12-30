@@ -2049,6 +2049,8 @@ final class Tests: XCTestCase {
             // The same cycle as in the middle
             XCTAssertEqual(steady.phase(t) - steady.phase(60110), cycles(t) - cycles(60110), accuracy: 0.03)
         }
+        // As many harmonics as there are
+        XCTAssertEqual(steady.harmonics, 2)
         // Where the stretches are, later than with a constant period on both sides of the middle or earlier, and their periods
         XCTAssertEqual(steady.shifts.count, 3)
         XCTAssertEqual(steady.locals.count, 3)
@@ -2088,6 +2090,27 @@ final class Tests: XCTestCase {
         let named = try XCTUnwrap(LightCurve([("tess_lc_39", plot(nil)), ("tess_lc_66", plot(nil)), ("atlas", plot(nil)), ("x1", plot("TESS")), ("y2", plot("TESS"))])).bands.map(\.group)
         XCTAssertEqual([named[0], named[3]], [named[1], named[4]])
         XCTAssertEqual(Set(named).count, 2)
+    }
+
+    func testPeriodChangeOfEclipses() throws {
+        // Two eclipses, a tenth of a cycle wide
+        let middle = 60_000.0, f = 1 / 1.77, rate = -1e-6, bend: Double = -0.5 * rate * f * f
+        func cycles(_ t: Double) -> Double { (f + bend * (t - middle)) * (t - middle) }
+        func dip(_ phase: Double, _ at: Double, _ depth: Double) -> Double { depth * exp(-0.5 * pow((phase - at).remainder(dividingBy: 1) / 0.02, 2)) }
+        let bands = [59500.0, 60100, 60474].enumerated().map { n, from -> LightCurve.Band in
+            let t = (0..<120).map { (i: Int) -> Double in from + Double(i) * 0.23 + 0.03 * sin(Double(i * i)) }
+            let y = t.enumerated().map { i, t -> Double in 1 - dip(cycles(t), 0.2, 0.3) - dip(cycles(t), 0.7, 0.1) + 0.004 * sin(Double(i * i * 7) + from) }
+            return .init(name: "\(n)", group: "s", times: t, values: y, errors: t.map { _ in 0.003 })
+        }
+        let curve = LightCurve(bands: bands, timeUnit: "d", areMagnitudes: false)
+        let found = try XCTUnwrap(PeriodChange(curve, period: 1.7702, order: 1)), few = try XCTUnwrap(PeriodChange(curve, period: 1.7702, order: 1, harmonics: 3))
+        XCTAssertGreaterThanOrEqual(found.harmonics, 8)
+        XCTAssertEqual(few.harmonics, 3)
+        XCTAssertEqual(found.rate.value, rate, accuracy: 5 * found.rate.error)
+        XCTAssertLessThan(found.rate.error, 0.5 * few.rate.error)
+        // In the middle of the deeper one
+        XCTAssertEqual((cycles(found.extremum(isHighest: false)) - 0.2).remainder(dividingBy: 1), 0, accuracy: 0.005)
+        XCTAssertNil(PeriodChange(curve, period: 1.7702, order: 1, harmonics: 0))
     }
 
     func testExtremum() throws {
