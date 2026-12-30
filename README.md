@@ -14,6 +14,12 @@ Download `FView-….zip` from [Releases](https://github.com/karpov-sv/FView/rele
 
 The app is not notarised by Apple, so macOS does not open it the first time. Try to open it, close the message, then go to **System Settings → Privacy & Security**, scroll down to **Security**, click **Open Anyway** and confirm. This has to be done once for each version downloaded.
 
+Or, in Terminal, remove the mark that it was downloaded. macOS does not check the app then, so do this only with one from the page above:
+
+```sh
+xattr -d com.apple.quarantine /Applications/FView.app
+```
+
 ### Building
 
 It takes Xcode, and no Apple developer account:
