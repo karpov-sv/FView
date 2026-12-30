@@ -572,6 +572,8 @@ struct PeriodPane: View {
         }
     }
 
+    private var isOutdated: Bool { model.view == .periodogram ? model.isOutdated(for: curve) : model.isChangeOutdated(for: curve) }
+
     private var periodogram: some View {
         PlotPane(data: model.data(unit: curve.timeUnit), zoom: model.zoom, showsGrid: viewer.showsPlotGrid, tool: viewer.plotTool == .pan ? .pan : .zoom,
                  onClick: { model.choose(at: $0) }, onHover: { model.hovered = $0 })
@@ -586,6 +588,10 @@ struct PeriodPane: View {
                     .help("The periodogram; O−C, how much later each segment of the light curve is than with a constant period, that in the middle; or the period of each segment by itself. The line is the change fitted, with its error")
             } else {
                 Text("Periodogram")
+            }
+            if isOutdated {
+                Label("Out of date", systemImage: "exclamationmark.triangle").foregroundStyle(.orange).fixedSize()
+                    .help("This is of other points than those plotted now, or with other options. Press \(model.view == .periodogram ? "Find" : "Fit") in the inspector to update it")
             }
             PeriodReadout(model: model, curve: curve, dates: shownDates)
             Spacer(minLength: 0)
