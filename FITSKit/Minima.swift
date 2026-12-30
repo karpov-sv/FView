@@ -101,7 +101,13 @@ struct EclipseMinima {
         let away = profile.indices.filter { abs(((Double($0) + 0.5) / Double(bins) - primary.phase).remainder(dividingBy: 1)) > min(2 * primary.halfWidth, 0.35) }
         guard let deepest = away.min(by: { profile[$0] < profile[$1] }) else { return (primary, nil) }
         let outside = away.map { profile[$0] }, median = Periodogram.median(outside), scatter = 1.4826 * Periodogram.median(outside.map { abs($0 - median) }), depth = usual - profile[deepest]
-        return (primary, depth > 0.03 * primary.depth && depth > 5 * scatter ? eclipse(deepest) : nil)
+        if depth > 0.03 * primary.depth, depth > 5 * scatter { return (primary, eclipse(deepest)) }
+        // Unlike in lcserver, a star that changes all the time may have one too, though it does not stand out of the scatter that these changes are: the light has to rise on both sides of it, much more than the noise of the profile
+        let first = profile.indices.min { profile[$0] < profile[$1] }!, apart = (deepest - first + bins) % bins
+        func highest(_ steps: Range<Int>) -> Double { steps.map { profile[(first + $0) % bins] }.max() ?? -.infinity }
+        let rise = min(highest(0..<apart), highest(apart..<bins)) - profile[deepest], height = profile.max()! - profile[first]
+        let bends = medians.indices.map { i -> Double in abs(medians[(i + bins - 1) % bins] - 2 * medians[i] + medians[(i + 1) % bins]) }, noise = 1.4826 * Periodogram.median(bends) / 6.0.squareRoot()
+        return (primary, depth > 0.03 * primary.depth && rise > 0.2 * height && rise > 5 * noise ? eclipse(deepest) : nil)
     }
 
     /// Even powers of the time from the minimum, which is moved for them to fit best. Nil if the points do not tell it.

@@ -899,7 +899,7 @@ struct PeriodView<Bands: View>: View {
                 if let minima = change.minima {
                     InspectorValue(title: "Minima", value: "\(minima.primary) + \(minima.secondary)" + (minima.leftOut > 0 ? ", \(minima.leftOut) clipped" : "")).help("Primary and secondary minima timed. Those too far from the others are clipped, and are open circles in the plot")
                     if let phase = minima.secondaryPhase {
-                        InspectorValue(title: "Min II phase", value: String(format: "%.5f ± %.1g", phase.value, phase.error)).help("The phase of the secondary minimum. It is a half for a circular orbit, and differs from it by about 2/π · e cos ω for an eccentric one")
+                        InspectorValue(title: "Min II phase", value: String(format: "%.5f ± %.1g", phase.value, phase.error)).help("The phase of the secondary minimum. For eclipses, it is a half if the orbit is circular, and differs from it by about 2/π · e cos ω if it is eccentric")
                     }
                 } else {
                     InspectorValue(title: "Harmonics", value: "\(change.harmonics)").help("How many of them the shape of the light curve was fitted with")

@@ -2108,6 +2108,23 @@ final class Tests: XCTestCase {
         XCTAssertEqual(Set(named).count, 2)
     }
 
+    /// Stars that change all the time, with nothing flat between the minima.
+    func testMinimaOfWaves() throws {
+        func found(_ light: (Double) -> Double) throws -> EclipseMinima {
+            let t = (0..<1200).map { Double($0) * 0.0101 }
+            let y = t.enumerated().map { i, t -> Double in light(2 * .pi * t) + 0.01 * sin(Double(i * i * 7)) }
+            return try XCTUnwrap(EclipseMinima([.init(times: t, values: y, weights: t.map { _ in 1e4 })], areMagnitudes: false, hasErrors: true, phase: { $0 }, time: { $0 }))
+        }
+        let two = try found { (x: Double) -> Double in -0.1 * cos(2 * x) - 0.03 * cos(x) }
+        XCTAssertEqual(two.primary.phase.remainder(dividingBy: 1), 0, accuracy: 0.05)
+        XCTAssertEqual(try XCTUnwrap(two.secondary).phase, 0.5, accuracy: 0.05)
+        XCTAssertGreaterThan(two.minima.filter(\.isSecondary).count, 9)
+        for its in two.minima where its.isSecondary { XCTAssertEqual(its.time - its.time.rounded(.down), 0.5, accuracy: 0.03) }
+        // The slope of a single one, or a slight bend of it, is not another
+        XCTAssertNil(try found { (x: Double) -> Double in -0.1 * cos(x) }.secondary)
+        XCTAssertNil(try found { (x: Double) -> Double in -0.1 * cos(x) - 0.03 * cos(2 * x) }.secondary)
+    }
+
     func testPeriodChangeOfEclipses() throws {
         // Two eclipses, a tenth of a cycle wide
         let middle = 60_000.0, f = 1 / 1.77, rate = -1e-6, bend: Double = -0.5 * rate * f * f
