@@ -100,6 +100,7 @@
 		85BE01B3668F3335683C08A8 /* getcol.c in Sources */ = {isa = PBXBuildFile; fileRef = 314A94B43E07D50DF804B90E /* getcol.c */; };
 		876A48A89D4BE8D43D95F3FD /* wcssub.c in Sources */ = {isa = PBXBuildFile; fileRef = 8BEA8A5C5CDF29BEB9A82E51 /* wcssub.c */; };
 		87BE6513BCEB05258FAC2B55 /* util.c in Sources */ = {isa = PBXBuildFile; fileRef = EE49465DC82BC3AE15433506 /* util.c */; };
+		88735A867A1D5B44C172AF40 /* Minima.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A00CC01B67D5E2A9B2E9B24 /* Minima.swift */; };
 		89AEBF6A0523FFE38E5B9AF9 /* Catalogue.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE65DE07CB3278DA4D07B758 /* Catalogue.swift */; };
 		8A4EAEF8751130652853B3C8 /* putcoli.c in Sources */ = {isa = PBXBuildFile; fileRef = 7B6749031389ED53538FB03C /* putcoli.c */; };
 		8EF78BFA95EB54C6EBA439D9 /* PlotView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B9024BDB03D2981715D18C3 /* PlotView.swift */; };
@@ -286,6 +287,7 @@
 		44E9A0277BAAADC403F357B6 /* scalnull.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = scalnull.c; sourceTree = "<group>"; };
 		455C728B8FF309AA68493BE9 /* libFITSKit.a */ = {isa = PBXFileReference; explicitFileType = archive.ar; includeInIndex = 0; path = libFITSKit.a; sourceTree = BUILT_PRODUCTS_DIR; };
 		489A8537A637E3C9E23B210B /* FittedLines.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FittedLines.swift; sourceTree = "<group>"; };
+		4A00CC01B67D5E2A9B2E9B24 /* Minima.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Minima.swift; sourceTree = "<group>"; };
 		4D82DF6B688BD0AD2D8F21ED /* getcoluj.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = getcoluj.c; sourceTree = "<group>"; };
 		4DB1590ED3CE4CD2B8EB1DCD /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
 		4E152911F9174515263D9989 /* Periodogram.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Periodogram.swift; sourceTree = "<group>"; };
@@ -498,6 +500,7 @@
 				20B9347052391B004A54A9C8 /* LineSearch.swift */,
 				28C25BFAEBFD7533AFF96F93 /* LineSets.swift */,
 				F0A6A3280AEA62067B99F8AE /* Lists.swift */,
+				4A00CC01B67D5E2A9B2E9B24 /* Minima.swift */,
 				30BB855522C548E86336CADD /* Names.swift */,
 				1C445C85A85CCEA3393CD44F /* NewTable.swift */,
 				9819E7E68DEDCCB6A0647E38 /* Orientation.swift */,
@@ -1117,6 +1120,7 @@
 				72C900B945F73318D1973587 /* LineSearch.swift in Sources */,
 				12E7F0DA23824C80E8948B8A /* LineSets.swift in Sources */,
 				7436B4CB5A58AB338D0FD4C1 /* Lists.swift in Sources */,
+				88735A867A1D5B44C172AF40 /* Minima.swift in Sources */,
 				AC3CBE304E45B02EC4A1687A /* Names.swift in Sources */,
 				AA7AA3F4BA4565AD505AF9F3 /* NewTable.swift in Sources */,
 				1413550CF97BB419A19AABBC /* Orientation.swift in Sources */,

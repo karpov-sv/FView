@@ -56,13 +56,15 @@ final class PeriodModel {
     var sharesShape = false
     /// Of the shapes. Nil for as many as they need.
     var changeHarmonics: Int?
+    /// Whether eclipses are timed one by one, and not the whole light curve fitted.
+    var timesMinima = false
     /// The one that the light curve is folded with, if there is one.
     private(set) var change: PeriodChange?
     private(set) var isFittingChange = false
     private(set) var changeProblem: String?
     /// What it was fitted to.
     private var changed: Fit?
-    private struct Fit: Equatable { let of: Int, window: Double?, sharesShape: Bool, harmonics: Int? }
+    private struct Fit: Equatable { let of: Int, window: Double?, sharesShape: Bool, harmonics: Int?, timesMinima: Bool }
     @ObservationIgnored private var fitting: Task<PeriodChange?, Never>?
     /// Whether the periodogram is seen under the light curve.
     var showsPlot = true
@@ -233,7 +235,7 @@ final class PeriodModel {
         if chosenView != .periodogram { hovered = nil }
     }
 
-    private func fit(of curve: LightCurve) -> Fit { Fit(of: curve.fingerprint, window: trendWindow(of: curve), sharesShape: sharesShape, harmonics: changeHarmonics) }
+    private func fit(of curve: LightCurve) -> Fit { Fit(of: curve.fingerprint, window: trendWindow(of: curve), sharesShape: !timesMinima && sharesShape, harmonics: timesMinima ? nil : changeHarmonics, timesMinima: timesMinima) }
 
     /// Whether the points or how they are fitted have changed since.
     func isChangeOutdated(for curve: LightCurve) -> Bool { changed.map { $0 != fit(of: curve) } ?? false }
@@ -244,13 +246,13 @@ final class PeriodModel {
         forgetChange()
         isFittingChange = true
         let order = changeOrder, fit = fit(of: curve)
-        let worker = Task.detached(priority: .userInitiated) { PeriodChange(curve, period: period, order: order, trendWindow: fit.window, isShared: fit.sharesShape, harmonics: fit.harmonics) }
+        let worker = Task.detached(priority: .userInitiated) { fit.timesMinima ? PeriodChange(minimaOf: curve, period: period, order: order, trendWindow: fit.window) : PeriodChange(curve, period: period, order: order, trendWindow: fit.window, isShared: fit.sharesShape, harmonics: fit.harmonics) }
         fitting = worker
         Task {
             let new = await worker.value
             guard fitting == worker, !worker.isCancelled else { return }
             isFittingChange = false
-            guard let new else { return changeProblem = "There are too few points for this, or they are over less than three periods" }
+            guard let new else { return changeProblem = fit.timesMinima ? "There are too few eclipses to time. Each has to have points on both of its sides and at the bottom" : "There are too few points for this, or they are over less than three periods" }
             // As the middle of the dip was before
             if middle != nil { startsAtMinimum = true }
             (change, changed, isFolded, showsPlot, hovered) = (new, fit, true, true, nil)
@@ -361,24 +363,42 @@ final class PeriodModel {
         guard let change else { return data }
         let epoch = epoch ?? usualEpoch(of: curve), times = (0...500).map { change.start + (change.end - change.start) * Double($0) / 500 }
         let measured = measured(change, epoch), fitted = times.map { isDelay ? change.delay(at: $0, epoch: epoch) : change.period(at: $0) }
-        data.series = [.init(x: measured.map(\.time), y: measured.map(\.value.value), style: .points, error: measured.map(\.value.error), pointSize: 5),
-                       .init(x: times, y: fitted.map(\.value), error: fitted.map(\.error), colour: .systemOrange, isBehind: true, isReadable: false)]
+        data.series = measured.map { .init(x: $0.points.map(\.time), y: $0.points.map(\.value.value), style: .points, error: $0.points.map(\.value.error), symbol: $0.isUsed ? .disc : .circle, pointSize: change.minima == nil || !isDelay ? 5 : 4, colour: $0.colour) }
+            + [.init(x: times, y: fitted.map(\.value), error: fitted.map(\.error), colour: .systemOrange, isBehind: true, isReadable: false)]
         data.xRange = change.start...change.end
         if isDelay, let doubt = change.doubt { data.markers = [.init(x: doubt.from, end: doubt.to, label: "cycles?", isDimmed: true)] }
         return data
     }
 
-    private func measured(_ change: PeriodChange, _ epoch: Double) -> [(time: Double, first: Double, last: Double, value: LineFit.Value)] {
-        view == .delays ? change.shifts.map { ($0.time, $0.first, $0.last, change.delay(of: $0, epoch: epoch)) } : change.locals.map { ($0.time, $0.first, $0.last, $0.period) }
+    private typealias Measured = (time: Double, first: Double, last: Double, value: LineFit.Value)
+    static let minimumColours: [(name: String, colour: NSColor)] = [("Primary", .systemBlue), ("Secondary", .systemGreen)]
+
+    /// What is plotted as series of their own: primary and secondary minima, and those left out of the fit.
+    private func measured(_ change: PeriodChange, _ epoch: Double) -> [(name: String, colour: NSColor, isUsed: Bool, points: [Measured])] {
+        guard view == .delays else { return [("", .systemBlue, true, change.locals.map { ($0.time, $0.first, $0.last, $0.period) })] }
+        guard change.minima != nil else { return [("", .systemBlue, true, change.shifts.map { ($0.time, $0.first, $0.last, change.delay(of: $0, epoch: epoch)) })] }
+        var result: [(name: String, colour: NSColor, isUsed: Bool, points: [Measured])] = []
+        for isUsed in [true, false] {
+            for (k, kind) in Self.minimumColours.enumerated() {
+                let its = change.shifts.filter { $0.isUsed == isUsed && $0.isSecondary == (k == 1) }
+                if !its.isEmpty { result.append((kind.name, kind.colour, isUsed, its.map { ($0.time, $0.first, $0.last, change.delay(of: $0, epoch: epoch)) })) }
+            }
+        }
+        return result
     }
 
     /// Of a stretch.
     func changeReadout(of curve: LightCurve, dates: DateAxis?) -> String {
-        guard let hovered, hovered.series == 0, let change else { return "" }
+        guard let hovered, let change else { return "" }
         let all = measured(change, epoch ?? usualEpoch(of: curve))
-        guard all.indices.contains(hovered.index) else { return "" }
-        let its = all[hovered.index], unit = curve.timeUnit.map { " " + $0 } ?? ""
+        guard all.indices.contains(hovered.series), all[hovered.series].points.indices.contains(hovered.index) else { return "" }
+        let series = all[hovered.series], its = series.points[hovered.index], unit = curve.timeUnit.map { " " + $0 } ?? ""
         func text(_ time: Double) -> String { dates.map { String($0.text(time).prefix(10)) } ?? String(format: "%.8g", time) }
+        if !series.name.isEmpty {
+            // The time is what these are for
+            let time = String(format: "%.6f ± %.6f", its.time, its.value.error) + (dates.map { "   " + $0.text(its.time) } ?? "")
+            return series.name + (series.isUsed ? "   " : ", left out   ") + time + String(format: "   O−C %.4g", its.value.value) + unit
+        }
         return text(its.first) + " – " + text(its.last) + String(format: view == .delays ? "   O−C %.4g ± %.2g" : "   %.7g ± %.2g", its.value.value, its.value.error) + unit
     }
 
@@ -526,6 +546,15 @@ struct PeriodPane: View {
             }
             PeriodReadout(model: model, curve: curve, dates: shownDates)
             Spacer(minLength: 0)
+            if model.view == .delays, model.change?.minima != nil {
+                ForEach(PeriodModel.minimumColours, id: \.name) { kind in
+                    HStack(spacing: 3) {
+                        Circle().fill(Color(nsColor: kind.colour)).frame(width: 7, height: 7)
+                        Text(kind.name).font(.callout)
+                    }
+                    .fixedSize()
+                }
+            }
             if model.view == .periodogram, model.periodogram != nil {
                 Toggle("Aliases", isOn: $model.showsAliases)
                     .help("Mark the aliases of the period chosen, or of the strongest of its harmonics, a cycle or two per day from it, and of the year too where such are stronger, as for a sidereal day, and the periods of the day and the year, where the points repeat with them")
@@ -729,7 +758,7 @@ struct PeriodView<Bands: View>: View {
         InspectorRow("Epoch") {
             field("Epoch", $model.epoch, usual: model.usualEpoch(of: curve), digits: 12)
             // The middle of a dip is known better
-            if model.middle == nil || model.change != nil {
+            if model.change.map({ $0.minima == nil }) ?? (model.middle == nil) {
                 Picker("Epoch of the", selection: $model.startsAtMinimum) {
                     Text("Max").tag(false)
                     Text("Min").tag(true)
@@ -758,6 +787,16 @@ struct PeriodView<Bands: View>: View {
         }
         .help("Whether the period changes with time: steadily, or as a polynomial of this order for more than that")
         if model.changeOrder > 0 {
+            InspectorRow("Fit to") {
+                Picker("Fit to", selection: $model.timesMinima) {
+                    Text("Light curve").tag(false)
+                    Text("Minima").tag(true)
+                }
+                .pickerStyle(.segmented).labelsHidden().fixedSize()
+            }
+            .help("The whole light curve, with a shape that repeats; or the times of the eclipses, each found by itself from its two sides, whatever its shape. These need points along each eclipse, as from TESS")
+        }
+        if model.changeOrder > 0, !model.timesMinima {
             InspectorRow("Shape") {
                 Picker("Shape", selection: $model.changeHarmonics) {
                     Text("Auto").tag(Int?.none)
@@ -767,7 +806,7 @@ struct PeriodView<Bands: View>: View {
             }
             .help("How detailed the shape of the light curve is: as much as the points ask for, or this many harmonics. A few are enough for a star that pulsates, but short eclipses need a dozen or more")
         }
-        if model.changeOrder > 0, Set(curve.bands.map(\.group)).count > 1 {
+        if model.changeOrder > 0, !model.timesMinima, Set(curve.bands.map(\.group)).count > 1 {
             InspectorRow { Toggle("Same shape for all", isOn: $model.sharesShape) } title: { Text("") }
                 .help("Fit the light curves of all the surveys and filters with the same shape, and not only those of the same survey in the same filter. This links their phases, but is only right if they do look the same")
         }
@@ -782,7 +821,14 @@ struct PeriodView<Bands: View>: View {
                     InspectorValue(title: "Rate, s/yr", value: Self.text(.init(value: rate.value * yearly, error: rate.error * yearly), digits: 3)).help("The same, in seconds per year")
                 }
                 InspectorValue(title: "From, to", value: PeriodModel.text(change.period(at: change.start).value) + ", " + PeriodModel.text(change.period(at: change.end).value)).help("The period at the first point and at the last one")
-                InspectorValue(title: "Harmonics", value: "\(change.harmonics)").help("How many of them the shape of the light curve was fitted with")
+                if let minima = change.minima {
+                    InspectorValue(title: "Minima", value: "\(minima.primary) + \(minima.secondary)" + (minima.leftOut > 0 ? ", \(minima.leftOut) left out" : "")).help("Primary and secondary minima timed. Those too far from the others are left out of the fit, and are open circles in the plot")
+                    if let phase = minima.secondaryPhase {
+                        InspectorValue(title: "Secondary at", value: String(format: "%.5f ± %.1g", phase.value, phase.error)).help("The phase of the secondary minimum. It is a half for a circular orbit, and differs from it by about 2/π · e cos ω for an eccentric one")
+                    }
+                } else {
+                    InspectorValue(title: "Harmonics", value: "\(change.harmonics)").help("How many of them the shape of the light curve was fitted with")
+                }
                 InspectorValue(title: "χ² ratio", value: String(format: "%.3g", change.reduced[0] / change.reduced[change.order])).help("How many times worse the best constant period fits")
             }
             .inspectorValues()
@@ -790,7 +836,7 @@ struct PeriodView<Bands: View>: View {
             if let doubt = change.doubt {
                 warning(String(format: "The number of cycles between %.6g and %.6g is not certain: %.0f, or ", doubt.from, doubt.to, doubt.cycles) + doubt.others.map { abs($0) == 1 ? ($0 > 0 ? "one more" : "one less") : "\(abs($0)) " + ($0 > 0 ? "more" : "less") }.joined(separator: " or "))
             }
-            let missed = change.shifts.filter { abs($0.shift) > 0.25 }.count
+            let missed = change.shifts.filter { $0.isUsed && abs($0.shift) > 0.25 }.count
             if missed > 0 {
                 warning("\(missed) of the \(change.shifts.count) stretches \(missed == 1 ? "is" : "are") more than a quarter of a cycle away from the fit, so the number of cycles there is not certain")
             } else if change.scatter > 4 {

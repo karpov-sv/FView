@@ -2043,6 +2043,8 @@ final class Tests: XCTestCase {
         XCTAssertEqual(steady.rate.value, rate, accuracy: 5 * steady.rate.error)
         XCTAssertLessThan(steady.rate.error, 1e-7)
         XCTAssertEqual(steady.preferredOrder, 1)
+        // There is only one number of cycles between the visits that fits
+        XCTAssertNil(steady.doubt)
         XCTAssertGreaterThan(steady.reduced[0], 5 * steady.reduced[1])
         for t in [59000.0, 60100, 60990] {
             XCTAssertEqual(1 / steady.period(at: t).value, f + 2 * bend * (t - middle), accuracy: 1e-5)
@@ -2111,6 +2113,39 @@ final class Tests: XCTestCase {
         // In the middle of the deeper one
         XCTAssertEqual((cycles(found.extremum(isHighest: false)) - 0.2).remainder(dividingBy: 1), 0, accuracy: 0.005)
         XCTAssertNil(PeriodChange(curve, period: 1.7702, order: 1, harmonics: 0))
+    }
+
+    func testMinima() throws {
+        // An eccentric orbit, and a period that changes so fast that a constant one is soon away by more than an eclipse
+        let middle = 60_000.0, f = 1 / 1.77, rate = -4e-6, bend: Double = -0.5 * rate * f * f
+        func cycles(_ t: Double) -> Double { (f + bend * (t - middle)) * (t - middle) }
+        func dip(_ phase: Double, _ at: Double, _ depth: Double) -> Double { depth * exp(-0.5 * pow((phase - at).remainder(dividingBy: 1) / 0.02, 2)) }
+        func light(_ t: Double) -> Double { 1 - dip(cycles(t), 0.8, 0.3) - dip(cycles(t), 0.31, 0.15) }
+        let bands = [59500.0, 60100, 60485].enumerated().map { n, from -> LightCurve.Band in
+            // Close to each other in the eclipses only
+            let t = (0..<640).map { (i: Int) -> Double in from + Double(i) * 0.015 }.enumerated().filter { $0 % 12 == 0 || light($1) < 0.99 }.map(\.element)
+            var y = t.enumerated().map { i, t -> Double in light(t) + 0.002 * sin(Double(i * i * 7) + from) }
+            // Something wrong in one of them
+            if n == 1 { for i in t.indices where abs(t[i] - from - 4.5) < 0.9 { y[i] = light(t[i] + 0.01) } }
+            return .init(name: "\(n)", group: "s", times: t, values: y.map { -2.5 * log10($0) }, errors: t.map { _ in 0.002 })
+        }
+        let curve = LightCurve(bands: bands, timeUnit: "d", areMagnitudes: true), found = try XCTUnwrap(PeriodChange(minimaOf: curve, period: 1.7702, order: 1)), minima = try XCTUnwrap(found.minima)
+        XCTAssertGreaterThan(minima.primary, 12)
+        XCTAssertGreaterThan(minima.secondary, 12)
+        XCTAssertEqual(minima.leftOut, 2)
+        XCTAssertEqual(found.rate.value, rate, accuracy: 5 * found.rate.error)
+        XCTAssertLessThan(found.rate.error, 1e-7)
+        let late = try XCTUnwrap(minima.secondaryPhase)
+        XCTAssertEqual(late.value, 0.51, accuracy: 5 * late.error)
+        // Each at its own time
+        for its in found.shifts where its.isUsed { XCTAssertEqual((cycles(its.time) - (its.isSecondary ? 0.31 : 0.8)).remainder(dividingBy: 1), 0, accuracy: 0.002) }
+        XCTAssertEqual((cycles(found.extremum(isHighest: true)) - 0.8).remainder(dividingBy: 1), 0, accuracy: 1e-3)
+        XCTAssertEqual(found.locals.count, 3)
+        for its in found.locals { XCTAssertEqual(its.period.value, found.period(at: its.time).value, accuracy: 5 * its.period.error) }
+        // A few points in each tell nothing
+        let few = (0..<72).map { 59500 + Double($0) * 0.21 }
+        let sparse = LightCurve(bands: [.init(name: "", times: few, values: few.map(light), errors: nil)], timeUnit: "d", areMagnitudes: false)
+        XCTAssertNil(PeriodChange(minimaOf: sparse, period: 1.7702, order: 1))
     }
 
     func testExtremum() throws {
