@@ -44,9 +44,13 @@ public struct PeriodChange: Sendable, Equatable {
     public let scales: [(group: String, scale: Double)]
     public let doubt: Doubt?
     /// How much later the stretches are than the phase fitted, in cycles.
-    public let shifts: [Shift]
+    public private(set) var shifts: [Shift]
     /// Of those that are certain by themselves.
-    public let locals: [Local]
+    public private(set) var locals: [Local]
+    /// In the units of time, if they are known.
+    private let day: Double?
+    /// Finds both in segments of this length.
+    private let measure: @Sendable (Double) -> (shifts: [Shift], locals: [Local])
     /// How many the shapes have.
     public var harmonics: Int { shape.count / 2 }
     /// Of the group with the most points: the cosine and the sine of each harmonic of the phase.
@@ -56,7 +60,7 @@ public struct PeriodChange: Sendable, Equatable {
     /// If it was fitted to these, and not to the light curve.
     public let minima: Minima?
 
-    public static func == (a: Self, b: Self) -> Bool { a.coefficients == b.coefficients && a.start == b.start && a.end == b.end && a.shape == b.shape && a.shifts == b.shifts }
+    public static func == (a: Self, b: Self) -> Bool { a.coefficients == b.coefficients && a.start == b.start && a.end == b.end && a.shape == b.shape && a.shifts == b.shifts && a.locals == b.locals }
 
     /// The middle of the points, which the phase is counted from.
     public var middle: Double { (start + end) / 2 }
@@ -109,14 +113,22 @@ public struct PeriodChange: Sendable, Equatable {
     }
 
     init(order: Int, start: Double, end: Double, coefficients: [Double], covariance: [Double], reduced: [Double], preferredOrder: Int, scales: [(group: String, scale: Double)], doubt: Doubt?,
-         shifts: [Shift], locals: [Local], shape: [Double], zero: Double?, minima: Minima?) {
+         shifts: [Shift], locals: [Local], shape: [Double], zero: Double?, minima: Minima?, day: Double?, measure: @escaping @Sendable (Double) -> (shifts: [Shift], locals: [Local])) {
         (self.order, self.start, self.end, self.coefficients, self.covariance) = (order, start, end, coefficients, covariance)
         (self.reduced, self.preferredOrder, self.scales, self.doubt) = (reduced, preferredOrder, scales, doubt)
-        (self.shifts, self.locals, self.shape, self.zero, self.minima) = (shifts, locals, shape, zero, minima)
+        (self.shifts, self.locals, self.shape, self.zero, self.minima, self.day, self.measure) = (shifts, locals, shape, zero, minima, day, measure)
+    }
+
+    /// The same fit, with O-C and the periods found in segments of another length, though not less than a period. Nil is for the usual one, that the fit itself has.
+    public func measured(segment: Double?) -> Self {
+        var new = self
+        let period = 1 / coefficients[0]
+        (new.shifts, new.locals) = measure(max(segment ?? Self.usualWindow(span: end - start, period: period, day: day), period))
+        return new
     }
 
     /// The length of the stretches that the period is found in and the phase measured.
-    static func usualWindow(span: Double, period: Double, day: Double?) -> Double { min(day.map { 100 * $0 } ?? .infinity, max(span / 10, 5 * period)) }
+    public static func usualWindow(span: Double, period: Double, day: Double?) -> Double { min(day.map { 100 * $0 } ?? .infinity, max(span / 10, 5 * period)) }
 
     // MARK: Fit
 
@@ -159,12 +171,19 @@ public struct PeriodChange: Sendable, Equatable {
         for band in series { sizes[band.group, default: 0] += band.times.count }
         guard let main = final.shapes.keys.max(by: { (sizes[$0]!, $1) < (sizes[$1]!, $0) }), final.coefficients[0] > 0 else { return nil }
         let c = final.coefficients, clock = fitter.clock
-        shifts = fitter.shifts(from: { clock.phase($0, c) }, frequency: { time in zip(clock.powers(time), c).reduce(0) { $0 + $1.0 * $1.1 } }, final.shapes)
-            .map { Shift(time: $0.time + middle, first: $0.first + middle, last: $0.last + middle, count: $0.count, shift: $0.shift, error: $0.error, amplitude: $0.amplitude) }
-        locals = fitter.periods(around: c[0]).filter(\.isCertain)
-            .map { Local(time: $0.time + middle, first: $0.first + middle, last: $0.last + middle, period: LineFit.Value(value: 1 / $0.frequency, error: $0.error / ($0.frequency * $0.frequency))) }
+        let known = fitter
+        measure = { window in
+            var fitter = known
+            fitter.window = window
+            let shifts = fitter.shifts(from: { clock.phase($0, c) }, frequency: { time in zip(clock.powers(time), c).reduce(0) { $0 + $1.0 * $1.1 } }, final.shapes)
+                .map { Shift(time: $0.time + middle, first: $0.first + middle, last: $0.last + middle, count: $0.count, shift: $0.shift, error: $0.error, amplitude: $0.amplitude) }
+            let locals = fitter.periods(around: c[0]).filter(\.isCertain)
+                .map { Local(time: $0.time + middle, first: $0.first + middle, last: $0.last + middle, period: LineFit.Value(value: 1 / $0.frequency, error: $0.error / ($0.frequency * $0.frequency))) }
+            return (shifts, locals)
+        }
+        (shifts, locals) = measure(fitter.window)
         guard !Task.isCancelled else { return nil }
-        (self.order, self.start, self.end, self.doubt, zero, minima) = (order, start, end, doubt, nil, nil)
+        (self.order, self.start, self.end, self.doubt, zero, minima, self.day) = (order, start, end, doubt, nil, nil, day)
         (coefficients, covariance, shape) = (final.coefficients, final.covariance, final.shapes[main]!)
         reduced = stages.map { $0.chi2 / Double($0.freedom) }
         preferredOrder = stages.indices.min { stages[$0].chi2 / scale + Double($0) * points < stages[$1].chi2 / scale + Double($1) * points }!
@@ -346,7 +365,7 @@ private struct Fitter {
     let hasErrors: Bool
     /// To start from.
     let frequency: Double
-    let window: Double
+    var window: Double
 
     private typealias Groups = [(name: String, members: [Member])]
 

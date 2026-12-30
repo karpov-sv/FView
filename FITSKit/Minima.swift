@@ -231,33 +231,36 @@ extension PeriodChange {
         guard coefficients[0] > 0, final.steps.allSatisfy(\.isFinite), !Task.isCancelled else { return nil }
 
         // The period of each stretch: a straight line through the minima there
-        var locals: [Local] = [], i = 0
-        let used = minima.indices.filter { kept[$0] }, window = Self.usualWindow(span: 2 * clock.half, period: 1 / frequency, day: LightCurve.day(curve.timeUnit))
-        while i < used.count {
-            let end = minima[used[i]].time + window, its = used[i...].prefix { minima[$0].time < end }
-            i += its.count
-            let times = its.map { minima[$0].time }, span = times.last! - times.first!, mean = times.reduce(0, +) / Double(times.count)
-            guard its.count >= 3, span * frequency >= 3 else { continue }
-            var sums = (w: 0.0, x: 0.0, y: 0.0, xx: 0.0, xy: 0.0)
-            let from = cycles[its.first!]
-            func value(_ k: Int) -> (w: Double, x: Double, y: Double) {
-                let x: Double = minima[k].time - mean, phase: Double = cycles[k] - from + (isSecondary[k] ? final.late : 0)
-                return (1 / (errors[k] * errors[k]), x, phase - frequency * x)
+        let used = minima.indices.filter { kept[$0] }, scaled = errors, secondaryLate = final.late
+        let periods = { @Sendable (window: Double) -> [Local] in
+            var locals: [Local] = [], i = 0
+            while i < used.count {
+                let end = minima[used[i]].time + window, its = used[i...].prefix { minima[$0].time < end }
+                i += its.count
+                let times = its.map { minima[$0].time }, span = times.last! - times.first!, mean = times.reduce(0, +) / Double(times.count)
+                guard its.count >= 3, span * frequency >= 3 else { continue }
+                var sums = (w: 0.0, x: 0.0, y: 0.0, xx: 0.0, xy: 0.0)
+                let from = cycles[its.first!]
+                func value(_ k: Int) -> (w: Double, x: Double, y: Double) {
+                    let x: Double = minima[k].time - mean, phase: Double = cycles[k] - from + (isSecondary[k] ? secondaryLate : 0)
+                    return (1 / (scaled[k] * scaled[k]), x, phase - frequency * x)
+                }
+                for k in its {
+                    let (w, x, y) = value(k)
+                    sums = (sums.w + w, sums.x + w * x, sums.y + w * y, sums.xx + w * x * x, sums.xy + w * x * y)
+                }
+                let bottom = sums.w * sums.xx - sums.x * sums.x
+                guard bottom > 0 else { continue }
+                let slope = (sums.w * sums.xy - sums.x * sums.y) / bottom, level = (sums.y - slope * sums.x) / sums.w
+                var chi2 = 0.0
+                for k in its {
+                    let (w, x, y) = value(k), rest: Double = y - level - slope * x
+                    chi2 += w * rest * rest
+                }
+                let own = frequency + slope, grown = max(chi2 / Double(max(its.count - 2, 1)), 1), error: Double = (sums.w / bottom * grown).squareRoot()
+                locals.append(Local(time: mean + middle, first: times.first! + middle, last: times.last! + middle, period: LineFit.Value(value: 1 / own, error: error / (own * own))))
             }
-            for k in its {
-                let (w, x, y) = value(k)
-                sums = (sums.w + w, sums.x + w * x, sums.y + w * y, sums.xx + w * x * x, sums.xy + w * x * y)
-            }
-            let bottom = sums.w * sums.xx - sums.x * sums.x
-            guard bottom > 0 else { continue }
-            let slope = (sums.w * sums.xy - sums.x * sums.y) / bottom, level = (sums.y - slope * sums.x) / sums.w
-            var chi2 = 0.0
-            for k in its {
-                let (w, x, y) = value(k), rest: Double = y - level - slope * x
-                chi2 += w * rest * rest
-            }
-            let own = frequency + slope, grown = max(chi2 / Double(max(its.count - 2, 1)), 1), error: Double = (sums.w / bottom * grown).squareRoot()
-            locals.append(Local(time: mean + middle, first: times.first! + middle, last: times.last! + middle, period: LineFit.Value(value: 1 / own, error: error / (own * own))))
+            return locals
         }
         let points = log(Double(count))
         var shifts: [Shift] = []
@@ -266,8 +269,10 @@ extension PeriodChange {
         }
         let scores: [Double] = stages.enumerated().map { $1.chi2 / scale + Double($0) * points }, reduced: [Double] = stages.enumerated().map { $1.chi2 / freedom($0) }
         let secondaries = isSecondary.filter { $0 }.count, lateError = (max(final.covariance[size * size - 1], 0) * grown).squareRoot()
+        let day = LightCurve.day(curve.timeUnit), locals = periods(Self.usualWindow(span: 2 * clock.half, period: 1 / frequency, day: day)), all = shifts
         self.init(order: order, start: near.start, end: near.end, coefficients: coefficients, covariance: covariance, reduced: reduced,
                   preferredOrder: scores.indices.min { scores[$0] < scores[$1] }!, scales: [], doubt: near.doubt, shifts: shifts, locals: locals, shape: [], zero: -final.constant,
-                  minima: Minima(primary: minima.count - secondaries, secondary: secondaries, leftOut: minima.count - count, secondaryPhase: hasBoth ? LineFit.Value(value: 0.5 + final.late, error: lateError) : nil))
+                  minima: Minima(primary: minima.count - secondaries, secondary: secondaries, leftOut: minima.count - count, secondaryPhase: hasBoth ? LineFit.Value(value: 0.5 + final.late, error: lateError) : nil),
+                  day: day, measure: { (all, periods($0)) })
     }
 }

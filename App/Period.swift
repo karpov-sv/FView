@@ -58,6 +58,11 @@ final class PeriodModel {
     var changeHarmonics: Int?
     /// Whether eclipses are timed one by one, and not the whole light curve fitted.
     var timesMinima = false
+    /// The length of the segments that O-C and the period are found in, once it is fitted. Nil for the usual.
+    var segment: Double? {
+        didSet { if segment != oldValue { measure() } }
+    }
+    @ObservationIgnored private var measuring: Task<PeriodChange?, Never>?
     /// The one that the light curve is folded with, if there is one.
     private(set) var change: PeriodChange?
     private(set) var isFittingChange = false
@@ -241,6 +246,7 @@ final class PeriodModel {
 
     private func forgetChange() {
         fitting?.cancel()
+        measuring?.cancel()
         (change, changed, changeProblem, isFittingChange) = (nil, nil, nil, false)
         if chosenView != .periodogram { hovered = nil }
     }
@@ -249,6 +255,27 @@ final class PeriodModel {
 
     /// Whether the points or how they are fitted have changed since.
     func isChangeOutdated(for curve: LightCurve) -> Bool { changed.map { $0 != fit(of: curve) } ?? false }
+
+    /// O-C and the periods anew, with the same fit.
+    private func measure() {
+        measuring?.cancel()
+        guard let change else { return }
+        let segment = segment, worker = Task.detached(priority: .userInitiated) { () -> PeriodChange? in
+            let new = change.measured(segment: segment)
+            return Task.isCancelled ? nil : new
+        }
+        measuring = worker
+        Task {
+            guard let new = await worker.value, measuring == worker, !worker.isCancelled else { return }
+            (self.change, hovered) = (new, nil)
+            for zoom in changeZooms.values { zoom.y = nil }
+        }
+    }
+
+    func usualSegment(of curve: LightCurve) -> Double? {
+        guard let period, let first = curve.bands.compactMap({ $0.times.min() }).min(), let last = curve.bands.compactMap({ $0.times.max() }).max() else { return nil }
+        return PeriodChange.usualWindow(span: last - first, period: period, day: LightCurve.day(curve.timeUnit))
+    }
 
     /// Starting from the period chosen.
     func fitChange(of curve: LightCurve) {
@@ -266,6 +293,7 @@ final class PeriodModel {
             // As the middle of the dip was before
             if middle != nil { startsAtMinimum = true }
             (change, changed, isFolded, showsPlot, hovered) = (new, fit, true, true, nil)
+            if segment != nil { measure() }
             for zoom in changeZooms.values { (zoom.x, zoom.y) = (nil, nil) }
             if view != .periods { view = .delays }
         }
@@ -850,6 +878,12 @@ struct PeriodView<Bands: View>: View {
         if model.changeOrder > 0, !model.timesMinima, Set(curve.bands.map(\.group)).count > 1 {
             InspectorRow { Toggle("Same shape for all", isOn: $model.sharesShape) } title: { Text("") }
                 .help("Fit the light curves of all the surveys and filters with the same shape, and not only those of the same survey in the same filter. This links their phases, but is only right if they do look the same")
+        }
+        if model.changeOrder > 0 {
+            InspectorRow(PeriodModel.label("Segments", curve.timeUnit)) {
+                field("Segments", Binding { model.segment } set: { if $0 ?? 1 > 0 { model.segment = $0 } }, usual: model.usualSegment(of: curve))
+            }
+            .help("How long the segments are that O−C and the period are found in for the plots, at least one period. Shorter ones show faster changes, but with larger errors, and the period of a segment needs three cycles in it. The fit stays the same" + (model.timesMinima ? ". Minima are timed one by one, so this is only for the plot of the period" : ""))
         }
         if let problem = model.changeProblem { warning(problem) }
         if let change = model.change {

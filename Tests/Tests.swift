@@ -2065,6 +2065,20 @@ final class Tests: XCTestCase {
         }
         for its in steady.locals { XCTAssertEqual(its.period.value, steady.period(at: its.time).value, accuracy: 5 * its.period.error) }
         XCTAssertEqual(steady.delay(at: middle, epoch: middle).error, 0)
+        // In shorter segments, by the same fit
+        let short = steady.measured(segment: 9)
+        XCTAssertEqual(short.shifts.count, 9)
+        XCTAssertEqual(short.rate, steady.rate)
+        for shift in short.shifts {
+            XCTAssertLessThan(shift.last - shift.first, 9)
+            XCTAssertEqual(short.delay(of: shift, epoch: middle).value, steady.delay(at: shift.time, epoch: middle).value, accuracy: 5 * short.delay(of: shift, epoch: middle).error)
+        }
+        // The same again but for the rounding, as sums may be in another order
+        let again = short.measured(segment: nil)
+        XCTAssertEqual(again.shifts.map(\.count), steady.shifts.map(\.count))
+        XCTAssertEqual(again.locals.count, steady.locals.count)
+        for (a, b) in zip(again.shifts, steady.shifts) { XCTAssertEqual(a.shift, b.shift, accuracy: 1e-9) }
+        for (a, b) in zip(again.locals, steady.locals) { XCTAssertEqual(a.period.value, b.period.value, accuracy: 1e-9) }
         // At the maximum of light
         let heights = (0..<1000).map { wave(Double($0) / 1000) }, highest = Double(heights.firstIndex(of: heights.max()!)!) / 1000
         XCTAssertEqual((cycles(steady.extremum(isHighest: true)) - highest).remainder(dividingBy: 1), 0, accuracy: 0.02)
@@ -2145,6 +2159,9 @@ final class Tests: XCTestCase {
         // A constant period is far from them
         XCTAssertEqual(found.preferredOrder, 1)
         XCTAssertGreaterThan(found.reduced[0], 100 * found.reduced[1])
+        // Only the periods are of segments, and these are to be seen as changed
+        XCTAssertNotEqual(found.measured(segment: 5.4), found)
+        XCTAssertEqual(found.measured(segment: 5.4).shifts, found.shifts)
         // As a table
         let epoch = found.extremum(isHighest: false), table = try found.table(name: "x", epoch: epoch, unit: "d")
         guard case .table(let rows, let columns)? = table.hdus.last?.content else { return XCTFail("Not a table") }
