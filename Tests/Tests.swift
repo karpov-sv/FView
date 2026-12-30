@@ -2230,6 +2230,30 @@ final class Tests: XCTestCase {
         XCTAssertNil(PeriodChange(minimaOf: sparse, period: 1.7702, order: 1))
     }
 
+    /// Two parts far from each other, and a period to start from that is half a cycle off between them: the two eclipses are then one in place of the other.
+    func testPeriodAcrossGap() throws {
+        let period = 1.6573
+        func light(_ t: Double) -> Double {
+            let phase = 2 * Double.pi * t / period
+            return 1 - 0.3 * cos(2 * phase) - 0.1 * cos(phase)
+        }
+        let bands = [58000.0, 58900].map { from -> LightCurve.Band in
+            let t = (0..<500).map { from + Double($0) * 0.05 }
+            return .init(name: "\(from)", group: "s", times: t, values: t.enumerated().map { light($1) + 0.01 * sin(Double($0 * $0 * 7) + from) }, errors: nil)
+        }
+        let curve = LightCurve(bands: bands, timeUnit: "d", areMagnitudes: false)
+        for start in [1.6565, 1.6581] {
+            let found = try XCTUnwrap(PeriodChange(curve, period: start, order: 1, harmonics: 3))
+            XCTAssertEqual(found.period(at: found.middle).value, period, accuracy: 2e-5)
+            XCTAssertEqual(found.rate.value, 0, accuracy: 5 * found.rate.error)
+            XCTAssertEqual(found.preferredOrder, 0)
+            XCTAssertEqual(found.reduced[0], found.reduced[1], accuracy: 0.1 * found.reduced[1])
+        }
+        let minima = try XCTUnwrap(PeriodChange(minimaOf: curve, period: 1.6581, order: 1))
+        XCTAssertEqual(minima.period(at: minima.middle).value, period, accuracy: 2e-5)
+        for its in minima.shifts where its.isUsed { XCTAssertEqual((its.time / period - (its.isSecondary ? 0.5 : 0)).remainder(dividingBy: 1), 0, accuracy: 0.03) }
+    }
+
     func testExtremum() throws {
         let (t, y, error) = variable(300, period: 0.567, span: 60), zero = 2_460_000.0
         // As `variable` makes it, in magnitudes

@@ -159,6 +159,7 @@ public struct PeriodChange: Sendable, Equatable {
                 return Series(group: its.group, times: its.times, values: its.values, weights: its.weights.map { $0 / (factor * factor) })
             }
         }
+        for k in stages.indices { stages[k] = fitter.across(stages[k]) }
         var doubt: Doubt?
         for k in stages.indices.dropFirst() {
             guard let again = fitter.again(stages[k]) else { continue }
@@ -719,10 +720,35 @@ private struct Fitter {
         return !isSettled
     }
 
+    /// With up to a cycle more or less across the longest time without points, by halves, if that fits better.
+    ///
+    /// Unlike in lcserver: with the two eclipses taken for each other on one side of it, the shape has both alike, and the phases of the stretches do not tell which is which. So this starts from the fit, and not from them.
+    func across(_ fit: Fitted) -> Fitted {
+        let times = series.flatMap(\.times).sorted()
+        var first = 0, widest = 0.0
+        for i in times.indices.dropFirst() where times[i] - times[i - 1] > widest { (first, widest) = (i, times[i] - times[i - 1]) }
+        guard first > 0 else { return fit }
+        let before = times[..<first].reduce(0, +) / Double(first), after = times[first...].reduce(0, +) / Double(times.count - first)
+        let steps = [-0.5, 0.5, -1, 1], groups = groups(series)
+        let found = inParallel(steps.count) { k -> Fitted? in
+            var start = fit.coefficients
+            start[0] += steps[k] / (after - before)
+            return self.fit(start, groups)
+        }.compactMap { $0 }
+        return found.reduce(fit) { $1.chi2 < $0.chi2 ? $1 : $0 }
+    }
+
     /// From where the stretches are by the fit itself, also with other numbers of cycles across the widest gap between them.
     func again(_ fit: Fitted) -> (fit: Fitted, doubt: PeriodChange.Doubt?)? {
         let c = fit.coefficients, clock = PeriodChange.Clock(half: clock.half, count: c.count)
-        let shifts = shifts(from: { clock.phase($0, c) }, frequency: { time in zip(clock.powers(time), c).reduce(0) { $0 + $1.0 * $1.1 } }, fit.shapes).sorted { $0.time < $1.time }
+        // Shorter ones where there are too few, as with a single gap between two parts of the light curve
+        var its = self, measured: [PeriodChange.Shift] = []
+        while true {
+            measured = its.shifts(from: { clock.phase($0, c) }, frequency: { time in zip(clock.powers(time), c).reduce(0) { $0 + $1.0 * $1.1 } }, fit.shapes).sorted { $0.time < $1.time }
+            if measured.count > max(c.count, 2) || its.window * frequency < 6 { break }
+            its.window /= 2
+        }
+        let shifts = measured
         guard shifts.count > max(c.count, 2) else { return nil }
         let phases: [Double] = shifts.map { clock.phase($0.time, c) - $0.shift }, gaps: [Double] = (1..<phases.count).map { phases[$0] - phases[$0 - 1] }
         let widest = gaps.indices.max { gaps[$0] < gaps[$1] }! + 1
