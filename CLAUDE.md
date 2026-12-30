@@ -20,7 +20,7 @@ xcodebuild -project FView.xcodeproj -scheme FView -derivedDataPath build/Derived
 xcodebuild -project FView.xcodeproj -scheme FView -derivedDataPath build/DerivedData -only-testing:Tests/Tests/testTiles test
 ```
 
-Releases are made by `.github/workflows/release.yml` from a pushed tag, `v` and the `MARKETING_VERSION`, as drafts, signed ad hoc. The version of Xcode is pinned in both workflows.
+Releases are made by `.github/workflows/release.yml` from a pushed tag, `v` and the `MARKETING_VERSION`, as drafts, signed ad hoc. The tests run on GitHub only then, not for each push, and the version of Xcode is pinned there.
 
 ## Architecture
 

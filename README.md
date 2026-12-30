@@ -196,7 +196,7 @@ The Xcode project is made by [XcodeGen](https://github.com/yonaskolb/XcodeGen): 
 xcodebuild -project FView.xcodeproj -scheme FView -derivedDataPath build/DerivedData test
 ```
 
-The tests also run on GitHub for each push. To make a release, set `MARKETING_VERSION` in `project.yml`, run `xcodegen`, commit and push, and then push a tag with the same version:
+To make a release, set `MARKETING_VERSION` in `project.yml`, run `xcodegen`, commit and push, and then push a tag with the same version:
 
 ```sh
 git tag v0.1.0 && git push origin v0.1.0

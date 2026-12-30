@@ -1,4 +1,4 @@
-# Makes a draft of a release for a tag as v0.1.0, which has to be the MARKETING_VERSION of project.yml.
+# Runs the tests and makes a draft of a release for a tag as v0.1.0, which has to be the MARKETING_VERSION of project.yml.
 name: Release
 on:
   push:
@@ -8,12 +8,9 @@ permissions:
 env:
   DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
 jobs:
-  tests:
-    uses: ./.github/workflows/tests.yml
   release:
-    needs: tests
     runs-on: macos-26
-    timeout-minutes: 45
+    timeout-minutes: 60
     permissions:
       contents: write
     steps:
@@ -29,6 +26,8 @@ jobs:
             exit 1
           fi
           echo "VERSION=$version" >> "$GITHUB_ENV"
+      - name: Test
+        run: xcodebuild -quiet -project FView.xcodeproj -scheme FView -derivedDataPath build/DerivedData test
       - name: Build
         run: |
           xcodebuild -quiet -project FView.xcodeproj -scheme FView -configuration Release -derivedDataPath build/DerivedData \
