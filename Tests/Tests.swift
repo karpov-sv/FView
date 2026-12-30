@@ -2145,6 +2145,22 @@ final class Tests: XCTestCase {
         // A constant period is far from them
         XCTAssertEqual(found.preferredOrder, 1)
         XCTAssertGreaterThan(found.reduced[0], 100 * found.reduced[1])
+        // As a table
+        let epoch = found.extremum(isHighest: false), table = try found.table(name: "x", epoch: epoch, unit: "d")
+        guard case .table(let rows, let columns)? = table.hdus.last?.content else { return XCTFail("Not a table") }
+        XCTAssertEqual(Int(rows), found.shifts.count)
+        XCTAssertEqual(columns.map(\.name), ["CYCLE", "KIND", "TIME", "TIME_ERR", "OC", "OC_ERR", "RESIDUAL", "USED", "NPOINTS", "START", "STOP"])
+        let made = try XCTUnwrap(table.hdus.last)
+        func column(_ name: String) throws -> [Double] { try table.readValues(XCTUnwrap(columns.first { $0.name == name }), of: made) }
+        XCTAssertEqual(try column("USED"), found.shifts.map { $0.isUsed ? 1 : 0 })
+        XCTAssertEqual(try column("NPOINTS"), found.shifts.map { Double($0.count) })
+        XCTAssertEqual(try column("TIME"), found.shifts.map(\.time))
+        for its in found.shifts where its.isUsed {
+            let cycle = found.cycle(of: its, epoch: epoch), mean = found.period(at: found.middle).value
+            XCTAssertEqual(cycle.rounded(.down) + (its.isSecondary ? late.value : 0), cycles(its.time) - cycles(epoch), accuracy: 0.002)
+            // O-C is what it says
+            XCTAssertEqual(its.time - epoch - (cycle.rounded(.down) + (its.isSecondary ? late.value : 0)) * mean, found.delay(of: its, epoch: epoch).value, accuracy: 1e-6)
+        }
         // A few points in each tell nothing
         let few = (0..<72).map { 59500 + Double($0) * 0.21 }
         let sparse = LightCurve(bands: [.init(name: "", times: few, values: few.map(light), errors: nil)], timeUnit: "d", areMagnitudes: false)

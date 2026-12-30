@@ -41,6 +41,7 @@
 		348A9DC6F4A3E42A9B817152 /* getcolsb.c in Sources */ = {isa = PBXBuildFile; fileRef = 6E20E9DB369842B174BA8C9C /* getcolsb.c */; };
 		35ABF6F798265B677AE5EC5A /* putcolj.c in Sources */ = {isa = PBXBuildFile; fileRef = DCA0F17194BE2F51AFCD137D /* putcolj.c */; };
 		369F5B4820AB05E5A05156DD /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B35F85FAC944118152EC66B /* main.swift */; };
+		3A91CDC9E423CC7C5413DC19 /* DelayTable.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0EF121F417A72238B0B8E209 /* DelayTable.swift */; };
 		3AD4A9610C995CF68F569BD6 /* EarthMotion.swift in Sources */ = {isa = PBXBuildFile; fileRef = FCF3B14D03F26A39A3A6BB60 /* EarthMotion.swift */; };
 		3B972581AF4BB21B9B8C45D9 /* CalibrationModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2FA23D8517FB87054C635887 /* CalibrationModel.swift */; };
 		3DE4F9220DCD723118D5FD43 /* zcompress.c in Sources */ = {isa = PBXBuildFile; fileRef = 583173D1336DB05F6CE88D3A /* zcompress.c */; };
@@ -241,6 +242,7 @@
 		0A3B4E1631A71BE83816087D /* checksum.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = checksum.c; sourceTree = "<group>"; };
 		0B7E240371794BE1E9EB1F07 /* OnlineImages.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnlineImages.swift; sourceTree = "<group>"; };
 		0DF0A1A314F163B683E95FA3 /* Plot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Plot.swift; sourceTree = "<group>"; };
+		0EF121F417A72238B0B8E209 /* DelayTable.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DelayTable.swift; sourceTree = "<group>"; };
 		108CA200B0777B0F92DD05F1 /* Profile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Profile.swift; sourceTree = "<group>"; };
 		10DE69716EB10030ECAF3D4A /* getcolk.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = getcolk.c; sourceTree = "<group>"; };
 		11A511777F7FA33B48B43F92 /* psf.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = psf.c; sourceTree = "<group>"; };
@@ -480,6 +482,7 @@
 				5540FE4C1A1676DCC352BEDB /* DateAxis.swift */,
 				F796B0E1E012E2A2ECF3EAEE /* DecimalStyle.swift */,
 				33CE0DC5A6BF1A28007EEB4D /* Decompression.swift */,
+				0EF121F417A72238B0B8E209 /* DelayTable.swift */,
 				9BFBD2931956F727A0DEDED3 /* Detection.swift */,
 				FCF3B14D03F26A39A3A6BB60 /* EarthMotion.swift */,
 				310DF283810B1C5ACF286943 /* Export.swift */,
@@ -1100,6 +1103,7 @@
 				F8C5A34CFC04F81A7B32A71B /* DateAxis.swift in Sources */,
 				69F233B7DF1E6A8C20AC7510 /* DecimalStyle.swift in Sources */,
 				115F73BDE6664B3707E6A3A0 /* Decompression.swift in Sources */,
+				3A91CDC9E423CC7C5413DC19 /* DelayTable.swift in Sources */,
 				E381ECAD850420A834C1A6EF /* Detection.swift in Sources */,
 				3AD4A9610C995CF68F569BD6 /* EarthMotion.swift in Sources */,
 				7538AF2BB3B06E83DC12F897 /* Export.swift in Sources */,

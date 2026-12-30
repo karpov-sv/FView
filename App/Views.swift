@@ -503,7 +503,7 @@ struct InspectorView: View {
                     }
                     if let spectrum = model.spectrum, spectrum.plot.isLightCurve, !model.showsData {
                         if let curve = spectrum.curve {
-                            PeriodView(curve: curve, model: spectrum.period) {}.id(ObjectIdentifier(spectrum))
+                            PeriodView(viewer: model, curve: curve, model: spectrum.period) {}.id(ObjectIdentifier(spectrum))
                             Divider()
                         }
                     }
@@ -522,7 +522,7 @@ struct InspectorView: View {
                         Divider()
                     } else if let table = model.table {
                         if let plot = table.plot, let curve = plot.curve {
-                            PeriodView(curve: curve, model: plot.period) { BandPicker(model: plot) }.id(ObjectIdentifier(plot.period))
+                            PeriodView(viewer: model, curve: curve, model: plot.period) { BandPicker(model: plot) }.id(ObjectIdentifier(plot.period))
                             Divider()
                         }
                         ColumnStatisticsView(viewer: model, model: table).id(ObjectIdentifier(table))
