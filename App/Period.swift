@@ -64,6 +64,18 @@ final class PeriodModel {
     @ObservationIgnored private var fitting: Task<PeriodChange?, Never>?
     /// Whether the periodogram is seen under the light curve.
     var showsPlot = true
+
+    enum View: String {
+        case periodogram = "Periodogram", delays = "O−C", periods = "Period"
+    }
+    /// What there is to be seen there, one at a time.
+    var views: [View] { (isFound ? [.periodogram] : []) + (change == nil ? [] : [.delays, .periods]) }
+    private var chosenView = View.periodogram
+    var view: View {
+        get { views.contains(chosenView) ? chosenView : views.first ?? .periodogram }
+        set { (chosenView, hovered) = (newValue, nil) }
+    }
+    var showsPlots: Bool { showsPlot && !views.isEmpty }
     /// Whether the aliases of the period are marked there.
     var showsAliases = true
     /// Whether what the times of the points make of the period is drawn there: a curve as long as the periodogram itself.
@@ -73,6 +85,7 @@ final class PeriodModel {
     /// Of the periodogram, and of the light curve when folded.
     @ObservationIgnored let zoom = PlotZoom()
     @ObservationIgnored let foldedZoom = PlotZoom()
+    @ObservationIgnored let changeZooms = [View.delays: PlotZoom(), .periods: PlotZoom()]
     @ObservationIgnored private var worker: Task<(Periodogram?, BoxSearch?), Never>?
     @ObservationIgnored private var asked = 0
     /// Of the periodogram, from the shortest period.
@@ -193,6 +206,7 @@ final class PeriodModel {
             (periodogram, boxes) = new
             searched = (curve.fingerprint, window)
             showsPlot = true
+            view = .periodogram
             choose(new.0?.peaks.first?.period ?? new.1?.peaks.first?.period)
             // To be seen at once, as that is what tells whether it is right
             isFolded = period != nil
@@ -214,6 +228,7 @@ final class PeriodModel {
     private func forgetChange() {
         fitting?.cancel()
         (change, changed, changeProblem, isFittingChange) = (nil, nil, nil, false)
+        if chosenView != .periodogram { hovered = nil }
     }
 
     private func fit(of curve: LightCurve) -> Fit { Fit(of: curve.fingerprint, window: trendWindow(of: curve), sharesShape: sharesShape) }
@@ -234,7 +249,9 @@ final class PeriodModel {
             guard fitting == worker, !worker.isCancelled else { return }
             isFittingChange = false
             guard let new else { return changeProblem = "There are too few points for this, or they are over less than three periods" }
-            (change, changed, isFolded) = (new, fit, true)
+            (change, changed, isFolded, showsPlot, hovered) = (new, fit, true, true, nil)
+            for zoom in changeZooms.values { (zoom.x, zoom.y) = (nil, nil) }
+            if view != .periods { view = .delays }
         }
     }
 
@@ -331,6 +348,34 @@ final class PeriodModel {
             data.markers += periodogram.sampling(day: day).map { .init(x: $0.period, label: $0.name, isDimmed: true) }
         }
         return data
+    }
+
+    /// O-C or the period, against the time: of the stretches, and of the fit with its error.
+    func changeData(of curve: LightCurve, xLabel: String) -> PlotData {
+        let isDelay = view == .delays
+        var data = PlotData(series: [], xLabel: xLabel, yLabel: Self.label(isDelay ? "O−C" : "Period", curve.timeUnit))
+        guard let change else { return data }
+        let epoch = epoch ?? usualEpoch(of: curve), times = (0...500).map { change.start + (change.end - change.start) * Double($0) / 500 }
+        let measured = measured(change, epoch), fitted = times.map { isDelay ? change.delay(at: $0, epoch: epoch) : change.period(at: $0) }
+        data.series = [.init(x: measured.map(\.time), y: measured.map(\.value.value), style: .points, error: measured.map(\.value.error), pointSize: 5),
+                       .init(x: times, y: fitted.map(\.value), error: fitted.map(\.error), colour: .systemOrange, isBehind: true, isReadable: false)]
+        data.xRange = change.start...change.end
+        if isDelay, let doubt = change.doubt { data.markers = [.init(x: doubt.from, end: doubt.to, label: "cycles?", isDimmed: true)] }
+        return data
+    }
+
+    private func measured(_ change: PeriodChange, _ epoch: Double) -> [(time: Double, first: Double, last: Double, value: LineFit.Value)] {
+        view == .delays ? change.shifts.map { ($0.time, $0.first, $0.last, change.delay(of: $0, epoch: epoch)) } : change.locals.map { ($0.time, $0.first, $0.last, $0.period) }
+    }
+
+    /// Of a stretch.
+    func changeReadout(of curve: LightCurve, dates: DateAxis?) -> String {
+        guard let hovered, hovered.series == 0, let change else { return "" }
+        let all = measured(change, epoch ?? usualEpoch(of: curve))
+        guard all.indices.contains(hovered.index) else { return "" }
+        let its = all[hovered.index], unit = curve.timeUnit.map { " " + $0 } ?? ""
+        func text(_ time: Double) -> String { dates.map { String($0.text(time).prefix(10)) } ?? String(format: "%.8g", time) }
+        return text(its.first) + " – " + text(its.last) + String(format: view == .delays ? "   O−C %.4g ± %.2g" : "   %.7g ± %.2g", its.value.value, its.value.error) + unit
     }
 
     /// What a peak is to the period chosen, if there is anything between them.
@@ -438,34 +483,53 @@ struct DetrendToggle: View {
     }
 }
 
-/// Under the light curve.
-struct PeriodogramPane: View {
+/// Under the light curve: the periodogram, or how the period changes.
+struct PeriodPane: View {
     let viewer: ViewerModel
     @Bindable var model: PeriodModel
-    let unit: String?
+    let curve: LightCurve
+    /// Of the times.
+    let xLabel: String
+    let dates: DateAxis?
+    private var shownDates: DateAxis? { viewer.showsDates ? dates : nil }
 
     var body: some View {
         VStack(spacing: 0) {
             bar
-            PlotPane(data: model.data(unit: unit), zoom: model.zoom, showsGrid: viewer.showsPlotGrid, tool: viewer.plotTool == .pan ? .pan : .zoom,
-                     onClick: { model.choose(at: $0) }, onHover: { model.hovered = $0 })
-                .help("Click a peak to take its period")
+            if model.view == .periodogram { periodogram } else {
+                PlotPane(data: model.changeData(of: curve, xLabel: xLabel).with(shownDates), zoom: model.changeZooms[model.view], showsGrid: viewer.showsPlotGrid, tool: viewer.plotTool == .pan ? .pan : .zoom,
+                         onHover: { model.hovered = $0 })
+                    // For it not to be taken for the periodogram
+                    .id(model.view)
+            }
         }
+    }
+
+    private var periodogram: some View {
+        PlotPane(data: model.data(unit: curve.timeUnit), zoom: model.zoom, showsGrid: viewer.showsPlotGrid, tool: viewer.plotTool == .pan ? .pan : .zoom,
+                 onClick: { model.choose(at: $0) }, onHover: { model.hovered = $0 })
+            .help("Click a peak to take its period")
     }
 
     private var bar: some View {
         HStack {
-            Text("Periodogram")
-            PeriodogramReadout(model: model)
+            if model.views.count > 1 {
+                Picker("Plot", selection: $model.view) { ForEach(model.views, id: \.self) { Text($0.rawValue) } }
+                    .pickerStyle(.segmented).labelsHidden().fixedSize()
+                    .help("The periodogram; O−C, how much later each stretch of the light curve is than with the period in the middle staying the same; or the period of each stretch by itself. The line is the change fitted, with its error")
+            } else {
+                Text("Periodogram")
+            }
+            PeriodReadout(model: model, curve: curve, dates: shownDates)
             Spacer(minLength: 0)
-            if model.periodogram != nil {
+            if model.view == .periodogram, model.periodogram != nil {
                 Toggle("Aliases", isOn: $model.showsAliases)
                     .help("Mark the aliases of the period chosen, or of the strongest of its harmonics, a cycle or two per day from it, and of the year too where such are stronger, as for a sidereal day, and the periods of the day and the year, where the points repeat with them")
                 Toggle("Spectral window", isOn: $model.showsWindow).disabled(model.period == nil)
                     .help("What the times of the points make of the period chosen: in orange, the power that there would be if there was nothing but it and its harmonics")
             }
             Button { model.showsPlot = false } label: { Image(systemName: "xmark") }
-                .buttonStyle(.borderless).help("Hide the periodogram").accessibilityLabel("Hide")
+                .buttonStyle(.borderless).help("Hide the plot").accessibilityLabel("Hide")
         }
         .controlSize(.small)
         .padding(.horizontal, 8)
@@ -474,10 +538,12 @@ struct PeriodogramPane: View {
 }
 
 /// By itself, for moving the pointer not to update the plot.
-private struct PeriodogramReadout: View {
+private struct PeriodReadout: View {
     let model: PeriodModel
+    let curve: LightCurve
+    let dates: DateAxis?
 
-    var body: some View { Text(verbatim: model.readout).font(.callout.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1) }
+    var body: some View { Text(verbatim: model.view == .periodogram ? model.readout : model.changeReadout(of: curve, dates: dates)).font(.callout.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1) }
 }
 
 /// Of a light curve, in the inspector.
@@ -555,7 +621,7 @@ struct PeriodView<Bands: View>: View {
                 Button("Cancel") { model.cancel() }
             }
             Spacer()
-            if model.isFound { Toggle("Plot", isOn: $model.showsPlot).toggleStyle(.button).help("Show the periodogram under the light curve") }
+            if !model.views.isEmpty { Toggle("Plot", isOn: $model.showsPlot).toggleStyle(.button).help("Show the periodogram, or how the period changes, under the light curve") }
             if model.isFound || model.period != nil { Button("Clear") { model.clear() }.help("Forget the period and the periodogram") }
         }
     }
@@ -708,6 +774,12 @@ struct PeriodView<Bands: View>: View {
             if best < change.order { warning(best == 0 ? "The points do not ask for a change: a constant period is enough" : best == 1 ? "A steady change is enough for these points" : "A change of order \(best) is enough for these points") }
             if let doubt = change.doubt {
                 warning(String(format: "The number of cycles between %.6g and %.6g is not certain: %.0f, or ", doubt.from, doubt.to, doubt.cycles) + doubt.others.map { abs($0) == 1 ? ($0 > 0 ? "one more" : "one less") : "\(abs($0)) " + ($0 > 0 ? "more" : "less") }.joined(separator: " or "))
+            }
+            let missed = change.shifts.filter { abs($0.shift) > 0.25 }.count
+            if missed > 0 {
+                warning("\(missed) of the \(change.shifts.count) stretches \(missed == 1 ? "is" : "are") more than a quarter of a cycle away from the fit, so the number of cycles there is not certain")
+            } else if change.scatter > 4 {
+                warning(String(format: "O−C scatters %.1f times more than its errors: the phase wanders by itself, as from spots, or the change is not as simple as this", change.scatter.squareRoot()))
             }
             if model.isChangeOutdated(for: curve) { warning("The points have changed since, or the trend or the shape. Fit it again for these") }
         }

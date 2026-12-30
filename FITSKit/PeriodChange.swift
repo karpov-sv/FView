@@ -10,6 +10,12 @@ public struct PeriodChange: Sendable, Equatable {
         public let shift, error, amplitude: Double
     }
 
+    /// The period of a stretch by itself.
+    public struct Local: Sendable, Equatable {
+        public let time, first, last: Double
+        public let period: LineFit.Value
+    }
+
     /// Another number of cycles across a gap that fits about as well.
     public struct Doubt: Sendable, Equatable {
         public let from, to: Double, cycles: Double
@@ -33,6 +39,10 @@ public struct PeriodChange: Sendable, Equatable {
     /// By how much the errors of the groups are too small.
     public let scales: [(group: String, scale: Double)]
     public let doubt: Doubt?
+    /// How much later the stretches are than the phase fitted, in cycles.
+    public let shifts: [Shift]
+    /// Of those that are certain by themselves.
+    public let locals: [Local]
     /// Of the group with the most points: the cosine and the sine of each harmonic of the phase.
     private let shape: [Double]
 
@@ -64,6 +74,20 @@ public struct PeriodChange: Sendable, Equatable {
         for i in x.indices { for j in x.indices { sum += x[i] * x[j] * covariance[i * x.count + j] } }
         return max(sum, 0).squareRoot()
     }
+
+    /// O-C: how much later the phase is, in units of time, than with the period in the middle staying the same from the epoch on. The error grows with the distance from it.
+    public func delay(at time: Double, epoch: Double) -> LineFit.Value {
+        let step = zip(clock.integrals(time - middle), clock.integrals(epoch - middle)).map { $0 - $1 }, period = 1 / coefficients[0]
+        return LineFit.Value(value: (time - epoch) - zip(step, coefficients).reduce(0) { $0 + $1.0 * $1.1 } * period, error: deviation(step) * period)
+    }
+
+    /// The same of a stretch, as measured.
+    public func delay(of shift: Shift, epoch: Double) -> LineFit.Value {
+        LineFit.Value(value: delay(at: shift.time, epoch: epoch).value + shift.shift / coefficients[0], error: shift.error / coefficients[0])
+    }
+
+    /// Chi-squared of the shifts, for each of them. Much above one, the phase wanders more than the noise accounts for.
+    public var scatter: Double { shifts.isEmpty ? 0 : shifts.reduce(0) { $0 + pow($1.shift / $1.error, 2) } / Double(shifts.count) }
 
     /// When the smooth curve is the highest or the lowest, the time closest to the middle.
     public func extremum(isHighest: Bool) -> Double {
@@ -115,6 +139,12 @@ public struct PeriodChange: Sendable, Equatable {
         var sizes: [String: Int] = [:]
         for band in series { sizes[band.group, default: 0] += band.times.count }
         guard let main = final.shapes.keys.max(by: { (sizes[$0]!, $1) < (sizes[$1]!, $0) }), final.coefficients[0] > 0 else { return nil }
+        let c = final.coefficients, clock = fitter.clock
+        shifts = fitter.shifts(from: { clock.phase($0, c) }, frequency: { time in zip(clock.powers(time), c).reduce(0) { $0 + $1.0 * $1.1 } }, final.shapes)
+            .map { Shift(time: $0.time + middle, first: $0.first + middle, last: $0.last + middle, count: $0.count, shift: $0.shift, error: $0.error, amplitude: $0.amplitude) }
+        locals = fitter.periods(around: c[0]).filter(\.isCertain)
+            .map { Local(time: $0.time + middle, first: $0.first + middle, last: $0.last + middle, period: LineFit.Value(value: 1 / $0.frequency, error: $0.error / ($0.frequency * $0.frequency))) }
+        guard !Task.isCancelled else { return nil }
         (self.order, self.start, self.end, self.doubt) = (order, start, end, doubt)
         (coefficients, covariance, shape) = (final.coefficients, final.covariance, final.shapes[main]!)
         reduced = stages.map { $0.chi2 / Double($0.freedom) }
@@ -423,7 +453,7 @@ private struct Fitter {
 
     /// From a constant period to the order asked for. Nil if there are too few points, or the task was cancelled.
     func stages() -> [Fitted]? {
-        let groups = groups(series), local = periods()
+        let groups = groups(series), local = periods(around: frequency)
         var stages: [Fitted] = []
         for order in 0..<clock.count {
             // From the last one, and from the periods of the stretches, as one that changes a lot is out of reach from a constant one
@@ -454,10 +484,14 @@ private struct Fitter {
         return result
     }
 
+    struct Part {
+        let time, first, last, frequency, error: Double, isCertain: Bool
+    }
+
     /// The frequency in each stretch by itself, which needs no count of the cycles between them.
-    private func periods() -> [(time: Double, frequency: Double, error: Double)] {
+    func periods(around frequency: Double) -> [Part] {
         let stretches = stretches
-        return inParallel(stretches.count) { k -> (time: Double, frequency: Double, error: Double)? in
+        return inParallel(stretches.count) { k -> Part? in
             let its = series.compactMap { $0.part(stretches[k]) }, times = its.flatMap(\.times), span = times.max()! - times.min()!
             guard span * frequency >= 3 else { return nil }
             let groups = groups(its), members = (groups.fitted + groups.others).flatMap(\.members)
@@ -482,7 +516,10 @@ private struct Fitter {
             }
             let redness = PeriodFit.redness(groups.fitted.flatMap(\.members).flatMap(\.times), residuals, frequency: found)
             let error = step * (max(values[i] / Double(freedom), hasErrors ? 1 : 0) * 2 / bend).squareRoot() * redness
-            return (times.reduce(0, +) / Double(times.count), found, max(error, .leastNormalMagnitude))
+            // Another minimum nearly as deep cannot be told from it, and with a few points any is by chance
+            let scale = max(values[i] / Double(freedom), hasErrors ? 1 : 0)
+            let isCertain = freedom >= 10 && !(1..<values.count - 1).contains { $0 != i && values[$0] < values[$0 - 1] && values[$0] < values[$0 + 1] && values[$0] - values[i] < 9 * scale }
+            return Part(time: times.reduce(0, +) / Double(times.count), first: times.min()!, last: times.max()!, frequency: found, error: max(error, .leastNormalMagnitude), isCertain: isCertain)
         }.compactMap { $0 }
     }
 
@@ -574,7 +611,7 @@ private struct Fitter {
     }
 
     /// Without those far from the others, and with none known much better than they are.
-    private func coefficients(_ count: Int, frequencies: [(time: Double, frequency: Double, error: Double)]) -> [Double] {
+    private func coefficients(_ count: Int, frequencies: [Part]) -> [Double] {
         let clock = PeriodChange.Clock(half: clock.half, count: count), usual = Periodogram.median(frequencies.map(\.error)), errors = frequencies.map { max($0.error, usual) }, rows = frequencies.map { clock.powers($0.time) }
         var kept = [Bool](repeating: true, count: rows.count), found: [Double] = []
         for _ in 0..<4 {

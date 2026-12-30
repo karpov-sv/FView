@@ -334,7 +334,7 @@ struct TablePane: View {
                         PaneDivider(height: $plotHeight, range: 160...1000)
                         ColumnPlotPane(viewer: viewer, model: plot, isDetached: false) { viewer.togglePlotWindow(of: model) }
                             // Less only if there is no place for it
-                            .frame(minHeight: 160, maxHeight: plotHeight + (plot.showsPeriodogram ? periodogramHeight : 0)).layoutPriority(1)
+                            .frame(minHeight: 160, maxHeight: plotHeight + (plot.showsPeriod ? periodogramHeight : 0)).layoutPriority(1)
                     }
                 }
             } else {

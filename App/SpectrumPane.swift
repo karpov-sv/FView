@@ -663,9 +663,9 @@ struct SpectrumPane: View {
                 BandLegend(bands: model.bands)
             }
             .padding(.trailing, model.bands.isEmpty ? 0 : 8)
-            if model.plot.isLightCurve, period.showsPlot, period.isFound {
+            if model.plot.isLightCurve, period.showsPlots, let curve = model.curve {
                 PaneDivider(height: $periodogramHeight, range: 120...600)
-                PeriodogramPane(viewer: viewer, model: period, unit: model.plot.timeUnit).frame(maxHeight: periodogramHeight)
+                PeriodPane(viewer: viewer, model: period, curve: curve, xLabel: model.plot.xLabel, dates: model.plot.dates).frame(maxHeight: periodogramHeight)
             }
             if model.correlation.showsPlot, model.correlation.found != nil {
                 PaneDivider(height: $correlationHeight, range: 120...600)

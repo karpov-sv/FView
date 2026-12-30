@@ -2049,6 +2049,18 @@ final class Tests: XCTestCase {
             // The same cycle as in the middle
             XCTAssertEqual(steady.phase(t) - steady.phase(60110), cycles(t) - cycles(60110), accuracy: 0.03)
         }
+        // Where the stretches are, later than with a constant period on both sides of the middle or earlier, and their periods
+        XCTAssertEqual(steady.shifts.count, 3)
+        XCTAssertEqual(steady.locals.count, 3)
+        for shift in steady.shifts {
+            let late = steady.delay(of: shift, epoch: middle), mean = steady.period(at: steady.middle).value
+            let expected = (shift.time - middle) - (cycles(shift.time) - cycles(middle)) * mean
+            XCTAssertEqual(late.value, expected, accuracy: 0.03)
+            XCTAssertEqual(late.value, steady.delay(at: shift.time, epoch: middle).value, accuracy: 5 * late.error)
+            XCTAssertLessThan(late.value, 0.01)
+        }
+        for its in steady.locals { XCTAssertEqual(its.period.value, steady.period(at: its.time).value, accuracy: 5 * its.period.error) }
+        XCTAssertEqual(steady.delay(at: middle, epoch: middle).error, 0)
         // At the maximum of light
         let heights = (0..<1000).map { wave(Double($0) / 1000) }, highest = Double(heights.firstIndex(of: heights.max()!)!) / 1000
         XCTAssertEqual((cycles(steady.extremum(isHighest: true)) - highest).remainder(dividingBy: 1), 0, accuracy: 0.02)

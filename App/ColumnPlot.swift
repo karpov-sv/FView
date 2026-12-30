@@ -73,7 +73,9 @@ final class ColumnPlotModel {
         return new
     }
     var isFolded: Bool { curve != nil && period.isFolded && period.period != nil }
-    var showsPeriodogram: Bool { curve != nil && period.showsPlot && period.isFound }
+    var showsPeriod: Bool { curve != nil && period.showsPlots }
+    /// Of the plot, also when it is folded.
+    var timeLabel: String { plot?.xLabel ?? "" }
     private var timeUnit: String? { FITSFile.timeUnit(columns[x], hdu.header) }
 
     /// Of the columns plotted, for all the rows of the file.
@@ -378,9 +380,9 @@ struct ColumnPlotPane: View {
                 BandLegend(bands: model.bands)
             }
             .padding(.trailing, 8)
-            if model.showsPeriodogram {
+            if let curve = model.curve, model.showsPeriod {
                 PaneDivider(height: $periodogramHeight, range: 120...600)
-                PeriodogramPane(viewer: viewer, model: model.period, unit: model.curve?.timeUnit).frame(maxHeight: periodogramHeight)
+                PeriodPane(viewer: viewer, model: model.period, curve: curve, xLabel: model.timeLabel, dates: model.dates).frame(maxHeight: periodogramHeight)
             }
         }
         // It may have changed while the plot was out of sight
