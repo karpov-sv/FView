@@ -2024,6 +2024,60 @@ final class Tests: XCTestCase {
         XCTAssertEqual(curve.bands.map(\.times.count), [10, 10, 10])
     }
 
+    func testPeriodChange() throws {
+        // Three visits, far enough for the cycles between them to be lost with a constant period, each at a level of its own
+        let middle = 60_000.0, f = 1 / 1.77, rate = -4e-6
+        let bend: Double = -0.5 * rate * f * f
+        func cycles(_ t: Double) -> Double { (f + bend * (t - middle)) * (t - middle) }
+        func wave(_ phase: Double) -> Double { 0.1 * cos(2 * .pi * phase) + 0.03 * sin(4 * .pi * phase) }
+        func visit(_ name: String, _ group: String, _ from: Double, level: Double, shift: Double = 0, errors: Double = 0.01) -> LightCurve.Band {
+            let t = (0..<130).map { (i: Int) -> Double in from + Double(i) * 0.2 + 0.03 * sin(Double(i * i)) }
+            let y = t.enumerated().map { i, t -> Double in
+                let noise: Double = 0.01 * sin(Double(i * i * 7) + from)
+                return level * (1 + wave(cycles(t) + shift) + noise)
+            }
+            return .init(name: name, group: group, times: t, values: y, errors: t.map { _ in level * errors })
+        }
+        let curve = LightCurve(bands: [visit("a", "s", 59000, level: 100), visit("b", "s", 60100, level: 250), visit("c", "s", 60974, level: 30)], timeUnit: "d", areMagnitudes: false)
+        let steady = try XCTUnwrap(PeriodChange(curve, period: 1.775, order: 1))
+        XCTAssertEqual(steady.rate.value, rate, accuracy: 5 * steady.rate.error)
+        XCTAssertLessThan(steady.rate.error, 1e-7)
+        XCTAssertEqual(steady.preferredOrder, 1)
+        XCTAssertGreaterThan(steady.reduced[0], 5 * steady.reduced[1])
+        for t in [59000.0, 60100, 60990] {
+            XCTAssertEqual(1 / steady.period(at: t).value, f + 2 * bend * (t - middle), accuracy: 1e-5)
+            // The same cycle as in the middle
+            XCTAssertEqual(steady.phase(t) - steady.phase(60110), cycles(t) - cycles(60110), accuracy: 0.03)
+        }
+        // At the maximum of light
+        let heights = (0..<1000).map { wave(Double($0) / 1000) }, highest = Double(heights.firstIndex(of: heights.max()!)!) / 1000
+        XCTAssertEqual((cycles(steady.extremum(isHighest: true)) - highest).remainder(dividingBy: 1), 0, accuracy: 0.02)
+        // More freedom is not asked for, and errors that are too small are found
+        XCTAssertEqual(try XCTUnwrap(PeriodChange(curve, period: 1.77, order: 2)).preferredOrder, 1)
+        let other = LightCurve(bands: curve.bands + [visit("d", "t", 59500, level: 10, shift: 0.3, errors: 0.001)], timeUnit: "d", areMagnitudes: false)
+        let both = try XCTUnwrap(PeriodChange(other, period: 1.77, order: 1))
+        XCTAssertEqual(both.rate.value, rate, accuracy: 5 * both.rate.error)
+        XCTAssertEqual(both.scales[0].group, "t")
+        XCTAssertGreaterThan(both.scales[0].scale, 4)
+        // Of another shape in time, so it spoils the fit if it has to be the same
+        XCTAssertGreaterThan(try XCTUnwrap(PeriodChange(other, period: 1.77, order: 1, isShared: true)).scales[0].scale, 2 * both.scales.last!.scale)
+        // With a trend, and nothing to be found in too short a curve
+        let bent = LightCurve(bands: curve.bands.map { .init(name: $0.name, group: $0.group, times: $0.times, values: zip($0.times, $0.values).map { (t: Double, y: Double) -> Double in y * (1 + 1e-3 * (t - 60000).remainder(dividingBy: 40)) }, errors: $0.errors) }, timeUnit: "d", areMagnitudes: false)
+        let detrended = try XCTUnwrap(PeriodChange(bent, period: 1.77, order: 1, trendWindow: 12))
+        XCTAssertEqual(detrended.rate.value, rate, accuracy: 1e-7)
+        XCTAssertNil(PeriodChange(LightCurve(bands: [.init(name: "", times: [1, 2, 3], values: [1, 2, 1], errors: nil)], timeUnit: "d", areMagnitudes: true), period: 1.77, order: 1))
+        XCTAssertNil(PeriodChange(curve, period: .nan, order: 1))
+        // Sectors of one survey go together, other files do not
+        func plot(_ telescope: String?) -> Plot {
+            var plot = Plot.points(x: [1, 2, 3], y: [1, 2, 3], xLabel: "t", yLabel: "f")
+            (plot.isLightCurve, plot.telescope) = (true, telescope)
+            return plot
+        }
+        let named = try XCTUnwrap(LightCurve([("tess_lc_39", plot(nil)), ("tess_lc_66", plot(nil)), ("atlas", plot(nil)), ("x1", plot("TESS")), ("y2", plot("TESS"))])).bands.map(\.group)
+        XCTAssertEqual([named[0], named[3]], [named[1], named[4]])
+        XCTAssertEqual(Set(named).count, 2)
+    }
+
     func testExtremum() throws {
         let (t, y, error) = variable(300, period: 0.567, span: 60), zero = 2_460_000.0
         // As `variable` makes it, in magnitudes

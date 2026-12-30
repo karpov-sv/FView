@@ -47,6 +47,21 @@ final class PeriodModel {
     /// Whether that is when it is the faintest, and not the brightest.
     var startsAtMinimum = false
     var isFolded = false
+
+    /// How the period is let to change: the order of the frequency as a polynomial of the time, or 0 if it is constant.
+    var changeOrder = 0 {
+        didSet { if changeOrder == 0 { forgetChange() } }
+    }
+    /// Whether the light curves of all the surveys and filters are of the same shape.
+    var sharesShape = false
+    /// The one that the light curve is folded with, if there is one.
+    private(set) var change: PeriodChange?
+    private(set) var isFittingChange = false
+    private(set) var changeProblem: String?
+    /// What it was fitted to.
+    private var changed: Fit?
+    private struct Fit: Equatable { let of: Int, window: Double?, sharesShape: Bool }
+    @ObservationIgnored private var fitting: Task<PeriodChange?, Never>?
     /// Whether the periodogram is seen under the light curve.
     var showsPlot = true
     /// Whether the aliases of the period are marked there.
@@ -104,7 +119,10 @@ final class PeriodModel {
     func trendWindow(of curve: LightCurve) -> Double? { removesTrend ? window ?? usualWindow(of: curve) : nil }
 
     /// Nil if the trends stay.
-    func removal(of curve: LightCurve) -> Removal? { trendWindow(of: curve).map { Removal(window: $0, signal: dip.flatMap { Trend.Signal($0) } ?? period.flatMap { Trend.Signal(period: $0) }) } }
+    func removal(of curve: LightCurve) -> Removal? { trendWindow(of: curve).map { window in
+        if let change { return Removal(window: window, signal: Trend.Signal(period: change.period(at: change.middle).value, change: change)) }
+        return Removal(window: window, signal: dip.flatMap { Trend.Signal($0) } ?? period.flatMap { Trend.Signal(period: $0) })
+    } }
 
     /// The trends of the bands, found together with what repeats with the period, if it is known. Nil if they stay.
     func trends(of curve: LightCurve) -> [Trend?]? {
@@ -129,7 +147,7 @@ final class PeriodModel {
         period.flatMap { period in [1, 2, 0.5].lazy.compactMap { ratio in self.boxes?.peaks.first { abs($0.period * ratio / period - 1) < 1e-9 }?.middle }.first }
     }
     /// That, or the maximum or the minimum, or the first point if there is nothing else.
-    func usualEpoch(of curve: LightCurve) -> Double { middle ?? extremum(of: curve) ?? known(curve).epoch ?? 0 }
+    func usualEpoch(of curve: LightCurve) -> Double { change?.extremum(isHighest: startsAtMinimum == curve.areMagnitudes) ?? middle ?? extremum(of: curve) ?? known(curve).epoch ?? 0 }
 
     private func extremum(of curve: LightCurve) -> Double? {
         guard let period else { return nil }
@@ -187,8 +205,37 @@ final class PeriodModel {
     }
 
     func choose(_ new: Double?) {
-        guard let new else { return period = nil }
-        if new.isFinite, new > 0 { period = new }
+        if let new { guard new.isFinite, new > 0 else { return } }
+        // Starting from another one it may be another too
+        if new != period { forgetChange() }
+        period = new
+    }
+
+    private func forgetChange() {
+        fitting?.cancel()
+        (change, changed, changeProblem, isFittingChange) = (nil, nil, nil, false)
+    }
+
+    private func fit(of curve: LightCurve) -> Fit { Fit(of: curve.fingerprint, window: trendWindow(of: curve), sharesShape: sharesShape) }
+
+    /// Whether the points or how they are fitted have changed since.
+    func isChangeOutdated(for curve: LightCurve) -> Bool { changed.map { $0 != fit(of: curve) } ?? false }
+
+    /// Starting from the period chosen.
+    func fitChange(of curve: LightCurve) {
+        guard let period, changeOrder > 0 else { return }
+        forgetChange()
+        isFittingChange = true
+        let order = changeOrder, fit = fit(of: curve), harmonics = periodogram?.fittedHarmonics ?? 3
+        let worker = Task.detached(priority: .userInitiated) { PeriodChange(curve, period: period, order: order, trendWindow: fit.window, isShared: fit.sharesShape, harmonics: harmonics) }
+        fitting = worker
+        Task {
+            let new = await worker.value
+            guard fitting == worker, !worker.isCancelled else { return }
+            isFittingChange = false
+            guard let new else { return changeProblem = "There are too few points for this, or they are over less than three periods" }
+            (change, changed, isFolded) = (new, fit, true)
+        }
     }
 
     /// Takes the highest place next to that clicked, as peaks are often narrower than the pointer can tell.
@@ -210,11 +257,19 @@ final class PeriodModel {
 
     func clear() {
         cancel()
+        forgetChange()
         (periodogram, boxes) = (nil, nil)
         (period, epoch, problem, hovered, isFolded) = (nil, nil, nil, nil, false)
     }
 
-    func phase(of time: Double, in curve: LightCurve) -> Double? { period.map { Periodogram.phases([time], period: $0, epoch: epoch ?? usualEpoch(of: curve))[0] } }
+    func phase(of time: Double, in curve: LightCurve) -> Double? { period.map { phases([time], period: $0, epoch: epoch ?? usualEpoch(of: curve))[0] } }
+
+    /// From 0 to 1, also if the period changes.
+    private func phases(_ times: [Double], period: Double, epoch: Double) -> [Double] {
+        guard let change else { return Periodogram.phases(times, period: period, epoch: epoch) }
+        let start = change.phase(epoch)
+        return Periodogram.phases(times.map { change.phase($0) - start }, period: 1, epoch: 0)
+    }
 
     /// The phases plotted, with the whole cycle in the middle, as in lcserver, and what is at its ends seen on both sides.
     private static let phases = -0.6...1.6
@@ -232,7 +287,7 @@ final class PeriodModel {
         let epoch = epoch ?? usualEpoch(of: curve)
         for i in data.series.indices {
             var series = data.series[i]
-            let phases = Periodogram.phases(series.x, period: period, epoch: epoch)
+            let phases = phases(series.x, period: period, epoch: epoch)
             if measured.contains(i) {
                 let medians = Periodogram.medians(phases: phases, values: series.y)
                 data.series.append(.init(x: Self.repeated(medians.phases), y: Self.copied(medians.values), style: .points,
@@ -243,7 +298,7 @@ final class PeriodModel {
             series.error = series.error.map(Self.copied)
             data.series[i] = series
         }
-        if let dip {
+        if change == nil, let dip {
             let half = dip.duration / dip.period / 2, middle = Periodogram.phases([dip.middle], period: period, epoch: epoch)[0]
             for cycle in [-1.0, 0, 1] {
                 let place = middle + cycle, dip = place - half...place + half
@@ -252,7 +307,8 @@ final class PeriodModel {
                 data.markers.append(.init(x: seen.lowerBound, end: seen.upperBound, label: "", isDimmed: true))
             }
         }
-        (data.xRange, data.xLabel) = (Self.phases, "Phase, with a period of " + Self.text(period) + (curve.timeUnit.map { " " + $0 } ?? ""))
+        let unit = curve.timeUnit.map { " " + $0 } ?? ""
+        (data.xRange, data.xLabel) = (Self.phases, "Phase, with a period of " + Self.text(change.map { $0.period(at: $0.middle).value } ?? period) + unit + (change == nil ? "" : " that changes"))
         return data
     }
 
@@ -599,10 +655,11 @@ struct PeriodView<Bands: View>: View {
             if dip.duration > 0.25 * dip.period { warning("This is too long for an eclipse, so the star may change all the time. Use Lomb–Scargle instead") }
             if dip.isAlternating { warning("Every other dip is deeper, so the period is likely to be twice as long") }
         }
+        change
         InspectorRow("Epoch") {
             field("Epoch", $model.epoch, usual: model.usualEpoch(of: curve), digits: 12)
             // The middle of a dip is known better
-            if model.middle == nil {
+            if model.middle == nil || model.change != nil {
                 Picker("Epoch of the", selection: $model.startsAtMinimum) {
                     Text("Max").tag(false)
                     Text("Min").tag(true)
@@ -613,4 +670,48 @@ struct PeriodView<Bands: View>: View {
         .help("The time when the phase is 0. If left empty, it is the middle of the dip, if one was found, or else the maximum or the minimum of light, by a smooth curve in the band with the most points")
         Toggle("Fold", isOn: $model.isFolded).disabled(model.period == nil).help("Plot the light curve against the phase, a whole cycle with parts of it repeated on both sides, with the medians")
     }
+
+    @ViewBuilder
+    private var change: some View {
+        InspectorRow("Change") {
+            Picker("Change", selection: $model.changeOrder) {
+                Text("None").tag(0)
+                Text("Steady").tag(1)
+                ForEach(2...PeriodChange.maxOrder, id: \.self) { Text("Order \($0)").tag($0) }
+            }
+            .labelsHidden().fixedSize()
+            if model.changeOrder > 0 {
+                Button("Fit") { model.fitChange(of: curve) }.disabled(model.period == nil || model.isFittingChange)
+                    .help("Fits the period and its change to the light curve, starting from the period above, and folds it with what is found")
+                if model.isFittingChange { ProgressView().controlSize(.small) }
+            }
+        }
+        .help("Whether the period changes with time: steadily, or as a polynomial of this order for more than that")
+        if model.changeOrder > 0, Set(curve.bands.map(\.group)).count > 1 {
+            InspectorRow { Toggle("Same shape for all", isOn: $model.sharesShape) } title: { Text("") }
+                .help("Fit the light curves of all the surveys and filters with the same shape, and not only those of the same survey in the same filter. This links their phases, but is only right if they do look the same")
+        }
+        if let problem = model.changeProblem { warning(problem) }
+        if let change = model.change {
+            let period = change.period(at: change.middle), rate = change.rate, best = change.preferredOrder
+            Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 8, verticalSpacing: 3) {
+                InspectorValue(title: PeriodModel.label("Period", curve.timeUnit), value: Self.text(period)).help("In the middle of the light curve, at " + String(format: "%.8g", change.middle))
+                InspectorValue(title: "Rate", value: Self.text(rate, digits: 3)).help("How much the period changes in a unit of time, in the same units, in the middle of the light curve")
+                if LightCurve.day(curve.timeUnit) != nil {
+                    let yearly = 365.25 * 86400.0
+                    InspectorValue(title: "Rate, s/yr", value: Self.text(.init(value: rate.value * yearly, error: rate.error * yearly), digits: 3)).help("The same, in seconds per year")
+                }
+                InspectorValue(title: "From, to", value: PeriodModel.text(change.period(at: change.start).value) + ", " + PeriodModel.text(change.period(at: change.end).value)).help("The period at the first point and at the last one")
+                InspectorValue(title: "χ² ratio", value: String(format: "%.3g", change.reduced[0] / change.reduced[change.order])).help("How many times worse the best constant period fits")
+            }
+            .inspectorValues()
+            if best < change.order { warning(best == 0 ? "The points do not ask for a change: a constant period is enough" : best == 1 ? "A steady change is enough for these points" : "A change of order \(best) is enough for these points") }
+            if let doubt = change.doubt {
+                warning(String(format: "The number of cycles between %.6g and %.6g is not certain: %.0f, or ", doubt.from, doubt.to, doubt.cycles) + doubt.others.map { abs($0) == 1 ? ($0 > 0 ? "one more" : "one less") : "\(abs($0)) " + ($0 > 0 ? "more" : "less") }.joined(separator: " or "))
+            }
+            if model.isChangeOutdated(for: curve) { warning("The points have changed since, or the trend or the shape. Fit it again for these") }
+        }
+    }
+
+    private static func text(_ value: LineFit.Value, digits: Int = 8) -> String { String(format: "%.\(digits)g ± %.2g", value.value, value.error) }
 }

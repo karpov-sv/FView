@@ -180,7 +180,7 @@ struct PeriodFit {
     private func chi2(_ frequency: Double, harmonics: Int) -> Double { bands.reduce(rest) { $0 + $1.solve(frequency, harmonics: harmonics).chi2 } }
 
     /// The cosine and the sine of each harmonic.
-    fileprivate static func fill(_ h: UnsafeMutableBufferPointer<Double>, _ cycles: Double, _ n: Int) {
+    static func fill(_ h: UnsafeMutableBufferPointer<Double>, _ cycles: Double, _ n: Int) {
         let angle = 2 * Double.pi * (cycles - cycles.rounded(.down)), c = cos(angle), s = sin(angle)
         var (re, im) = (c, s)
         for k in 0..<n {
@@ -231,14 +231,17 @@ struct PeriodFit {
 
     /// The scatter of the means of the residuals over a tenth of a cycle, to that expected of white noise (Pont, Zucker & Queloz 2006). One if there are too few points to tell.
     private func redness(_ frequency: Double) -> Double {
-        let times = bands.flatMap(\.times)
-        var residuals = bands.flatMap { $0.residuals(frequency, harmonics: harmonics) }
-        let mean = residuals.reduce(0, +) / Double(residuals.count)
+        Self.redness(bands.flatMap(\.times), bands.flatMap { $0.residuals(frequency, harmonics: harmonics) }, frequency: frequency)
+    }
+
+    static func redness(_ times: [Double], _ residuals: [Double], frequency: Double) -> Double {
+        var residuals = residuals
+        let start = times.min() ?? 0, mean = residuals.reduce(0, +) / Double(residuals.count)
         for i in residuals.indices { residuals[i] -= mean }
         var bins: [Int: (sum: Double, squares: Double, count: Int)] = [:]
         for (time, residual) in zip(times, residuals) {
-            let its = bins[Int(time * frequency * 10), default: (0, 0, 0)]
-            bins[Int(time * frequency * 10)] = (its.sum + residual, its.squares + residual * residual, its.count + 1)
+            let place = Int((time - start) * frequency * 10), its = bins[place, default: (0, 0, 0)]
+            bins[place] = (its.sum + residual, its.squares + residual * residual, its.count + 1)
         }
         let full = bins.values.filter { $0.count > 1 }
         guard full.count >= 3 else { return 1 }
@@ -258,6 +261,12 @@ struct PeriodFit {
         guard let n = (1...max(harmonics, 1)).last(where: { band.times.count - band.columns > 2 * $0 + 2 && gap * Double($0 + 1) < 1 }) else { return nil }
         let coefficients = band.solve(1 / period, harmonics: n).coefficients
         guard coefficients.contains(where: { $0 != 0 }) else { return nil }
+        return extremum(of: coefficients, isHighest: isHighest)
+    }
+
+    /// Of the harmonics alone.
+    static func extremum(of coefficients: [Double], isHighest: Bool) -> Double {
+        let n = coefficients.count / 2
         var h = [Double](repeating: 0, count: 2 * n)
         func height(_ phase: Double) -> Double {
             h.withUnsafeMutableBufferPointer { fill($0, phase, n) }

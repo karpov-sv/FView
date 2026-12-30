@@ -34,7 +34,7 @@ public struct Trend: Sendable {
         for part in columns.parts { for (row, value) in zip(part.rows, Self.spline(part, part.rows.map { y[$0] }, isUsed: part.rows.map { !isSlow || !signal!.isInDip(t[$0]) })) { fitted[row] = value } }
         let median = Periodogram.median(y), scatter = 1.4826 * Periodogram.median(y.map { abs($0 - median) })
         isRatio = !areMagnitudes && median > 3 * scatter && fitted.allSatisfy { $0 > 0 }
-        if let signal, !isSlow, let better = Self.refined(fitted, t, y, columns, isRatio: isRatio, period: signal.period) { fitted = better }
+        if let signal, !isSlow, let better = Self.refined(fitted, t, y, columns, isRatio: isRatio, signal) { fitted = better }
         (self.times, self.values, self.window) = (t, fitted, window)
         level = Periodogram.median(fitted)
     }
@@ -44,18 +44,22 @@ public struct Trend: Sendable {
         public let period: Double
         /// Of a dip, if it is one, at half of its depth.
         public let middle, duration: Double?
+        /// If the period changes.
+        public let change: PeriodChange?
 
-        public init?(period: Double, middle: Double? = nil, duration: Double? = nil) {
+        public init?(period: Double, middle: Double? = nil, duration: Double? = nil, change: PeriodChange? = nil) {
             guard period > 0, period.isFinite else { return nil }
-            (self.period, self.middle, self.duration) = (period, middle, duration)
+            (self.period, self.middle, self.duration, self.change) = (period, middle, duration, change)
         }
 
-        public init?(_ dip: BoxSearch.Peak) { self.init(period: dip.period, middle: dip.middle, duration: dip.duration) }
+        public init?(_ dip: BoxSearch.Peak, change: PeriodChange? = nil) { self.init(period: dip.period, middle: dip.middle, duration: dip.duration, change: change) }
+
+        fileprivate func cycles(from start: Double, to time: Double) -> Double { change.map { $0.phase(time) - $0.phase(start) } ?? (time - start) / period }
 
         /// Whether it is in the dip or next to it.
         fileprivate func isInDip(_ time: Double) -> Bool {
             guard let middle, let duration else { return false }
-            return abs((time - middle).remainder(dividingBy: period)) < duration
+            return abs(cycles(from: middle, to: time).remainder(dividingBy: 1)) * period < duration
         }
     }
 
@@ -212,12 +216,12 @@ public struct Trend: Sendable {
     // MARK: Under a period
 
     /// The trend fitted together with what repeats with a period, of any shape: straight lines between points of the phase. Nil if there are too few points for that.
-    private static func refined(_ trend: [Double], _ t: [Double], _ y: [Double], _ columns: Columns, isRatio: Bool, period: Double) -> [Double]? {
+    private static func refined(_ trend: [Double], _ t: [Double], _ y: [Double], _ columns: Columns, isRatio: Bool, _ signal: Signal) -> [Double]? {
         let bins = min(t.count / 10, 100), m = columns.count
         guard bins >= 4 else { return nil }
         // Of each point: that of the phase before it, and how far it is on the way to the next one
         let places = t.map { time -> (at: Int, part: Double) in
-            let cycles = (time - t[0]) / period, place = (cycles - cycles.rounded(.down)) * Double(bins), at = min(Int(place), bins - 1)
+            let cycles = signal.cycles(from: t[0], to: time), place = (cycles - cycles.rounded(.down)) * Double(bins), at = min(Int(place), bins - 1)
             return (at, place - Double(at))
         }
         var trend = trend, kept = [Bool](repeating: true, count: t.count)

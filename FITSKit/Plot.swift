@@ -31,6 +31,8 @@ public struct Plot: Sendable {
     public var wavelengthUnit: String?
     /// Whether the wavelengths are known to be the vacuum ones, and not those in the air.
     public var isVacuum = false
+    /// That it was observed with, by the header.
+    public var telescope: String?
     /// Whether the horizontal axis is one of time, and the unit of it if known: d, h, min or s.
     public var isLightCurve = false
     public var timeUnit: String?
@@ -299,6 +301,7 @@ extension FITSFile {
         case .table(let rows, let columns): plot = try? tablePlot(hdu, rows: rows, columns: columns)
         }
         guard var plot = plot else { return nil }
+        plot.telescope = hdu.header.string("TELESCOP") ?? hdus.first?.header.string("TELESCOP")
 
         plot.series = plot.series.map(Self.cleaned).filter { series in
             let count = series.y.lazy.filter(\.isFinite).prefix(2).count

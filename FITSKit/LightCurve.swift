@@ -6,10 +6,13 @@ public struct LightCurve: Sendable {
     public struct Band: Sendable {
         /// Empty if there is only one.
         public let name: String
+        /// The same for those that have the same shape: of one survey, in one filter.
+        public let group: String
         public let times, values: [Double]
         public let errors: [Double]?
 
-        public init(name: String, times: [Double], values: [Double], errors: [Double]?) {
+        public init(name: String, group: String? = nil, times: [Double], values: [Double], errors: [Double]?) {
+            self.group = group ?? name
             (self.name, self.times, self.values, self.errors) = (name, times, values, errors?.count == values.count ? errors : nil)
         }
     }
@@ -39,9 +42,17 @@ public struct LightCurve: Sendable {
         guard let first = plots.first?.plot, first.isLightCurve else { return nil }
         self.init(bands: plots.filter(\.plot.isLightCurve).flatMap { name, plot in
             plot.series.filter { !$0.isFlagged }.map { series in
-                Band(name: [plots.count > 1 ? name : "", series.band ?? ""].filter { !$0.isEmpty }.joined(separator: " "), times: series.x, values: series.y, errors: series.error)
+                Band(name: [plots.count > 1 ? name : "", series.band ?? ""].filter { !$0.isEmpty }
+                    .joined(separator: " "), group: Self.survey(plot, name) + " " + (series.band ?? ""), times: series.x, values: series.y, errors: series.error)
             }
         }, timeUnit: first.timeUnit, areMagnitudes: first.invertedY)
+    }
+
+    /// By the telescope, or by the letters that the name of the file begins with, as those of the sectors of TESS.
+    private static func survey(_ plot: Plot, _ name: String) -> String {
+        if let telescope = plot.telescope { return telescope.lowercased() }
+        let letters = name.prefix { $0.isLetter }.lowercased()
+        return letters.isEmpty ? name : letters
     }
 
     public var times: [Double] { bands.flatMap(\.times) }
@@ -62,19 +73,19 @@ public struct LightCurve: Sendable {
     /// Points to be used, with one over the squares of the errors, or ones if there are none in any of the bands.
     struct Prepared {
         /// The values are about their weighted mean, which is the level.
-        var times: [Double], values: [Double], weights: [Double], level = 0.0
+        var times: [Double], values: [Double], weights: [Double], level = 0.0, group = ""
     }
 
     /// Points without a positive error are left out, unless most of a band are such.
     func prepared() -> (bands: [Prepared], hasErrors: Bool) {
-        var kept: [(times: [Double], values: [Double], errors: [Double]?)] = bands.compactMap { band in
+        var kept: [(times: [Double], values: [Double], errors: [Double]?, group: String)] = bands.compactMap { band in
             var rows = band.times.indices.filter { band.times[$0].isFinite && band.values[$0].isFinite }, errors: [Double]?
             if let all = band.errors {
                 let known = rows.filter { all[$0].isFinite && all[$0] > 0 }
                 if known.count * 2 > rows.count { (rows, errors) = (known, known.map { all[$0] }) }
             }
             // One point tells nothing but its own level
-            return rows.count > 1 ? (rows.map { band.times[$0] }, rows.map { band.values[$0] }, errors) : nil
+            return rows.count > 1 ? (rows.map { band.times[$0] }, rows.map { band.values[$0] }, errors, band.group) : nil
         }
         func scatter(_ values: [Double]) -> Double {
             let median = Periodogram.median(values)
@@ -96,10 +107,10 @@ public struct LightCurve: Sendable {
                 }
             }
         }
-        return (kept.map { times, values, errors in
+        return (kept.map { times, values, errors, group in
             let weights = errors?.map { 1 / ($0 * $0) } ?? [Double](repeating: 1, count: values.count), total = weights.reduce(0, +)
             let mean = zip(values, weights).reduce(0) { $0 + $1.0 * $1.1 } / total
-            return Prepared(times: times, values: values.map { $0 - mean }, weights: weights, level: mean)
+            return Prepared(times: times, values: values.map { $0 - mean }, weights: weights, level: mean, group: group)
         }, hasErrors)
     }
 }
