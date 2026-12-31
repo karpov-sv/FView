@@ -44,6 +44,10 @@ final class PeriodModel {
     private(set) var period: Double?
     /// When the phase is 0. Nil for the usual.
     var epoch: Double?
+    /// That which the file has.
+    @ObservationIgnored var given: Transit?
+    /// Whether the period is that of the file.
+    private var isGiven: Bool { change == nil && given.map { given in period.map { abs($0 / given.period - 1) < 1e-6 } ?? false } ?? false }
     /// Whether that is when it is the faintest, and not the brightest.
     var startsAtMinimum = false
     var isFolded = false
@@ -179,7 +183,7 @@ final class PeriodModel {
         period.flatMap { period in [1, 2, 0.5].lazy.compactMap { ratio in self.boxes?.peaks.first { abs($0.period * ratio / period - 1) < 1e-9 }?.middle }.first }
     }
     /// That, or the maximum or the minimum, or the first point if there is nothing else.
-    func usualEpoch(of curve: LightCurve) -> Double { change?.extremum(isHighest: startsAtMinimum == curve.areMagnitudes) ?? middle ?? extremum(of: curve) ?? known(curve).epoch ?? 0 }
+    func usualEpoch(of curve: LightCurve) -> Double { change?.extremum(isHighest: startsAtMinimum == curve.areMagnitudes) ?? middle ?? (isGiven ? given?.epoch : nil) ?? extremum(of: curve) ?? known(curve).epoch ?? 0 }
 
     private func extremum(of curve: LightCurve) -> Double? {
         guard let period else { return nil }
@@ -371,6 +375,12 @@ final class PeriodModel {
         let unit = curve.timeUnit.map { " " + $0 } ?? ""
         (data.xRange, data.xLabel) = (Self.phases, "Phase, with a period of " + Self.text(change.map { $0.period(at: $0.middle).value } ?? period) + unit + (change == nil ? "" : " that changes"))
         return data
+    }
+
+    /// The model of the transits of the file, folded as the points are.
+    func foldedModel(_ curve: LightCurve) -> (x: [Double], y: [Double])? {
+        guard isGiven, let given, let period else { return nil }
+        return given.folded(middle: Periodogram.phases([given.epoch], period: period, epoch: epoch ?? usualEpoch(of: curve))[0], over: Self.phases)
     }
 
     /// The periodogram, against the period.
@@ -672,6 +682,15 @@ struct PeriodView<Bands: View>: View {
                 if model.isOutdated(for: curve) { warning("The points have changed since, or the trend. Find it again for these") }
                 if model.isInTrend(of: curve) { warning(model.dip == nil ? "The period is not much shorter than the window of the trend, so it may be a wrong one, as twice the true one" : "The dip is not much shorter than the window of the trend, which may have taken a part of it") }
                 Divider()
+                if let given = model.given {
+                    InspectorRow("In the file") {
+                        Button(PeriodModel.text(given.period)) {
+                            model.choose(given.period)
+                            (model.epoch, model.isFolded) = (nil, true)
+                        }
+                    }
+                    .help("The period of the transits that the pipeline has found. Click to fold the light curve with it")
+                }
                 chosen
             }
             .inspectorControls()

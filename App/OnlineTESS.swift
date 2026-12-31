@@ -27,7 +27,14 @@ extension OnlineData {
         status = "Asking TESScut…"
         tess.chosen = []
         var cutouts: [MAST.Product] = [], failures: [String] = []
-        do { cutouts = try MAST.cutouts(try await Self.get(MAST.sectors(ra: at.ra, dec: at.dec))) } catch {
+        do {
+            let sectors = try await Self.get(MAST.sectors(ra: at.ra, dec: at.dec))
+            cutouts = try MAST.cutouts(sectors)
+            tess.found = (asked, MAST.sections(cutouts))
+            // They can do without their dates
+            if let url = MAST.images(of: sectors), let images = try? await Self.get(url, timeout: 15) { cutouts = try MAST.cutouts(sectors, images: images) }
+            try Task.checkCancellation()
+        } catch {
             try Task.checkCancellation()
             failures.append("Cutouts: \(error.localizedDescription)")
         }
@@ -126,10 +133,12 @@ struct TESSView: View {
         HStack {
             Text(product.sectors).monospacedDigit()
             if let exposure = product.exposure { Text("\(exposure.formatted()) s").foregroundStyle(.secondary).monospacedDigit() }
+            if product.kind == .cutout, let dates = product.dates { Text(dates).foregroundStyle(.secondary).monospacedDigit() }
             Spacer()
+            if product.kind == .cutout, let place = product.place { Text(place).font(.caption).foregroundStyle(.secondary) }
             if let star = product.star { Text(star).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle) }
             if let distance = product.distance { Text(String(format: "%.1f″", distance)).font(.caption).foregroundStyle(.tertiary).monospacedDigit() }
         }
-        .help(product.kind == .cutout ? "Images of the whole sector around the position" : product.name)
+        .help(product.kind == .cutout ? "Images of the whole sector around the position" : [product.name, product.dates].compactMap { $0 }.joined(separator: "\n"))
     }
 }

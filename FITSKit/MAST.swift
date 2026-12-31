@@ -10,13 +10,24 @@ public enum MAST {
         public let pipeline: String
         /// The last one, for a search for transits over several of them.
         public let sector: Int
-        /// In seconds. Nil for the cutouts, where it is that of all the images of the sector.
+        /// In seconds, from one to the next. Nil if it is not known.
         public let exposure: Double?
         /// The star that it is of, and how far it is from the position, in arcseconds.
         public let star: String?
         public let distance: Double?
+        /// When it was observed, as modified Julian dates.
+        public fileprivate(set) var time: ClosedRange<Double>?
+        /// The camera and the CCD.
+        public fileprivate(set) var place: String?
         /// The address in the archive.
         let uri: String
+        public var dates: String? {
+            time.map { time in
+                let style = Date.ISO8601FormatStyle(timeZone: .gmt).year().month().day()
+                let days = [time.lowerBound, time.upperBound].map { Date(timeIntervalSince1970: ($0 - 40587) * 86400).formatted(style) }
+                return days[0] == days[1] ? days[0] : days.joined(separator: " – ")
+            }
+        }
         public var id: String { uri }
         public var sectors: String {
             guard kind == .transits, let match = name.firstMatch(of: /-s([0-9]{4})-s([0-9]{4})-/), let first = Int(match.1), let last = Int(match.2), first < last else { return "Sector \(sector)" }
@@ -44,28 +55,35 @@ public enum MAST {
 
     /// - Parameter radius: In arcseconds.
     public static func search(ra: Double, dec: Double, radius: Double = pixel) -> URL {
-        let request: [String: Any] = [
-            "service": "Mast.Caom.Filtered.Position", "format": "json", "pagesize": 5000, "page": 1,
-            "params": ["columns": "*", "position": String(format: "%.6f, %.6f, %.6f", ra, dec, radius / 3600),
-                       "filters": [["paramName": "obs_collection", "values": ["TESS", "HLSP"]], ["paramName": "dataproduct_type", "values": ["timeseries"]]]] as [String: Any],
-        ]
+        invoke("Mast.Caom.Filtered.Position", ["columns": "*", "position": String(format: "%.6f, %.6f, %.6f", ra, dec, radius / 3600),
+                                               "filters": [["paramName": "obs_collection", "values": ["TESS", "HLSP"]], ["paramName": "dataproduct_type", "values": ["timeseries"]]]])
+    }
+
+    private static func invoke(_ service: String, _ parameters: [String: Any]) -> URL {
+        let request: [String: Any] = ["service": service, "format": "json", "pagesize": 5000, "page": 1, "params": parameters]
         var parts = URLComponents(string: "https://mast.stsci.edu/api/v0/invoke")!
         parts.queryItems = [URLQueryItem(name: "request", value: String(decoding: (try? JSONSerialization.data(withJSONObject: request, options: .sortedKeys)) ?? Data(), as: UTF8.self))]
         return parts.url!
     }
 
     /// Nil if it is still being looked for, and is to be asked for again.
-    public static func products(_ data: Data) throws -> [Product]? {
+    private static func rows(_ data: Data) throws -> [[String: Any]]? {
         guard let answer = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw VizieR.Failure("MAST has given no answer") }
         let status = answer["status"] as? String
         if status == "EXECUTING" { return nil }
         guard status == "COMPLETE", let rows = answer["data"] as? [[String: Any]] else { throw VizieR.Failure((answer["msg"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "MAST could not find it") }
+        return rows
+    }
+
+    /// Nil as there.
+    public static func products(_ data: Data) throws -> [Product]? {
+        guard let rows = try rows(data) else { return nil }
         var known = Set<String>()
         return rows.flatMap { row -> [Product] in
             guard let uri = row["dataURL"] as? String, uri.hasPrefix("mast:"), let pipeline = row["provenance_name"] as? String, let sector = (row["sequence_number"] as? NSNumber)?.intValue,
                   [".fits", ".fits.gz"].contains(where: uri.hasSuffix), row["project"] as? String ?? "TESS" == "TESS" else { return [] }
             let exposure = (row["t_exptime"] as? NSNumber)?.doubleValue, star = (row["target_name"] as? String).map { $0.allSatisfy(\.isNumber) ? "TIC \($0)" : $0 }, distance = (row["distance"] as? NSNumber)?.doubleValue
-            func product(_ kind: Product.Kind, _ uri: String) -> Product { Product(kind: kind, pipeline: pipeline, sector: sector, exposure: exposure, star: star, distance: distance, uri: uri) }
+            func product(_ kind: Product.Kind, _ uri: String) -> Product { Product(kind: kind, pipeline: pipeline, sector: sector, exposure: exposure, star: star, distance: distance, time: time(row), uri: uri) }
             if uri.hasSuffix("_dvt.fits") { return [product(.transits, uri)] }
             var found = [product(.lightCurve, uri)]
             // Next to them, but not told of
@@ -76,11 +94,37 @@ public enum MAST {
 
     public static func sectors(ra: Double, dec: Double) -> URL { cut("sector", ra, dec, [("radius", "0")]) }
 
+    private static func time(_ row: [String: Any]) -> ClosedRange<Double>? {
+        guard let start = (row["t_min"] as? NSNumber)?.doubleValue, let end = (row["t_max"] as? NSNumber)?.doubleValue, (0...1e6).contains(start), (start...1e6).contains(end) else { return nil }
+        return start...end
+    }
+
     /// Parts of the full images around the position, that can be cut out.
-    public static func cutouts(_ data: Data) throws -> [Product] {
+    /// - Parameter images: What MAST tells about these images, asked for by `images(of:)`. Nil if it does not.
+    public static func cutouts(_ data: Data, images: Data? = nil) throws -> [Product] {
+        let known = Dictionary((images.flatMap { try? rows($0) } ?? []).compactMap { row in (row["obs_id"] as? String).map { ($0, row) } }, uniquingKeysWith: { first, _ in first })
+        var sectors = Set<Int>()
+        return try parts(data).filter { sectors.insert($0.sector).inserted }.sorted { $0.sector < $1.sector }.map { part in
+            let row = known[part.name]
+            // They tell the time without that lost to the cosmic rays and the readout
+            let exposure = (row?["t_exptime"] as? NSNumber).map { ($0.doubleValue / 0.792 / 10).rounded() * 10 }
+            return Product(kind: .cutout, pipeline: "TESScut", sector: part.sector, exposure: exposure, star: nil, distance: nil, time: row.flatMap(time), place: part.place, uri: "TESScut \(part.sector)")
+        }
+    }
+
+    private static func parts(_ data: Data) throws -> [(name: String, sector: Int, place: String?)] {
         guard let answer = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let rows = answer["results"] as? [[String: Any]] else { throw VizieR.Failure("TESScut has given no answer") }
-        let sectors = Set(rows.compactMap { ($0["sector"] as? String).flatMap { Int($0) } })
-        return sectors.sorted().map { Product(kind: .cutout, pipeline: "TESScut", sector: $0, exposure: nil, star: nil, distance: nil, uri: "TESScut \($0)") }
+        return rows.compactMap { row in
+            guard let sector = (row["sector"] as? String).flatMap({ Int($0) }) else { return nil }
+            let place = (row["camera"] as? String).flatMap { camera in (row["ccd"] as? String).map { "camera \(camera), CCD \($0)" } }
+            return (row["sectorName"] as? String ?? "", sector, place)
+        }
+    }
+
+    /// Asks for the dates and the exposures of the full images that the cutouts are of. Nil if there are none.
+    public static func images(of data: Data) -> URL? {
+        guard let names = try? parts(data).map(\.name).filter({ !$0.isEmpty }), !names.isEmpty else { return nil }
+        return invoke("Mast.Caom.Filtered", ["columns": "*", "filters": [["paramName": "obs_collection", "values": ["TESS"]], ["paramName": "dataproduct_type", "values": ["image"]], ["paramName": "obs_id", "values": names]]])
     }
 
     /// With the best known pipelines first, and the pixels last.

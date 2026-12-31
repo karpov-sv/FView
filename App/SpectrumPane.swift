@@ -99,6 +99,7 @@ final class SpectrumModel {
         self.marks = marks
         // It may have been shown before
         (lines, selectedLine, nextModel) = (options.fittedLines, options.selectedLine, options.lineModel)
+        options.period.given = plot.transit
     }
 
     /// What the selected line is, if told by hand.
@@ -532,9 +533,18 @@ final class SpectrumModel {
         let composition = composition(isLogarithmic: isLogarithmic)
         var data = composition.data
         // The lines fitted are of the time
-        if isFolded, let curve { return period.folded(data, curve, measured: data.series.indices.filter { !data.series[$0].isFlagged }) }
+        func model(_ line: (x: [Double], y: [Double]), opacity: Double) -> PlotData.Series {
+            .init(x: line.x, y: line.y.map { $0 * composition.change.scale + composition.change.shift }, colour: .systemRed.withAlphaComponent(opacity), isReadable: false)
+        }
+        if isFolded, let curve {
+            var folded = period.folded(data, curve, measured: data.series.indices.filter { !data.series[$0].isFlagged })
+            if let line = period.foldedModel(curve) { folded.series.append(model(line, opacity: 1)) }
+            return folded
+        }
         // The lines are fitted with the trend
         if isFlat { return data }
+        // Many transits together would hide the points
+        if let line = plot.transit?.model { data.series.append(model(line, opacity: 0.6)) }
         if let trends {
             let all = [(trends.own, composition.change)] + (overplot?.others ?? []).map { (trends.others[$0.id] ?? [], composition.changes[$0.id] ?? (1, 0)) }
             for (trends, change) in all { data.addTrends(trends, change) }

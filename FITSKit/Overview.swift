@@ -25,6 +25,7 @@ public enum Overview {
         for (title, value) in [("Telescope", text("TELESCOP")), ("Instrument", text("INSTRUME", "DETNAM", "CAMERA")), ("Filter", text("FILTER", "FILTNAM", "FILTER1", "BAND"))] {
             if let value { rows.append(Row(title, value)) }
         }
+        rows += survey(text)
         if var date = text("DATE-OBS", "DATE_OBS") {
             if !date.contains("T"), let time = text("TIME-OBS", "UTC-OBS", "UT"), time.contains(":") { date += " " + time }
             rows.append(Row("Observed", date.replacing("T", with: " ")))
@@ -36,8 +37,42 @@ public enum Overview {
             let isInDays = headers.lazy.flatMap(\.cards).first { ["EXPTIME", "EXPOSURE"].contains($0.key) && $0.value.flatMap(Double.init) == exposure }?.comment.hasPrefix("[d]") == true
             rows.append(Row("Exposure", isInDays && exposure >= 1 ? String(format: "%.6g d", exposure) : String(format: "%.6g s", isInDays ? exposure * 86400 : exposure)))
         }
+        if let transit = Transit(hdu.header) {
+            rows.append(Row("Transits", (transit.count.map { "\($0), " } ?? "") + String(format: "every %.7g d", transit.period)))
+            rows.append(Row("Epoch", String(format: "%.5f", transit.epoch)))
+            if let depth = transit.depth { rows.append(Row("Depth", String(format: "%.4g %%", 100 * depth), note: transit.signalToNoise.map { String(format: "S/N %.3g", $0) } ?? "")) }
+            if let duration = transit.duration { rows.append(Row("Duration", String(format: "%.3g h", 24 * duration))) }
+        }
         if let airmass = text("AIRMASS").flatMap(Double.init), airmass >= 1 { rows.append(Row("Airmass", String(format: "%.3g", airmass))) }
         return rows + coordinates(of: hdu, primary: primary)
+    }
+
+    /// When and where TESS or Kepler saw the star, and what it is by their catalogues.
+    private static func survey(_ text: (String...) -> String?) -> [Row] {
+        guard text("TELESCOP").flatMap(Mission.init) != nil else { return [] }
+        var rows: [Row] = []
+        let place = [text("CAMERA").map { "camera \($0)" }, text("CCD").map { "CCD \($0)" }].compactMap { $0 }.joined(separator: ", ")
+        // Of several of them, it has a digit for each, from the sector 0 that there is not
+        let several = text("SECTORS").map { $0.enumerated().filter { $0.element == "1" }.map(\.offset) } ?? []
+        if let sector = text("SECTOR") { rows.append(Row("Sector", sector, note: place)) } else if !several.isEmpty {
+            rows.append(Row(several.count == 1 ? "Sector" : "Sectors", ranges(several)))
+        } else if let quarter = text("QUARTER") { rows.append(Row("Quarter", quarter)) } else if let campaign = text("CAMPAIGN") { rows.append(Row("Campaign", campaign)) } else if text("CCD") != nil {
+            rows.append(Row("Detector", place))
+        }
+        func number(_ key: String, _ format: String) -> String? { text(key).flatMap(Double.init).flatMap { $0.isFinite ? String(format: format, $0) : nil } }
+        if let magnitude = number("TESSMAG", "%.5g") { rows.append(Row("Magnitude", magnitude, note: "TESS")) } else if let magnitude = number("KEPMAG", "%.5g") { rows.append(Row("Magnitude", magnitude, note: "Kepler")) }
+        let star = [number("TEFF", "%.0f K"), number("RADIUS", "%.3g R☉"), number("LOGG", "log g %.3g")].compactMap { $0 }.joined(separator: ", ")
+        if !star.isEmpty { rows.append(Row("Star", star)) }
+        return rows
+    }
+
+    /// As 7, 33–36.
+    static func ranges(_ numbers: [Int]) -> String {
+        var parts: [(Int, Int)] = []
+        for number in numbers {
+            if let last = parts.last, last.1 == number - 1 { parts[parts.count - 1].1 = number } else { parts.append((number, number)) }
+        }
+        return parts.map { $0 == $1 ? "\($0)" : $1 == $0 + 1 ? "\($0), \($1)" : "\($0)–\($1)" }.joined(separator: ", ")
     }
 
     /// Of a spectrum or a light curve: where it goes from and to.

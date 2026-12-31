@@ -76,6 +76,8 @@ public struct Plot: Sendable {
     public var flagLevel: FlagLevel?
     /// The times as dates, if it is known what they are counted from.
     public var dates: DateAxis?
+    /// That which the pipeline has found in it.
+    public var transit: Transit?
     /// Remarks on how the data were understood, shown under the graph.
     public var notes: [String] = []
 
@@ -674,6 +676,17 @@ extension FITSFile {
                 if let (flags, others) = Self.flagColumns(columns, of: flux) {
                     plot.flagLevel = level == .severe && (mission == nil || flags.isText) ? .all : level
                     isBad = try badPoints(hdu, count: all.y.count, flags: flags, others: others, level: level, mission: mission)
+                }
+                let name = flux.normalizedName
+                if ["lc_init", "lc_detrend", "lc_white"].contains(name), var transit = Transit(hdu.header) {
+                    let isWhite = name == "lc_white"
+                    if let model = Self.find([isWhite ? "model_white" : "model_init"], in: scalars) {
+                        let count = min(rows, Self.maxPoints)
+                        // Only where there are points: the file has it between the sectors too
+                        let values = zip(try readColumn(model, of: hdu, count: count), all.y).map { $1.isFinite ? $0 : .nan }
+                        transit.setModel(times: all.x, values: values, repeats: !isWhite)
+                    }
+                    plot.transit = transit
                 }
                 separate(&plot, all, isBad: isBad, bands: try FITSColumn.bandColumn(in: columns).flatMap { try readRowBands($0, of: hdu) })
             }

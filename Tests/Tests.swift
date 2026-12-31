@@ -2596,6 +2596,39 @@ final class Tests: XCTestCase {
         XCTAssertEqual((1...7).map { FITSFile.flagLevels(of: file.hdus[$0], primary: file.hdus[0]).count }, [3, 3, 3, 0, 0, 2, 3])
     }
 
+    /// A transit search of SPOC: a dip of 1 % for 0.1 d every 2 d from 1500.5, with a gap.
+    func testTransits() throws {
+        let times = (0..<1000).map { 1500 + Double($0) / 100 + ($0 >= 500 ? 20 : 0) }
+        let model = times.map { abs(($0 - 1500.5).remainder(dividingBy: 2)) < 0.0501 ? -0.01 : 0 }
+        let url = try write { file, status in
+            self.image(file, [0], [], [], &status)
+            self.table(file, [("TIME", "D", "BJD - 2457000, days", times), ("LC_INIT", "E", "dimensionless", model.enumerated().map { $0.offset == 7 ? .nan : $0.element + 0.001 }), ("MODEL_INIT", "E", "dimensionless", model),
+                              ("LC_WHITE", "E", "", model), ("MODEL_WHITE", "E", "", model)], rows: 1000, name: "TCE_1", &status)
+            for card in ["TELESCOP= 'TESS'", "SECTORS = '0000001000000000000000000000000011100'", "TESSMAG = 10.05599976", "TEFF    = 6776.0", "TPERIOD = 2.0", "TEPOCH  = 1500.5", "TDUR    = 2.4", "TDEPTH  = 10000.0", "TSNR    = 55.5", "NTRANS  = 5"] { ffprec(file, card, &status) }
+        }
+        let file = try FITSFile(url: url), plot = try XCTUnwrap(file.plot(for: file.hdus[1])), transit = try XCTUnwrap(plot.transit)
+        XCTAssertEqual(plot.brightness, "lc_init")
+        XCTAssertEqual([transit.period, transit.epoch], [2, 1500.5])
+        XCTAssertEqual(try XCTUnwrap(transit.duration), 0.1, accuracy: 1e-12)
+        XCTAssertEqual(try XCTUnwrap(transit.depth), 0.01, accuracy: 1e-12)
+        let line = try XCTUnwrap(transit.model)
+        // Without the point that is not there, and broken at the gap
+        XCTAssertEqual(line.x.count, 1000)
+        XCTAssertEqual(line.y.filter(\.isNaN).count, 1)
+        XCTAssertEqual(try XCTUnwrap(transit.shape.x.first), -0.05, accuracy: 1e-6)
+        XCTAssertEqual(try XCTUnwrap(transit.shape.x.last), 0.05, accuracy: 1e-6)
+        let folded = try XCTUnwrap(transit.folded(middle: 0.25, over: -0.6...1.6))
+        XCTAssertEqual(folded.x, folded.x.sorted())
+        XCTAssertEqual([folded.x.first, folded.x.last, folded.y.first, folded.y.last], [-0.6, 1.6, 0, 0])
+        XCTAssertEqual(folded.x.filter { abs($0 - 0.25) < 0.03 }.count, transit.shape.x.count)
+        // In the middle of one at the end of the range
+        XCTAssertNotEqual(transit.folded(middle: -0.6, over: -0.6...1.6)?.y.first, 0)
+        XCTAssertTrue(try XCTUnwrap(file.plot(for: file.hdus[1], brightness: "lc_white")?.transit).shape.x.isEmpty)
+
+        let rows = Dictionary(uniqueKeysWithValues: Overview.rows(of: file.hdus[1], primary: file.hdus[0]).map { ($0.title, $0.value) })
+        XCTAssertEqual(["Sectors", "Magnitude", "Star", "Transits", "Epoch", "Depth", "Duration"].map { rows[$0] }, ["6, 32–34", "10.056", "6776 K", "5, every 2 d", "1500.50000", "1 %", "2.4 h"])
+    }
+
     func testExposure() {
         func exposure(_ cards: String...) -> String? {
             let hdu = FITSHDU(index: 0, header: FITSHeader(cards: cards.map { FITSCard($0) }), content: .image(axes: [], bitpix: 8))
@@ -2698,6 +2731,14 @@ final class Tests: XCTestCase {
         let cutouts = try MAST.cutouts(answer("{\"results\":[{\"sector\":\"0046\"},{\"sector\":\"0022\"},{\"sector\":\"0046\"}]}"))
         XCTAssertEqual(cutouts.map(\.sector), [22, 46])
         XCTAssertThrowsError(try MAST.cutouts(answer("no")))
+        let parts = answer("{\"results\":[{\"sectorName\":\"tess-s0007-3-2\",\"sector\":\"0007\",\"camera\":\"3\",\"ccd\":\"2\"},{\"sectorName\":\"tess-s0109-3-3\",\"sector\":\"0109\",\"camera\":\"3\",\"ccd\":\"3\"}]}")
+        XCTAssertTrue(try XCTUnwrap(MAST.images(of: parts)?.absoluteString.removingPercentEncoding).contains("[\"tess-s0007-3-2\",\"tess-s0109-3-3\"]"))
+        XCTAssertNil(MAST.images(of: answer("{\"results\":[]}")))
+        let told = try MAST.cutouts(parts, images: answer("{\"status\":\"COMPLETE\",\"data\":[{\"obs_id\":\"tess-s0007-3-2\",\"t_min\":58491.1276,\"t_max\":58515.5857,\"t_exptime\":1425.599406}]}"))
+        XCTAssertEqual(told.map(\.dates), ["2019-01-08 – 2019-02-01", nil])
+        XCTAssertEqual(told.map(\.exposure), [1800, nil])
+        XCTAssertEqual(told.map(\.place), ["camera 3, CCD 2", "camera 3, CCD 3"])
+        XCTAssertEqual(try MAST.cutouts(parts, images: answer("bad")).count, 2)
         let sections = MAST.sections(cutouts + products)
         XCTAssertEqual(sections.map(\.name), ["SPOC", "QLP", "SPOC, searches for transits", "SPOC, target pixels", "Cutouts of the full images (TESScut)"])
         XCTAssertEqual(sections[0].products.map(\.name), ["a_lc.fits", "b_fast-lc.fits", "b_lc.fits", "c_lc.fits"])
