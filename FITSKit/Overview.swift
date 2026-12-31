@@ -31,7 +31,11 @@ public enum Overview {
         } else if let date = text("MJD-OBS") {
             rows.append(Row("Observed", "MJD " + date))
         }
-        if let exposure = text("EXPTIME", "EXPOSURE"), let seconds = Double(exposure) { rows.append(Row("Exposure", String(format: "%.6g s", seconds))) }
+        if let exposure = text("EXPTIME", "EXPOSURE").flatMap(Double.init) {
+            // Those of TESS and Kepler are in days, and only the comment tells it
+            let isInDays = headers.lazy.flatMap(\.cards).first { ["EXPTIME", "EXPOSURE"].contains($0.key) && $0.value.flatMap(Double.init) == exposure }?.comment.hasPrefix("[d]") == true
+            rows.append(Row("Exposure", isInDays && exposure >= 1 ? String(format: "%.6g d", exposure) : String(format: "%.6g s", isInDays ? exposure * 86400 : exposure)))
+        }
         if let airmass = text("AIRMASS").flatMap(Double.init), airmass >= 1 { rows.append(Row("Airmass", String(format: "%.3g", airmass))) }
         return rows + coordinates(of: hdu, primary: primary)
     }

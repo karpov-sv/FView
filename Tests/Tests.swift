@@ -2596,6 +2596,17 @@ final class Tests: XCTestCase {
         XCTAssertEqual((1...7).map { FITSFile.flagLevels(of: file.hdus[$0], primary: file.hdus[0]).count }, [3, 3, 3, 0, 0, 2, 3])
     }
 
+    func testExposure() {
+        func exposure(_ cards: String...) -> String? {
+            let hdu = FITSHDU(index: 0, header: FITSHeader(cards: cards.map { FITSCard($0) }), content: .image(axes: [], bitpix: 8))
+            return Overview.rows(of: hdu, primary: hdu).first { $0.title == "Exposure" }?.value
+        }
+        XCTAssertEqual(exposure("EXPOSURE=   0.0018333333333333 / [d] time on source"), "158.4 s")
+        XCTAssertEqual(exposure("EXPOSURE=               17.25 / [d] time on source"), "17.25 d")
+        XCTAssertEqual(exposure("EXPTIME =                 200 / [s] time on source", "EXPOSURE=               17.25 / [d] time on source"), "200 s")
+        XCTAssertEqual(exposure("EXPTIME =                  30"), "30 s")
+    }
+
     /// Pixels around a star in the cells of a table: 6 by 5 of them, 40 times, over a background that changes.
     func testPixelFile() throws {
         let times = (0..<40).map { 1500 + Double($0) / 48 }, flags = (0..<40).map { $0 == 3 ? 4.0 : 0 }
