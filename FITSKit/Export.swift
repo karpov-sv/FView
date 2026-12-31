@@ -43,6 +43,27 @@ extension FITSFile {
         }
     }
 
+    /// Saves the whole file with all its HDUs: byte by byte if it is a FITS file as it is, or else as what it was unpacked or converted to.
+    public func save(to url: URL) throws {
+        try replace(url) { new in
+            if let memory, let bytes = memory.address.pointee { return try Data(bytesNoCopy: bytes, count: memory.size.pointee, deallocator: .none).write(to: new) }
+            if !isConverted, let file = try? FileHandle(forReadingFrom: self.url), (try? file.read(upToCount: 9)) == Data("SIMPLE  =".utf8) {
+                return try FileManager.default.copyItem(at: self.url, to: new)
+            }
+            var out: UnsafeMutablePointer<fitsfile>?
+            try check { ffdkinit(&out, new.path, &$0) }
+            var isClosed = false
+            defer {
+                var status: Int32 = 0
+                if !isClosed { ffclos(out, &status) }
+                ffcmsg()
+            }
+            try check { ffcpfl(fptr, out, 1, 1, 1, &$0) }
+            isClosed = true
+            try check { ffclos(out, &$0) }
+        }
+    }
+
     func replace(_ url: URL, _ write: (URL) throws -> Void) throws {
         guard url.resolvingSymlinksInPath().standardizedFileURL != self.url.resolvingSymlinksInPath().standardizedFileURL else {
             throw FITSError("This is the file that it is from. Choose another name")

@@ -179,6 +179,7 @@ FView uses the network only in this window, and for the catalogues of the calibr
 
 ## Saving
 
+- **File → Save File…** (⌃⌘S, or a right click on the file in the sidebar) writes the whole file with all its HDUs, whatever is shown. This is also for those that came from the network: light curves, target pixel files and cutouts of TESS are written exactly as they came. Files of other formats and compressed ones become plain FITS files.
 - **File → Save Table…** (⌘S) writes the rows as they are filtered and sorted, or only the selected ones, to FITS or CSV. This also converts tables of the other formats, and whole folders, to FITS. CSV has the lists in the cells as `[1.5, 2.5]`, and leaves out the cutouts.
 - **File → Save Plot…** (⇧⌘S) writes a plot as it is shown to PDF or PNG, or all the values in it to CSV: of a spectrum, a light curve, a profile or columns of a table.
 - **File → Save Image…** (⌥⌘S) writes an image to PNG with its cuts and colours: as in the window, with the marks over it, or whole, pixel for pixel, with undefined ones transparent. Images side by side are saved together, with their names, or only the selected one. An RGB image can be saved whole if all three have the same pixels, and as in the window in any case.

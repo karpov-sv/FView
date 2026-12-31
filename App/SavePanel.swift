@@ -3,7 +3,7 @@ import FITSKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Asks where to save a table, a plot or an image, and in which format.
+/// Asks where to save a file, a table, a plot or an image, and in which format.
 @MainActor
 enum SavePanel {
     @Observable
@@ -14,6 +14,29 @@ enum SavePanel {
         @ObservationIgnored var onFormat: ((String) -> Void)?
 
         init(format: String) { self.format = format }
+    }
+
+    /// The whole of it, whatever is shown.
+    static func save(_ file: OpenFile, over window: NSWindow) {
+        let panel = NSSavePanel()
+        var name = file.name
+        for packed in ["gz", "fz", "z", "bz2"] where (name as NSString).pathExtension.lowercased() == packed { name = plain(name) }
+        if !["fits", "fit", "fts"].contains((name as NSString).pathExtension.lowercased()) { name = (file.isConverted ? plain(name) : name) + ".fits" }
+        panel.nameFieldStringValue = name.replacing("/", with: "_")
+        panel.allowedContentTypes = UTType(filenameExtension: "fits").map { [$0] } ?? []
+        // As .fit and .fts, which may be of other types
+        (panel.allowsOtherFileTypes, panel.isExtensionHidden) = (true, false)
+        panel.beginSheetModal(for: window) { response in
+            guard response == .OK, let url = panel.url else { return }
+            Task {
+                do {
+                    try await file.reader.read { try $0.save(to: url) }
+                    NSDocumentController.shared.noteNewRecentDocumentURL(url)
+                } catch {
+                    window.presentError(error, modalFor: window, delegate: nil, didPresent: nil, contextInfo: nil)
+                }
+            }
+        }
     }
 
     static func save(_ table: TableModel, name: String, over window: NSWindow) {

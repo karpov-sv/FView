@@ -73,6 +73,9 @@ struct SidebarView: View {
 
     @ViewBuilder private func menu(_ file: OpenFile) -> some View {
         if model.canMove(file) { Button("Move to New Window") { model.moveToNewWindow?(file, nil) } }
+        Button(model.origin(of: file) == nil ? "Save File…" : "Save Table…") {
+            if let window = Document.of(file)?.window?.window, window.attachedSheet == nil { SavePanel.save(file, over: window) }
+        }
         Button(model.origin(of: file) == nil ? "Close File" : "Close Table") { model.close?(file) }
     }
 

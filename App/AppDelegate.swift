@@ -62,6 +62,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     }
     private var fileName: String { (window?.windowController as? PlotWindowController)?.fileName ?? viewer?.current.name ?? "" }
 
+    @objc func saveFile(_ sender: Any?) {
+        guard let window, let viewer else { return }
+        SavePanel.save(viewer.current, over: window)
+    }
+
     @objc func saveTable(_ sender: Any?) {
         guard let window, let table = viewer?.table else { return }
         SavePanel.save(table, name: fileName, over: window)
@@ -83,6 +88,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {
+        case #selector(saveFile(_:)): return viewer != nil && window?.attachedSheet == nil
         case #selector(saveTable(_:)): return viewer?.table != nil && window?.attachedSheet == nil
         case #selector(saveImage(_:)): return viewer?.image?.overview != nil && canvas?.window == window && window?.attachedSheet == nil
         case #selector(toggleLines(_:)): return lineMarks != nil
@@ -134,6 +140,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             item("Close File", #selector(DocumentWindowController.closeFile(_:)), "w", [.command, .shift]),
             item("Close Window", #selector(NSWindow.performClose(_:)), "w"),
             .separator(),
+            item("Save File…", #selector(saveFile(_:)), "s", [.command, .control]),
             item("Save Image…", #selector(saveImage(_:)), "s", [.command, .option]),
             item("Save Table…", #selector(saveTable(_:)), "s"),
             item("Save Plot…", #selector(savePlot(_:)), "s", [.command, .shift]),

@@ -143,7 +143,7 @@ public final class FITSFile {
     public private(set) var problem: String?
 
     /// Of a file that is in the memory, which CFITSIO has to find in the same places.
-    private var memory: (address: UnsafeMutablePointer<UnsafeMutableRawPointer?>, size: UnsafeMutablePointer<Int>)?
+    private(set) var memory: (address: UnsafeMutablePointer<UnsafeMutableRawPointer?>, size: UnsafeMutablePointer<Int>)?
 
     /// A file that is in the memory already.
     init(data: Data, name: String) throws {

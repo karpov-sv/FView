@@ -2629,6 +2629,50 @@ final class Tests: XCTestCase {
         XCTAssertEqual(["Sectors", "Magnitude", "Star", "Transits", "Epoch", "Depth", "Duration"].map { rows[$0] }, ["6, 32–34", "10.056", "6776 K", "5, every 2 d", "1500.50000", "1 %", "2.4 h"])
     }
 
+    func testSavingFiles() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("saved-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = try write {
+            self.image($0, [0], [], ["OBJECT  = 'M 51'"], &$1)
+            self.table($0, [("TIME", "D", "d", [1, 2, 3]), ("FLUX", "2E", "", [1, 2, 3, 4, 5, 6])], rows: 3, name: "PIXELS", &$1)
+            self.image($0, [2, 2], [1, 2, 3, 4], [], &$1)
+        }
+        let bytes = try Data(contentsOf: url), new = folder.appendingPathComponent("new.fits")
+        // From the disk, and from the memory over it
+        let file = try FITSFile(url: url)
+        try file.save(to: new)
+        XCTAssertEqual(try Data(contentsOf: new), bytes)
+        let came = try XCTUnwrap(MAST.read(bytes, name: "came.fits").first)
+        _ = try came.readPlane(came.hdus[2], maxSize: 10)
+        try came.save(to: new)
+        XCTAssertEqual(try Data(contentsOf: new), bytes)
+        XCTAssertThrowsError(try file.save(to: url))
+        XCTAssertEqual(try Data(contentsOf: url), bytes)
+
+        // Compressed, and of another format
+        let packed = folder.appendingPathComponent("packed.fits.gz"), tool = Process()
+        (tool.executableURL, tool.arguments) = (URL(fileURLWithPath: "/usr/bin/gzip"), ["-k", new.path])
+        try tool.run()
+        tool.waitUntilExit()
+        try FileManager.default.moveItem(at: folder.appendingPathComponent("new.fits.gz"), to: packed)
+        try FITSFile(url: packed).save(to: new)
+        XCTAssertEqual(try Data(contentsOf: new), bytes)
+        let text = folder.appendingPathComponent("some.csv")
+        try "a,b\n1,x\n2,yy\n".write(to: text, atomically: true, encoding: .utf8)
+        let table = try FITSFile(url: text)
+        try table.save(to: new)
+        let read = try FITSFile(url: new)
+        XCTAssertFalse(read.isConverted)
+        XCTAssertEqual(read.hdus.map(\.header.cards.count), table.hdus.map(\.header.cards.count))
+        guard case .table(let count, let columns) = read.hdus[1].content else { return XCTFail() }
+        XCTAssertEqual(count, 2)
+        XCTAssertEqual(columns.map(\.name), ["a", "b"])
+        XCTAssertEqual(read.cellText(columns[1], of: read.hdus[1], row: 1), "yy")
+        // The file is still good to be used after it
+        XCTAssertEqual(try table.readColumn(columns[0], of: table.hdus[1], count: 2), [1, 2])
+    }
+
     func testExposure() {
         func exposure(_ cards: String...) -> String? {
             let hdu = FITSHDU(index: 0, header: FITSHeader(cards: cards.map { FITSCard($0) }), content: .image(axes: [], bitpix: 8))
