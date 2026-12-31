@@ -150,7 +150,7 @@ Spectra have markers of common lines, shifted by a velocity or a redshift, and o
 - Columns can be hidden, by a right click on them or in the list of columns in the inspector. They can still be used in filters and plots. Rows are copied without them, and saved with or without.
 - Filters in the [syntax of CFITSIO](https://heasarc.gsfc.nasa.gov/docs/software/fitsio/c/c_user/node101.html), such as `MAG < 18 && DEC > 0`. Names with spaces or signs in them go between dollar signs: `$B-V$ > 1`.
 - Statistics of the columns of numbers, for the rows that satisfy the filter, in the inspector.
-- Plots of any column against another, with logarithmic and flipped axes. Crowded points are coloured by their density.
+- Plots of any column against another, with logarithmic and flipped axes. Crowded points are coloured by their density, unless that is turned off with the button of the markers, which also has their size, colour and opacity. With a filter, **All points** shows the points it leaves out too, in grey behind the others.
 - Positions from any open table, or from another file, can be marked over an image as a **catalogue**. Clicking a mark selects its row in the table, and the other way round; double-clicking it goes to that row. What is in the row is shown next to the pointer, or in the status bar if that is turned off; for the selected row it is always there.
 
 Tables of alerts have more for the selected row:

@@ -19,6 +19,8 @@ struct PlotData {
         var symbol = Symbol.disc
         /// Of points. Nil for that of the plot.
         var pointSize: CGFloat?
+        /// Of points, for those over each other to get darker. Nil for that of the plot.
+        var opacity: CGFloat?
         /// Nil for one of those that series take in turn.
         var colour: NSColor?
         /// Dimmed, and not taken into account for the range.
@@ -69,6 +71,8 @@ struct PlotData {
     /// Whether to colour the points of the first series by their density, once there are too many to tell apart.
     var showsDensity = false
     var pointSize: CGFloat = 3
+    /// Of points. Nil for the usual one, with those at the same place drawn once.
+    var opacity: CGFloat?
     var markers: [Marker] = []
     /// What the colours are. Shown apart from the plot, and drawn only when it is saved.
     var legend: [(label: String, colour: NSColor)] = []
@@ -697,15 +701,19 @@ final class PlotView: NSView {
         let points = zip(series.x, series.y).map { CGPoint(x: area.minX + across($0) * area.width, y: area.minY + height($1) * area.height) }
         if series.style == .points {
             if let error = series.error { drawBars(series, error, colour, area, context) }
-            context.setFillColor((series.isFlagged ? colour : colour.withAlphaComponent(0.6)).cgColor)
-            context.setStrokeColor(colour.withAlphaComponent(0.6).cgColor)
+            let given = series.opacity ?? data.opacity, opacity = given ?? 0.6
+            context.setFillColor((series.isFlagged ? colour : colour.withAlphaComponent(opacity)).cgColor)
+            context.setStrokeColor(colour.withAlphaComponent(opacity).cgColor)
             context.setLineWidth(1)
             // Those falling on the same place are drawn once, as there may be millions
             let visible = area.insetBy(dx: -2, dy: -2), columns = Int(visible.width * 2) + 1
             var isTaken = [Bool](repeating: false, count: columns * (Int(visible.height * 2) + 1))
+            if series.symbol == .disc, !series.isFlagged, points.count > Self.mostDrawn {
+                return stamp(points, isOnce: given == nil, size: series.pointSize ?? data.pointSize, colour, opacity, area, context)
+            }
             for point in points where visible.contains(point) {
                 let place = Int((point.y - visible.minY) * 2) * columns + Int((point.x - visible.minX) * 2)
-                if isTaken[place] { continue }
+                if isTaken[place], given == nil { continue }
                 isTaken[place] = true
                 let size = series.pointSize ?? data.pointSize
                 switch series.symbol {
@@ -747,6 +755,49 @@ final class PlotView: NSView {
             }
             context.strokePath()
         }
+    }
+
+    /// More points than this are put into an image, as drawing them one by one would take long.
+    private static let mostDrawn = 20_000
+
+    private func stamp(_ points: [CGPoint], isOnce: Bool, size: CGFloat, _ colour: NSColor, _ opacity: CGFloat, _ area: CGRect, _ context: CGContext) {
+        guard let colour = colour.usingColorSpace(.sRGB) else { return }
+        // In pixels of a usual screen, two for a point
+        let radius = size, reach = Int(radius.rounded(.up)), side = 2 * reach + 1
+        let width = Int(area.width * 2) + 2 * side, height = Int(area.height * 2) + 2 * side
+        let disc: [Float] = (0..<side * side).map { i in
+            let distance = hypot(Double(i % side - reach), Double(i / side - reach))
+            return Float(min(max(radius + 0.5 - distance, 0), 1) * opacity)
+        }
+        // What is still seen through them
+        var clear = [Float](repeating: 1, count: width * height), isTaken = [Bool](repeating: false, count: isOnce ? width * height : 0)
+        for point in points {
+            let x = (point.x - area.minX) * 2, y = (point.y - area.minY) * 2
+            guard x > -Double(reach), y > -Double(reach), x < area.width * 2 + Double(reach), y < area.height * 2 + Double(reach) else { continue }
+            let left = Int(x.rounded()) + side - reach, bottom = Int(y.rounded()) + side - reach
+            if isOnce {
+                if isTaken[bottom * width + left] { continue }
+                isTaken[bottom * width + left] = true
+            }
+            for row in 0..<side {
+                let to = (bottom + row) * width + left, from = row * side
+                for i in 0..<side { clear[to + i] *= 1 - disc[from + i] }
+            }
+        }
+        let parts = [colour.redComponent, colour.greenComponent, colour.blueComponent, 1].map { Float($0 * 255) }
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        for row in 0..<height {
+            for column in 0..<width {
+                let covered = 1 - clear[row * width + column]
+                guard covered > 0 else { continue }
+                // Rows of an image go from the top
+                let to = ((height - 1 - row) * width + column) * 4
+                for i in 0..<4 { pixels[to + i] = UInt8(parts[i] * covered) }
+            }
+        }
+        guard let image = Self.image(pixels, width: width, height: height) else { return }
+        let edge = CGFloat(side) / 2
+        context.draw(image, in: CGRect(x: area.minX - edge, y: area.minY - edge, width: CGFloat(width) / 2, height: CGFloat(height) / 2))
     }
 
     private func drawBars(_ series: PlotData.Series, _ error: [Double], _ colour: NSColor, _ area: CGRect, _ context: CGContext) {

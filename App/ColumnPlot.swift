@@ -2,6 +2,22 @@ import FITSKit
 import Observation
 import SwiftUI
 
+/// How the points of a plot look.
+struct PlotMarkers: Equatable {
+    /// Nil for as usual.
+    var size: Double?
+    /// One of `colours`, for points that are not by their bands.
+    var colour = 0
+    var opacity: Double?
+    /// Whether crowded points are coloured by their density instead.
+    var showsDensity = true
+
+    static let colours: [(name: String, colour: NSColor)] = [("Accent", .controlAccentColor), ("Red", .systemRed), ("Orange", .systemOrange), ("Green", .systemGreen),
+                                                             ("Teal", .systemTeal), ("Purple", .systemPurple), ("Brown", .systemBrown), ("Black", .labelColor)]
+    /// Of the points left out by a filter: seen on both backgrounds, and not too dark where there are many.
+    static let others = NSColor(name: nil) { NSColor(white: $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? 0.4 : 0.7, alpha: 1) }
+}
+
 /// One column of a table against another: the values of the rows that are shown, or the lists in the cells of a single row.
 @MainActor @Observable
 final class ColumnPlotModel {
@@ -82,11 +98,13 @@ final class ColumnPlotModel {
     @ObservationIgnored private var values: [Int: [Double]] = [:]
     /// The bands of all the rows, by the column that they are from.
     @ObservationIgnored private var rowBands: (column: Int, bands: RowBands?)?
+    /// Those of the rows left out by the filter. Nil if they are not to be shown.
+    private var others: Plot.Series?
     /// Which rows the points of each series are.
     private var rows: RowPlot?
     @ObservationIgnored private var generation = 0
     /// Nil once the file is closed, which may be while a column is still being read.
-    private weak var table: TableModel?
+    private(set) weak var table: TableModel?
     private let hdu: FITSHDU
     private let reader: FileReader
 
@@ -203,17 +221,22 @@ final class ColumnPlotModel {
         guard wanted == nil || known != nil else { return }
         generation += 1
         let asked = generation, order = table.order, xLabel = Self.title(columns[x]), yLabel = Self.title(columns[y]), ofRows = known?.bands
+        let showsOthers = table.plotsAll && !table.filter.isEmpty
         let time = isAgainstTime ? (unit: timeUnit, areMagnitudes: columns[y].isMagnitude) : nil
         bandProblem = known != nil && ofRows == nil ? "There are more than \(RowBands.most) different values, so these are not bands" : nil
         Task {
-            let (new, range, count, nonPositive) = await Task.detached { () -> (RowPlot, ClosedRange<Double>?, Int, (x: Bool, y: Bool)) in
+            let (new, others, range, count, nonPositive) = await Task.detached { () -> (RowPlot, Plot.Series?, ClosedRange<Double>?, Int, (x: Bool, y: Bool)) in
                 let new = RowPlot(x: xs, y: ys, error: errors, bands: ofRows, order: order, xLabel: xLabel, yLabel: yLabel, time: time), all = new.plot.series
-                return (new, new.plot.typicalRange, all.reduce(0) { $0 + zip($1.x, $1.y).reduce(0) { $0 + ($1.0.isFinite && $1.1.isFinite ? 1 : 0) } },
+                let others = showsOthers ? order.map { RowPlot.others(x: xs, y: ys, than: $0) } : nil
+                // That of all, for the plot to stay in its place as the filter changes
+                let whole = others == nil ? new : RowPlot(x: xs, y: ys, error: nil, bands: ofRows, order: nil, xLabel: "", yLabel: "", time: nil)
+                return (new, others, whole.plot.typicalRange, all.reduce(0) { $0 + zip($1.x, $1.y).reduce(0) { $0 + ($1.0.isFinite && $1.1.isFinite ? 1 : 0) } },
                         (x: all.contains { $0.x.contains { $0 <= 0 } }, y: all.contains { $0.y.contains { $0 <= 0 } }))
             }.value
             guard asked == generation else { return }
             hovered = nil
             (plot, rows, bands, curve) = (new.plot, new, new.bands, new.curve)
+            self.others = others
             dates = curve != nil ? DateAxis(columns[x], hdu.header, times: xs) : nil
             typicalRange = range
             pointCount = count
@@ -274,8 +297,15 @@ final class ColumnPlotModel {
         }
         data.yRange = typicalRange
         data.isInverted = isInverted
-        data.showsDensity = !isOfLists && bands.isEmpty
-        if isOfLists, plot.pointCount < 1000 { data.pointSize = 5 }
+        let markers = table?.markers ?? PlotMarkers()
+        data.showsDensity = !isOfLists && bands.isEmpty && markers.showsDensity
+        data.pointSize = markers.size.map { CGFloat($0) } ?? usualSize
+        data.opacity = markers.opacity.map { CGFloat($0) }
+        if hasOneColour { data.series[0].colour = PlotMarkers.colours[markers.colour].colour }
+        // They have no trend of their own to be taken off
+        if !isOfLists, !period.isFlat || curve == nil, let others {
+            data.series.append(.init(x: others.x, y: others.y, style: .points, opacity: 0.5, colour: PlotMarkers.others, isBehind: true, isReadable: false))
+        }
         data.isFlippedX = isFlippedX
         data.isLogarithmicX = isLogarithmicX
         guard isFolded, let curve else {
@@ -286,6 +316,12 @@ final class ColumnPlotModel {
         // Alerts have too few points for medians
         return period.folded(data, curve, measured: isOfLists ? [] : Array(plot.series.indices))
     }
+
+    /// Of the points, if it is not chosen.
+    var usualSize: CGFloat { isOfLists && (plot?.pointCount ?? 0) < 1000 ? 5 : 3 }
+    /// Whether the points are not by their bands.
+    var hasOneColour: Bool { !isOfLists && bands.isEmpty && plot?.series.isEmpty == false }
+    var canPlotAll: Bool { !isOfLists && table?.filter.isEmpty == false }
 
     /// The usual ones for the filters, those of ZTF being numbers, and any for others.
     static func colour(of band: String, _ i: Int) -> NSColor {
@@ -333,7 +369,7 @@ final class ColumnPlotModel {
                 + (part?.kind == .forced ? "   forced" : part?.kind == .limit ? "   not detected" : hovered == current ? "   this alert" : "")
         }
         guard let hovered, let row = rows?.row(series: hovered.series, index: hovered.index) else {
-            return "\(pointCount) points" + (typicalRange == nil || isLogarithmicY ? "" : "   far values are out of the range")
+            return "\(pointCount) points" + (others.map { "   \($0.x.count) filtered out" } ?? "") + (typicalRange == nil || isLogarithmicY ? "" : "   far values are out of the range")
                 + (isLogarithmicX && hasNonPositive.x || isLogarithmicY && hasNonPositive.y ? "   values not above zero are not shown" : "")
         }
         let series = plot.series[hovered.series], time = series.x[hovered.index]
@@ -411,7 +447,12 @@ struct ColumnPlotPane: View {
             DetrendToggle(model: model.period)
         }
         if model.curve != nil, model.dates != nil { DatesToggle(viewer: viewer).disabled(model.isFolded) }
+        if model.canPlotAll, let table = model.table {
+            Toggle("All points", isOn: Binding(get: { table.plotsAll }, set: { table.plotsAll = $0 }))
+                .help("Show the points that the filter leaves out too, in grey behind the others")
+        }
         Toggle("Grid", isOn: $viewer.showsPlotGrid)
+        if let table = model.table { MarkersButton(table: table, plot: model) }
         PlotWindowButton(isDetached: isDetached, action: toggleWindow)
     }
 
@@ -427,6 +468,54 @@ struct ColumnPlotPane: View {
         .frame(maxWidth: 170)
         Toggle("Log", isOn: isLogarithmic).toggleStyle(.button).help("Logarithmic \(title) axis").accessibilityLabel("Log \(title)")
         Toggle("Flip", isOn: isFlipped).toggleStyle(.button).help("\(title) axis the other way round").accessibilityLabel("Flip \(title)")
+    }
+}
+
+private struct MarkersButton: View {
+    @Bindable var table: TableModel
+    let plot: ColumnPlotModel
+    @State private var isShown = false
+
+    var body: some View {
+        Button { isShown.toggle() } label: { Image(systemName: "smallcircle.filled.circle") }
+            .help("Size, colour and opacity of the markers")
+            .accessibilityLabel("Markers")
+            .popover(isPresented: $isShown, arrowEdge: .bottom) { controls }
+    }
+
+    private var controls: some View {
+        Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 10) {
+            GridRow {
+                Text("Size")
+                Slider(value: Binding(get: { table.markers.size ?? plot.usualSize }, set: { table.markers.size = $0 }), in: 1...15).frame(width: 170).accessibilityLabel("Size")
+            }
+            GridRow {
+                Text("Opacity")
+                Slider(value: Binding(get: { table.markers.opacity ?? 0.6 }, set: { table.markers.opacity = $0 }), in: 0.05...1).accessibilityLabel("Opacity")
+            }
+            GridRow {
+                Text("Colour")
+                HStack(spacing: 5) {
+                    ForEach(PlotMarkers.colours.indices, id: \.self) { i in
+                        Button { table.markers.colour = i } label: {
+                            Circle().fill(Color(PlotMarkers.colours[i].colour)).frame(width: 14, height: 14)
+                                .padding(2).overlay { if table.markers.colour == i { Circle().stroke(.primary, lineWidth: 1.5) } }
+                        }
+                        .buttonStyle(.plain).help(PlotMarkers.colours[i].name).accessibilityLabel(PlotMarkers.colours[i].name)
+                    }
+                }
+                .disabled(!plot.hasOneColour)
+                .opacity(plot.hasOneColour ? 1 : 0.4)
+                .help(plot.hasOneColour ? "" : "The bands have colours of their own")
+            }
+            if plot.hasOneColour {
+                Toggle("Colour crowded points by density", isOn: $table.markers.showsDensity).gridCellColumns(2)
+                    .help("When there are too many points to tell apart. Their size, colour and opacity are not used then")
+            }
+            Button("Reset") { table.markers = PlotMarkers() }.disabled(table.markers == PlotMarkers()).gridCellColumns(2)
+        }
+        .controlSize(.small)
+        .padding(12)
     }
 }
 

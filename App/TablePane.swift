@@ -38,6 +38,10 @@ final class TableModel {
     private(set) var filterCount = 0
     /// The plot under the table, if there is one.
     private(set) var plot: ColumnPlotModel?
+    /// How its points look, also when it is closed and shown again.
+    var markers = PlotMarkers()
+    /// Whether those of the rows that do not satisfy the filter are there too, behind the others.
+    var plotsAll = false { didSet { if plotsAll != oldValue { plot?.arrange() } } }
     /// Whether it is in a window of its own instead.
     var isPlotDetached = false
     @ObservationIgnored var onPlotRemoved: (() -> Void)?

@@ -1670,6 +1670,9 @@ final class Tests: XCTestCase {
         XCTAssertEqual([new.row(series: 0, index: 1), new.row(series: 1, index: 0), new.row(series: 1, index: 5)], [2, 1, nil])
         XCTAssertEqual(try XCTUnwrap(new.curve).bands.map(\.errors), [[60, 20], [40, 10]])
         // All of one band, or without them
+        let others = RowPlot.others(x: x, y: y, than: [5, 3, 1, 0])
+        XCTAssertEqual(others.x, x.indices.filter { ![5, 3, 1, 0].contains($0) }.map { x[$0] })
+        XCTAssertEqual(others.x.count, others.y.count)
         XCTAssertEqual(RowPlot(x: x, y: y, error: nil, bands: bands, order: [1, 5], xLabel: "", yLabel: "", time: nil).bands, [])
         XCTAssertEqual(RowPlot(x: x, y: y, error: nil, bands: nil, order: [3], xLabel: "", yLabel: "", time: nil).row(series: 0, index: 0), 0)
     }

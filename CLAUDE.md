@@ -70,7 +70,7 @@ A plot of a table or of an image profile can move to a window of its own (`PlotW
 
 For the row selected in a table, `ColumnPlotModel` also plots lists in its cells against each other, with errors, bands, forced photometry and limits found by the names of the columns (`FITSKit/Lists.swift`), and `CutoutsPane` shows the images in its cells, each being a FITS file in memory.
 
-Crowded points of a table are coloured by their density (`FITSKit/PointDensity.swift`), decided anew for each range shown.
+Crowded points of a table are coloured by their density (`FITSKit/PointDensity.swift`), decided anew for each range shown, unless `TableModel.markers` say otherwise; many points of one colour are put into an image by `PlotView.stamp`. With `TableModel.plotsAll` the rows left out by the filter are a series behind, which the pointer does not find, and the ranges are those of all the rows.
 
 `PlotView` knows nothing about what it shows, being used for images and spectra alike. Its axes and the thinning of points are in `FITSKit/PlotAxis.swift`; what it shows for a line or a circle over the image (`ImageModel.cut`) comes from `readProfile` and `readRadialProfile` by way of `ImageModel.profile`. For spectra it also passes on the range selected to fit a line in (`FITSKit/LineFit.swift`). An `Aperture` keeps the point as clicked; the centre found is in the `RadialProfile`. Its plot may be hidden (`ViewerModel.showsCirclePlot`), so what is in the circle is measured by `ImagePane`, and not by the plot. Remove cuts by `ViewerModel.removeCut`, for the next one to be plotted. It shares the place under the image with the plot of the calibration: `ViewerModel.plots` has those there, and `frontPlot` the one seen.
 

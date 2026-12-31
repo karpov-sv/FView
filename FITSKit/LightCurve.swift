@@ -223,6 +223,14 @@ public struct RowPlot: Sendable {
         }
     }
 
+    /// The points of the rows that are not shown.
+    public static func others(x: [Double], y: [Double], than order: [Int]) -> Plot.Series {
+        var isShown = [Bool](repeating: false, count: x.count)
+        for row in order { isShown[row] = true }
+        let rows = x.indices.filter { !isShown[$0] }
+        return Plot.Series(x: rows.map { x[$0] }, y: rows.map { y[$0] })
+    }
+
     /// With the trends of the bands taken off.
     public func without(_ trends: [Trend?]) -> Plot {
         if places != nil || split.count < 2 { return plot.without(trends) }
