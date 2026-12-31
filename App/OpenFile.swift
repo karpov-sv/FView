@@ -86,8 +86,9 @@ final class OpenFile: Identifiable {
     let graphs: [Int: FITSFile.GraphKind]
     /// Read so far, and nil for what cannot be plotted.
     @ObservationIgnored private var plots: [Int: Plot?] = [:]
-    /// The columns that light curves are of, where chosen by hand.
-    @ObservationIgnored private var brightness: [Int: String] = [:]
+    /// What light curves are made of, where chosen by hand: the column, and the points to leave out by their flags.
+    struct CurveChoice: Equatable { var brightness: String?, flags: FlagLevel? }
+    @ObservationIgnored private var curves: [Int: CurveChoice] = [:]
     /// By HDU. Stay when going from one to another.
     @ObservationIgnored private var rowSelections: [Int: RowSelection] = [:]
     @ObservationIgnored private var options: [Int: HDUOptions] = [:]
@@ -135,21 +136,25 @@ final class OpenFile: Identifiable {
     func plot(of hdu: FITSHDU) async -> Plot? {
         if let known = plots[hdu.index] { return known }
         // For images it takes the header only to tell that they are no spectra
-        let column = brightness[hdu.index], plot = (try? await reader.read { $0.plot(for: hdu, brightness: column) }) ?? nil
+        let choice = curves[hdu.index], plot = (try? await reader.read { $0.plot(for: hdu, brightness: choice?.brightness, flags: choice?.flags ?? .severe) }) ?? nil
         // Another one may have been chosen meanwhile
-        guard column == brightness[hdu.index] else { return await self.plot(of: hdu) }
+        guard choice == curves[hdu.index] else { return await self.plot(of: hdu) }
         plots[hdu.index] = .some(plot)
         return plot
     }
 
-    func brightness(of hdu: Int) -> String? { brightness[hdu] }
+    func curveChoice(of hdu: Int) -> CurveChoice { curves[hdu] ?? CurveChoice() }
+    func flagLevels(of hdu: Int) -> [FlagLevel] { FITSFile.flagLevels(of: hdus[hdu], primary: hdus.first) }
 
-    /// The light curve is to be read anew then. Tells whether there is such a column, and it is another one.
-    func choose(brightness new: String, of hdu: Int) -> Bool {
-        guard brightness[hdu] != new, FITSFile.brightnessColumns(of: hdus[hdu]).contains(where: { $0.key == new }) else { return false }
-        brightness[hdu] = new
+    /// Of what is given, and is there. The light curve is to be read anew then: tells whether anything is another one now.
+    func choose(_ new: CurveChoice, of hdu: Int) -> Bool {
+        var choice = curveChoice(of: hdu)
+        if let key = new.brightness, FITSFile.brightnessColumns(of: hdus[hdu]).contains(where: { $0.key == key }) { choice.brightness = key }
+        if let level = new.flags, !flagLevels(of: hdu).isEmpty { choice.flags = level }
+        guard choice != curveChoice(of: hdu) else { return false }
+        curves[hdu] = choice
         plots[hdu] = nil
-        // These were of the other one
+        // These were of the other points
         let options = options(of: hdus[hdu])
         (options.fittedLines, options.selectedLine) = ([], nil)
         for zoom in [options.plotZoom, options.groupZoom?.zoom, options.period.foldedZoom] { zoom?.y = nil }

@@ -2546,6 +2546,56 @@ final class Tests: XCTestCase {
         XCTAssertEqual(try self.plot(url, hdu: 2)?.series.count, 1)
     }
 
+    /// The light curves of TESS by different pipelines, with their own names of everything.
+    func testPipelines() throws {
+        let time = (0..<100).map { 1500 + Double($0) }, ones = time.map { _ in 1.0 }, twos = time.map { _ in 2.0 }, fours = time.map { _ in 4.0 }
+        // Pointing to the Earth, stray light, and nothing
+        let flags = (0..<100).map { $0 < 10 ? 8.0 : $0 < 30 ? 4096 : 0 }, empty = ""
+        let url = try write { file, status in
+            func add(_ columns: [(String, String, String, [Double])], mission: String? = "TESS", sector: Double? = nil) {
+                self.table(file, columns, rows: 100, &status)
+                if let mission { ffpkys(file, "TELESCOP", mission, nil, &status) }
+                if let sector { ffpkys(file, "ORIGIN", "MIT/QLP", nil, &status); ffpkyd(file, "SECTOR", sector, 3, nil, &status) }
+            }
+            add([("TIME", "D", empty, time), ("RAW_FLUX", "E", empty, twos), ("CORR_FLUX", "E", empty, fours), ("FLUX_ERR", "E", empty, ones), ("QUALITY", "J", empty, flags), ("FLUX_BKG", "E", empty, ones)])
+            add([("TIME", "D", "BTJD, d", time), ("PSF_FLUX_RAW", "D", "e-/s", ones), ("PSF_FLUX_COR", "D", "e-/s", twos), ("DQUALITY", "I", empty, flags)])
+            add([("time", "D", empty, time), ("psf_flux", "D", empty, ones), ("cal_psf_flux", "D", empty, twos), ("TESS_flags", "J", empty, flags), ("TGLC_flags", "J", empty, flags.map { 1 - min($0, 1) })])
+            add([("TMID_BJD", "D", empty, time.map { $0 + 2_457_000 }), ("IRM1", "D", empty, ones), ("IRE1", "D", empty, fours), ("TFA1", "D", empty, twos)])
+            add([("TIME", "D", empty, time), ("LC_INIT", "D", empty, ones), ("LC_INIT_ERR", "D", empty, twos), ("MODEL_INIT", "D", empty, ones)])
+            add([("TIME", "D", "d", time), ("FLUX", "D", empty, ones), ("QUALITY", "J", empty, flags)], mission: nil)
+            // Of Kepler, where 4096 is something else, and the times are from another date
+            add([("TIME", "D", empty, time), ("PDCSAP_FLUX", "D", empty, ones), ("SAP_QUALITY", "J", empty, flags.map { $0 * 4 })], mission: "Kepler")
+            // Of QLP, with a flag of its own that is another one later
+            for sector in [55.0, 56] { add([("TIME", "D", "d", time), ("SAP_FLUX", "E", empty, ones), ("QUALITY", "J", empty, (0..<100).map { $0 < 10 ? 4096 : $0 < 30 ? 1_073_741_824 : 0 })], sector: sector) }
+        }
+        let file = try FITSFile(url: url), plots = try (1...7).map { try XCTUnwrap(file.plot(for: file.hdus[$0])) }
+        XCTAssertEqual(plots.map(\.flagLevel), [.severe, .severe, .severe, nil, nil, .all, .severe])
+        XCTAssertEqual(plots.map(\.brightness), ["corr_flux", "psf_flux_cor", "cal_psf_flux", "tfa1", "lc_init", "flux", "pdcsap_flux"])
+        XCTAssertEqual(plots.map { $0.series.last?.error?.first }, [2, nil, nil, 4, 2, nil, nil])
+        XCTAssertEqual(file.plot(for: file.hdus[1], brightness: "raw_flux")?.series.last?.error?.first, 1)
+        XCTAssertEqual(plots.map(\.invertedY), [false, false, false, true, false, false, false])
+        XCTAssertEqual(plots.map { $0.invertedY ? nil : $0.dates?.text(1500) }, ["2019-01-16 12:00:00", "2019-01-16 12:00:00", "2019-01-16 12:00:00", nil, "2019-01-16 12:00:00", nil, "2013-02-09 12:00:00"])
+        XCTAssertEqual(plots[3].dates?.text(2_458_500), "2019-01-16 12:00:00")
+        XCTAssertEqual(plots.map(\.timeUnit), ["d", "d", "d", "d", "d", "d", "d"])
+        // The same times, whatever they are called and counted from
+        XCTAssertEqual(plots[1].converted(to: plots[0])?.series.last?.x.last, 1599)
+        XCTAssertEqual(plots[6].converted(to: plots[0])?.series.last?.x.last, 1599 - 2167)
+        // Not those that may be of another clock
+        XCTAssertNil(plots[5].converted(to: plots[1]))
+
+        func flagged(_ hdu: Int, _ level: FlagLevel) -> Int? { file.plot(for: file.hdus[hdu], flags: level).map { $0.series.filter(\.isFlagged).reduce(0) { $0 + $1.x.count } } }
+        XCTAssertEqual(FlagLevel.allCases.map { flagged(1, $0) }, [30, 10, 0])
+        XCTAssertEqual(FlagLevel.allCases.map { flagged(2, $0) }, [30, 10, 0])
+        // Those of the pipeline too, which are most of them here and so mean nothing
+        XCTAssertEqual(FlagLevel.allCases.map { flagged(3, $0) }, [0, 10, 0])
+        // What the flags mean is not known
+        XCTAssertEqual(FlagLevel.allCases.map { flagged(6, $0) }, [30, 30, 0])
+        XCTAssertEqual(FlagLevel.allCases.map { flagged(7, $0) }, [30, 30, 0])
+        XCTAssertEqual(flagged(8, .severe), 10)
+        XCTAssertEqual(flagged(9, .severe), 20)
+        XCTAssertEqual((1...7).map { FITSFile.flagLevels(of: file.hdus[$0], primary: file.hdus[0]).count }, [3, 3, 3, 0, 0, 2, 3])
+    }
+
     func testGapsAndPadding() throws {
         // Undefined points stay to break the line, zeros at the ends do not
         var values = [0, 0, 0] + flux + [0, 0]

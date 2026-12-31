@@ -229,7 +229,7 @@ final class ViewerModel: Identifiable {
     func toggleInGroup(_ hdu: HDUReference, of other: HDUReference? = nil) {
         guard let other = other ?? selection else { return }
         groups.toggle(hdu, inGroupOf: other)
-        shareBrightness()
+        shareCurveChoice()
         overplot()
     }
 
@@ -240,11 +240,11 @@ final class ViewerModel: Identifiable {
 
     private func updateGroups() {
         groups.update(files.map { ($0.id, $0.hdus, $0.graphs) })
-        shareBrightness()
+        shareCurveChoice()
         overplot()
     }
 
-    // MARK: Brightness of light curves
+    // MARK: Points of light curves
 
     private func file(of hdu: HDUReference) -> OpenFile? { files.first { $0.id == hdu.file } }
 
@@ -259,11 +259,17 @@ final class ViewerModel: Identifiable {
         return columns.count > 1 ? columns : []
     }
 
+    /// What may be left out by the flags of the light curve shown. Empty if it has none.
+    var flagLevels: [FlagLevel] { selection.map { current.flagLevels(of: $0.index) } ?? [] }
+
+    func choose(brightness: String) { if spectrum?.plot.brightness != brightness { choose(.init(brightness: brightness)) } }
+    func choose(flags: FlagLevel) { if spectrum?.plot.flagLevel != flags { choose(.init(flags: flags)) } }
+
     /// For all of the group, as light curves of different quantities are not to be mixed.
-    func choose(brightness: String) {
-        guard let selection, let spectrum, spectrum.plot.isLightCurve, spectrum.plot.brightness != brightness else { return }
+    private func choose(_ choice: OpenFile.CurveChoice) {
+        guard let selection, let spectrum, spectrum.plot.isLightCurve else { return }
         spectrum.removeAllFits()
-        let changed = (group.isEmpty ? [selection] : group).filter { file(of: $0)?.choose(brightness: brightness, of: $0.index) == true }
+        let changed = (group.isEmpty ? [selection] : group).filter { file(of: $0)?.choose(choice, of: $0.index) == true }
         overplotZoom.y = nil
         for hdu in changed { spectra[hdu] = nil }
         Task {
@@ -277,11 +283,12 @@ final class ViewerModel: Identifiable {
     }
 
     /// For those that came to a group later.
-    private func shareBrightness() {
+    private func shareCurveChoice() {
         for file in files {
-            for index in file.graphs.keys where file.graphs[index] == .time && file.brightness(of: index) == nil {
-                let hdu = file.reference(index)
-                guard let chosen = groups.group(of: hdu).lazy.compactMap({ self.file(of: $0)?.brightness(of: $0.index) }).first, file.choose(brightness: chosen, of: index) else { continue }
+            for index in file.graphs.keys where file.graphs[index] == .time {
+                let hdu = file.reference(index), own = file.curveChoice(of: index), others = groups.group(of: hdu).compactMap { self.file(of: $0)?.curveChoice(of: $0.index) }
+                let missing = OpenFile.CurveChoice(brightness: own.brightness == nil ? others.lazy.compactMap(\.brightness).first : nil, flags: own.flags == nil ? others.lazy.compactMap(\.flags).first : nil)
+                guard file.choose(missing, of: index) else { continue }
                 spectra[hdu] = nil
             }
         }

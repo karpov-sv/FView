@@ -638,7 +638,7 @@ struct SpectrumPane: View {
                     }
                 } switches: {
                     if model.plot.isLightCurve {
-                        BrightnessPicker(viewer: viewer, model: model)
+                        CurveMenu(viewer: viewer, model: model)
                         FoldToggle(model: period)
                         DetrendToggle(model: period)
                     }
@@ -870,20 +870,32 @@ struct PlotOrDataPicker: View {
     }
 }
 
-/// Which column a light curve is of. Only there if there are more of them.
-private struct BrightnessPicker: View {
+/// Which column a light curve is of, and which points are left out by their flags. Only there if there is something to choose.
+private struct CurveMenu: View {
     let viewer: ViewerModel
     let model: SpectrumModel
 
+    private static let titles: [FlagLevel: String] = [.all: "Any Flag", .severe: "Severe Flags", .none: "None"]
+
     var body: some View {
-        let columns = viewer.brightnessColumns
-        if !columns.isEmpty {
-            Picker("Brightness", selection: Binding { model.plot.brightness ?? "" } set: { viewer.choose(brightness: $0) }) {
-                ForEach(columns, id: \.key) { Text(verbatim: $0.name).tag($0.key) }
+        let columns = viewer.brightnessColumns, levels = viewer.flagLevels
+        if !columns.isEmpty || !levels.isEmpty {
+            Menu(columns.first { $0.key == model.plot.brightness }?.name ?? (columns.isEmpty ? "Flags" : "Brightness")) {
+                if !columns.isEmpty {
+                    Picker("Brightness", selection: Binding { model.plot.brightness ?? "" } set: { viewer.choose(brightness: $0) }) {
+                        ForEach(columns, id: \.key) { Text(verbatim: $0.name).tag($0.key) }
+                    }
+                    .pickerStyle(.inline)
+                }
+                if !levels.isEmpty {
+                    Picker("Leave Out Points With", selection: Binding { model.plot.flagLevel ?? .all } set: { viewer.choose(flags: $0) }) {
+                        ForEach(levels, id: \.self) { Text(Self.titles[$0]!).tag($0) }
+                    }
+                    .pickerStyle(.inline)
+                }
             }
-            .labelsHidden()
             .fixedSize()
-            .help("The column that the light curve is of, for all of its group. Detrended fluxes, as PDCSAP_FLUX, KSPSAP_FLUX and DET_FLUX of TESS, are without the changes of the instrument, but for stars that vary a lot they may lack a part of these variations too: SAP_FLUX is as measured")
+            .help("The column that the light curve is of, and the points left out by their quality flags, for all of its group. Detrended fluxes, as PDCSAP_FLUX, KSPSAP_FLUX and DET_FLUX of TESS, are without the changes of the instrument, but for stars that vary a lot they may lack a part of these variations too: SAP_FLUX is as measured. Severe flags are those of the mission that make a point useless, and that of low precision in the files of QLP; the others, as those of stray light, may be harmless for bright stars")
         }
     }
 }

@@ -1,5 +1,36 @@
 import Foundation
 
+/// Which points of a light curve are left out by their quality flags.
+public enum FlagLevel: String, Sendable, CaseIterable {
+    case all, severe, none
+}
+
+/// Those with flags and times of their own.
+enum Mission {
+    case tess, kepler
+
+    init?(_ telescope: String) {
+        switch telescope.trimmingCharacters(in: .whitespaces).lowercased() {
+        case "tess": self = .tess
+        case "kepler", "k2": self = .kepler
+        default: return nil
+        }
+    }
+
+    /// The Julian date that the times are counted from.
+    var zero: Double { self == .tess ? 2_457_000 : 2_454_833 }
+
+    /// Those that make a point useless, the same as lightkurve leaves out by default. The others are of stray light, cosmic rays, or what is of no matter for some of the fluxes.
+    var severeFlags: Int64 {
+        switch self {
+        // Attitude tweak, safe mode, coarse point, Earth point, Argabrightening, desaturation, manual exclude, impulsive outlier, bad calibration
+        case .tess: return 1 + 2 + 4 + 8 + 16 + 32 + 128 + 512 + 16384
+        // The first four, desaturation, manual exclude, detector anomaly, no data, thrusters firing
+        case .kepler: return 1 + 2 + 4 + 8 + 32 + 256 + 16384 + 65536 + 1_048_576
+        }
+    }
+}
+
 /// Data to be drawn as a graph.
 public struct Plot: Sendable {
     public enum Style: Sendable { case line, steps, points }
@@ -38,8 +69,11 @@ public struct Plot: Sendable {
     /// Whether the horizontal axis is one of time, and the unit of it if known: d, h, min or s.
     public var isLightCurve = false
     public var timeUnit: String?
-    /// The Julian date when the times are 0, if known.
+    /// The Julian date when the times are 0, if known, and whether they are those at the barycentre, which are not to be mixed with others.
     var timeZero: Double?
+    var isBarycentric = false
+    /// Which of the points with quality flags are left out. Nil if there are no flags.
+    public var flagLevel: FlagLevel?
     /// The times as dates, if it is known what they are counted from.
     public var dates: DateAxis?
     /// Remarks on how the data were understood, shown under the graph.
@@ -75,7 +109,7 @@ public struct Plot: Sendable {
     }
 
     /// What to add to the times, for Julian dates and modified ones to be together. Nil if it is not known.
-    private func timeShift(to other: Plot) -> Double? { timeZero.flatMap { own in other.timeZero.map { own - $0 } } }
+    private func timeShift(to other: Plot) -> Double? { isBarycentric != other.isBarycentric ? nil : timeZero.flatMap { own in other.timeZero.map { own - $0 } } }
 
     /// A range of the horizontal axis on that of another one. Nil if they have nothing in common.
     public func converted(_ range: ClosedRange<Double>, to other: Plot) -> ClosedRange<Double>? {
@@ -250,10 +284,13 @@ extension FITSFile {
         "flux_error", "flux_err", "fluxerror", "fluxerr", "err_flux", "eflux", "e_flux", "err_reduced", "error",
         "err", "stat_err", "sigma", "uncertainty", "noise", "err_norm",
     ]
-    private static let timeNames = ["time", "bjd", "hjd", "jd", "mjd", "btjd", "barytime", "tmid"]
+    private static let timeNames = ["time", "bjd", "hjd", "jd", "mjd", "btjd", "barytime", "tmid", "tmid_bjd"]
     private static let brightnessNames = [
         // Magnitudes go first where there are both, for different files to be compared
-        "pdcsap_flux", "kspsap_flux", "det_flux", "sap_flux", "mag", "magnitude", "flux", "rate", "counts",
+        "pdcsap_flux", "kspsap_flux", "det_flux", "sap_flux",
+        // TGLC, eleanor, PATHOS, TASOC, and the searches for transits by SPOC
+        "cal_psf_flux", "cal_aper_flux", "corr_flux", "psf_flux_cor", "flux_corr", "lc_init",
+        "mag", "magnitude", "flux", "rate", "counts",
         // As measured, before it was converted to other bands: APPLAUSE and DASCH
         "natmag", "magcal_magdep",
     ]
@@ -275,8 +312,16 @@ extension FITSFile {
         return name.hasPrefix(before) ? "det_flux" + name.dropFirst(before.count) : name
     }
 
-    private static func isBrightness(_ column: FITSColumn) -> Bool {
+    /// CDIPS has fluxes and magnitudes of three circles, the latter as measured and with two ways of taking the trends off.
+    private static func isCDIPS(_ column: FITSColumn, magnitudesOnly: Bool = false) -> Bool {
         let name = column.normalizedName
+        return name.count == 4 && ["1", "2", "3"].contains(name.suffix(1)) && ((magnitudesOnly ? [] : ["ifl"]) + ["irm", "pca", "tfa"]).contains(name.prefix(3))
+    }
+
+    private static func isBrightness(_ column: FITSColumn, time: FITSColumn) -> Bool {
+        let name = column.normalizedName
+        if time.normalizedName == "tmid_bjd", isCDIPS(column) || name.hasPrefix("ife") { return isCDIPS(column) }
+        if ["lc_white", "lc_detrend"].contains(name) { return true }
         if brightnessNames.contains(name) || isBandMagnitude(column) { return true }
         return column.isReal && name.contains("flux") && !["err", "lim", "sig", "unc", "rms", "zp", "flag", "bkg", "background", "ivar", "var", "mask", "qual"].contains(where: name.contains)
     }
@@ -284,7 +329,23 @@ extension FITSFile {
     /// Those that the light curve of an HDU may be of, in their order there. Empty if it is not a light curve.
     public static func brightnessColumns(of hdu: FITSHDU) -> [BrightnessColumn] {
         guard case .table(_, let columns) = hdu.content, case .lightCurve(let time, _)? = graphColumns(hdu, columns) else { return [] }
-        return columns.filter { isNumeric($0) && $0.repeatCount == 1 && $0.index != time.index && isBrightness($0) }.map { BrightnessColumn(key: brightnessKey($0), name: $0.name) }
+        return columns.filter { isNumeric($0) && $0.repeatCount == 1 && $0.index != time.index && isBrightness($0, time: time) }.map { BrightnessColumn(key: brightnessKey($0), name: $0.name) }
+    }
+
+    /// The numbers of the flags of a light curve, or its letters, and those of the pipeline besides those of the mission.
+    private static func flagColumns(_ columns: [FITSColumn], of brightness: FITSColumn) -> (flags: FITSColumn, others: FITSColumn?)? {
+        // In CDIPS each circle has its own, as text
+        if columns.contains(where: { $0.normalizedName == "tmid_bjd" }), let circle = brightness.normalizedName.last, let letters = find(["irq\(circle)"], in: columns) { return (letters, nil) }
+        let scalars = columns.filter { isNumeric($0) && $0.repeatCount == 1 }
+        return find(["pixel_quality", "quality", "sap_quality", "dquality", "tess_flags"], in: scalars).map { ($0, find(["tglc_flags"], in: scalars)) }
+    }
+
+    private static func mission(_ hdu: FITSHDU, primary: FITSHDU?) -> Mission? { (hdu.header.string("TELESCOP") ?? primary?.header.string("TELESCOP")).flatMap(Mission.init) }
+
+    /// What may be left out of a light curve by its flags. Empty if there are none.
+    public static func flagLevels(of hdu: FITSHDU, primary: FITSHDU?) -> [FlagLevel] {
+        guard case .table(_, let columns) = hdu.content, case .lightCurve(_, let brightness)? = graphColumns(hdu, columns), let (flags, _) = flagColumns(columns, of: brightness) else { return [] }
+        return flags.isText || mission(hdu, primary: primary) == nil ? [.all, .none] : FlagLevel.allCases
     }
 
     /// Enough for any real spectrum or light curve, and fast enough to read.
@@ -319,12 +380,13 @@ extension FITSFile {
 
     /// The graph to show for an HDU, or nil when it is not a spectrum or a light curve.
     /// - Parameter brightness: The key of the column for a light curve. The usual one if it is nil, or if there is no such.
-    public func plot(for hdu: FITSHDU, brightness: String? = nil) -> Plot? {
+    /// - Parameter flags: Which points of a light curve are left out by their quality flags. With those of no known mission it is any of them, unless none.
+    public func plot(for hdu: FITSHDU, brightness: String? = nil, flags: FlagLevel = .severe) -> Plot? {
         guard hdu.hasData else { return nil }
         let plot: Plot?
         switch hdu.content {
         case .image(let axes, _): plot = try? imagePlot(hdu, axes: axes)
-        case .table(let rows, let columns): plot = try? tablePlot(hdu, rows: rows, columns: columns, brightness: brightness)
+        case .table(let rows, let columns): plot = try? tablePlot(hdu, rows: rows, columns: columns, brightness: brightness, flags: flags)
         }
         guard var plot = plot else { return nil }
         plot.telescope = hdu.header.string("TELESCOP") ?? hdus.first?.header.string("TELESCOP")
@@ -542,11 +604,11 @@ extension FITSFile {
             return .spectrum(wave: x, isLogarithm: wave == nil, flux: flux)
         }
         let scalars = numeric.filter { $0.repeatCount == 1 }
-        if let time = find(timeNames, in: scalars), let flux = find(brightnessNames, in: scalars) ?? scalars.first(where: isBandMagnitude) { return .lightCurve(time: time, flux) }
+        if let time = find(timeNames, in: scalars), let flux = (time.normalizedName == "tmid_bjd" ? find(["tfa1", "pca1", "irm1"], in: scalars) : nil) ?? find(brightnessNames, in: scalars) ?? scalars.first(where: isBandMagnitude) { return .lightCurve(time: time, flux) }
         return nil
     }
 
-    private func tablePlot(_ hdu: FITSHDU, rows: Int, columns: [FITSColumn], brightness: String?) throws -> Plot? {
+    private func tablePlot(_ hdu: FITSHDU, rows: Int, columns: [FITSColumn], brightness: String?, flags level: FlagLevel) throws -> Plot? {
         let numeric = columns.filter(Self.isNumeric)
         switch Self.graphColumns(hdu, columns) {
         case nil: return nil
@@ -582,21 +644,38 @@ extension FITSFile {
             return plot
         case .lightCurve(let time, let usual):
             let scalars = numeric.filter { $0.repeatCount == 1 }
-            let flux = brightness.flatMap { key in scalars.first { $0.index != time.index && Self.isBrightness($0) && Self.brightnessKey($0) == key } } ?? usual
-            let error = Self.find(["\(flux.normalizedName)_err", "\(flux.normalizedName)err", "error", "err", "\(flux.normalizedName)_error"]
-                                  + (flux.isMagnitude ? ["magerr", "mag_err"] : []), in: scalars)
-            let series = try tableSeries(hdu, rows: rows, x: time, y: flux, error: error)
+            let flux = brightness.flatMap { key in scalars.first { $0.index != time.index && Self.isBrightness($0, time: time) && Self.brightnessKey($0) == key } } ?? usual
+            let isCDIPS = time.normalizedName == "tmid_bjd" && Self.isCDIPS(flux), isMagnitude = flux.isMagnitude || isCDIPS && Self.isCDIPS(flux, magnitudesOnly: true)
+            // Of eleanor: the error is that of the flux as measured
+            let raw = ["raw_flux", "corr_flux", "pca_flux"].contains(flux.normalizedName) ? Self.find(["raw_flux"], in: scalars) : nil
+            let error = isCDIPS ? Self.find([(isMagnitude ? "ire" : "ife") + flux.normalizedName.suffix(1)], in: scalars) : Self.find(["\(flux.normalizedName)_err", "\(flux.normalizedName)err", "error", "err", "\(flux.normalizedName)_error"]
+                                  + (isMagnitude ? ["magerr", "mag_err"] : []) + (raw == nil ? [] : ["flux_err"]), in: scalars)
+            var series = try tableSeries(hdu, rows: rows, x: time, y: flux, error: error)
+            if let raw, raw.index != flux.index, error?.normalizedName == "flux_err", let errors = series.first?.error {
+                let measured = try readColumn(raw, of: hdu, count: errors.count)
+                series[0].error = errors.indices.map { errors[$0] * abs(series[0].y[$0] / measured[$0]) }
+            }
+            let mission = Self.mission(hdu, primary: hdus.first)
             var plot = Plot(kind: "Light curve", series: series, style: .points,
                             xLabel: Self.label(time.name, unit: time.unit), yLabel: Self.label(flux.name, unit: flux.unit),
-                            invertedY: flux.isMagnitude)
+                            invertedY: isMagnitude)
             plot.isLightCurve = true
             plot.brightness = Self.brightnessKey(flux)
-            plot.timeUnit = Self.timeUnit(time, hdu.header)
-            plot.dates = DateAxis(time, hdu.header, times: series.flatMap(\.x))
-            if plot.timeUnit == "d" { plot.timeZero = Self.timeZero(time.normalizedName, series.flatMap(\.x)) }
+            let times = series.flatMap(\.x)
+            // The files of some pipelines do not tell the unit
+            plot.timeUnit = Self.timeUnit(time, hdu.header) ?? (mission != nil && (time.unit ?? "").isEmpty ? "d" : nil)
+            plot.dates = DateAxis(time, hdu.header, times: times, mission: mission)
+            if plot.timeUnit == "d" {
+                plot.timeZero = Self.timeZero(time.normalizedName, times)
+                if plot.timeZero == nil, let zero = DateAxis.barycentricZero(time, hdu.header, times: times, mission: mission) { (plot.timeZero, plot.isBarycentric) = (zero, true) }
+            }
             if let all = series.first {
-                let flags = try Self.find(["quality", "sap_quality"], in: scalars).map { try readColumn($0, of: hdu, count: all.y.count) }
-                separate(&plot, all, flags: flags, bands: try FITSColumn.bandColumn(in: columns).flatMap { try readRowBands($0, of: hdu) })
+                var isBad: [Bool]?
+                if let (flags, others) = Self.flagColumns(columns, of: flux) {
+                    plot.flagLevel = level == .severe && (mission == nil || flags.isText) ? .all : level
+                    isBad = try badPoints(hdu, count: all.y.count, flags: flags, others: others, level: level, mission: mission)
+                }
+                separate(&plot, all, isBad: isBad, bands: try FITSColumn.bandColumn(in: columns).flatMap { try readRowBands($0, of: hdu) })
             }
             return plot
         }
@@ -628,13 +707,35 @@ extension FITSFile {
         }
     }
 
-    /// Splits a light curve into good and bad points, by the flags of Kepler and TESS: zero is good; and the good ones by their bands.
-    private func separate(_ plot: inout Plot, _ series: Plot.Series, flags: [Double]?, bands: RowBands?) {
+    /// QLP marks the times when many stars have a low precision, by one bit up to the sector 55 and by another later, when the first one is of stray light, as in the files of SPOC. In its detrended fluxes such points are often far off.
+    private static func ownSevereFlags(_ hdu: FITSHDU, primary: FITSHDU?) -> Int64 {
+        guard let origin = hdu.header.string("ORIGIN") ?? primary?.header.string("ORIGIN"), origin.uppercased().contains("QLP") else { return 0 }
+        let sector = hdu.header.double("SECTOR") ?? primary?.header.double("SECTOR") ?? 0
+        return sector < 56 ? 1 << 12 : 1 << 30
+    }
+
+    private func badPoints(_ hdu: FITSHDU, count: Int, flags: FITSColumn, others: FITSColumn?, level: FlagLevel, mission: Mission?) throws -> [Bool]? {
+        guard level != .none else { return nil }
+        if flags.isText {
+            try select(hdu)
+            return (0..<count).map { !["G", "0"].contains(cellText(flags, of: hdu, row: $0).trimmingCharacters(in: .whitespaces)) }
+        }
+        let values = try readColumn(flags, of: hdu, count: count)
+        if level == .severe, let mission {
+            let severe = mission.severeFlags | Self.ownSevereFlags(hdu, primary: hdus.first)
+            return values.map { Int64(exactly: $0).map { $0 & severe != 0 } ?? true }
+        }
+        let more = try others.map { try readColumn($0, of: hdu, count: count) }
+        return values.indices.map { values[$0] != 0 || (more?[$0] ?? 0) != 0 }
+    }
+
+    /// Splits a light curve into good and bad points, by the flags; and the good ones by their bands.
+    private func separate(_ plot: inout Plot, _ series: Plot.Series, isBad: [Bool]?, bands: RowBands?) {
         let measured = series.y.indices.filter { series.x[$0].isFinite && series.y[$0].isFinite }
-        var bad = flags.map { flags in measured.filter { flags[$0] != 0 } } ?? []
+        var bad = isBad.map { isBad in measured.filter { isBad[$0] } } ?? []
         // With most of the points flagged the column must mean something else
         if bad.count * 2 >= measured.count { bad = [] }
-        let good = flags.map { flags in bad.isEmpty ? measured : measured.filter { flags[$0] == 0 } } ?? measured
+        let good = isBad.map { isBad in bad.isEmpty ? measured : measured.filter { !isBad[$0] } } ?? measured
         let split = bands?.split(good) ?? []
         guard !bad.isEmpty || split.count > 1 else { return }
 
@@ -651,7 +752,7 @@ extension FITSFile {
         var flagged = part(bad)
         flagged.isFlagged = true
         plot.series.insert(flagged, at: 0)
-        plot.notes.append("\(bad.count) points with quality flags are dimmed")
+        plot.notes.append("\(bad.count) points with \(plot.flagLevel == .severe ? "severe " : "")quality flags are dimmed")
     }
 
     /// Either one series from scalar cells, or one per row from cells holding whole arrays.
