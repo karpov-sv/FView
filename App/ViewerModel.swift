@@ -31,6 +31,8 @@ final class ViewerModel: Identifiable {
     }
     /// Marked over the images. Stays when going from one to another.
     var catalogue: CatalogueModel?
+    /// Marked by hand, whatever the catalogue is.
+    let positions = PositionMarks()
     /// The selected HDU as a spectrum or a light curve, if it is one.
     private(set) var spectrum: SpectrumModel?
     /// The selected HDU as a table, if it is one and is not shown as a spectrum.

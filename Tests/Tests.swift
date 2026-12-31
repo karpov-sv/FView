@@ -3800,6 +3800,23 @@ final class Tests: XCTestCase {
         XCTAssertFalse(try sky("TAN", ["EQUINOX = 1950.0", "RADESYS = 'ICRS'"]).isB1950)
     }
 
+    func testPositionsInOtherSystems() throws {
+        // By astropy, for a position in ICRS. Its galactic coordinates are by FK5, 0.02 arcseconds away
+        for (type, more, longitude, latitude, accuracy) in [("", [], 150.1, 2.2, 1e-9), ("", ["RADESYS = 'FK4'", "EQUINOX = 1950.0"], 149.4536904, 2.4404948, 2e-4),
+                                                              ("G", [], 236.8136647, 42.1026480, 1e-5), ("E", [], 151.4006548, -9.3764583, 2e-5)] as [(String, [String], Double, Double, Double)] {
+            let names = type.isEmpty ? ["RA---TAN", "DEC--TAN"] : ["\(type)LON-TAN", "\(type)LAT-TAN"]
+            let cards = ["CTYPE1  = '\(names[0])'", "CTYPE2  = '\(names[1])'", "CRVAL1  = \(longitude)", "CRVAL2  = \(latitude)", "CRPIX1  = 50.0", "CRPIX2  = 50.0", "CDELT1  = -0.001", "CDELT2  = 0.001"] + more
+            let sky = try XCTUnwrap(SkyCoordinates(FITSHeader(cards: cards.map { FITSCard($0) })))
+            let at = try XCTUnwrap(sky.pixel(ra: 150.1, dec: 2.2, width: 100, height: 100))
+            XCTAssertEqual(at.x, 50, accuracy: accuracy / 0.001)
+            XCTAssertEqual(at.y, 50, accuracy: accuracy / 0.001)
+            let back = try XCTUnwrap(sky.equatorialPosition(x: at.x, y: at.y))
+            XCTAssertEqual(back.ra, 150.1, accuracy: 1e-8)
+            XCTAssertEqual(back.dec, 2.2, accuracy: 1e-8)
+            XCTAssertNil(sky.pixel(ra: 151, dec: 2.2, width: 100, height: 100))
+        }
+    }
+
     func testCatalogueMarks() throws {
         let url = try write { fptr, status in
             self.image(fptr, [100, 50], [Double](repeating: 0, count: 5000), ["CTYPE1  = 'RA---TAN'", "CTYPE2  = 'DEC--TAN'", "CRVAL1  = 30.0", "CRVAL2  = 0.0", "CRPIX1  = 1.0", "CRPIX2  = 1.0", "CDELT1  = -0.001", "CDELT2  = 0.001"], &status)

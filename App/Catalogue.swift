@@ -374,11 +374,15 @@ struct CatalogueMenu: View {
             Button("Other File…") { viewer.markFromFile() }
             Button("Online Data…") { OnlineDataWindowController.shared.showWindow(nil) }
             Button("Objects in the Image") { viewer.detectObjects() }.disabled(viewer.image?.isDetecting != false)
+            Divider()
+            Button("Position…") { viewer.positions.ask() }
+            if !viewer.positions.all.isEmpty { Button("Remove Marked Positions") { viewer.positions.removeAll() } }
         } label: {
             Label("Mark a Catalogue", systemImage: "mappin.and.ellipse").labelStyle(.iconOnly)
         }
         .fixedSize()
-        .help("Mark the positions from a table over the image")
+        .help("Mark the positions from a table over the image, or one given by hand")
+        .popover(isPresented: Binding(get: { viewer.positions.isShown }, set: { viewer.positions.isShown = $0 }), arrowEdge: .bottom) { PositionsView(viewer: viewer, model: viewer.positions) }
     }
 }
 

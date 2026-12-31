@@ -152,6 +152,7 @@ Spectra have markers of common lines, shifted by a velocity or a redshift, and o
 - Statistics of the columns of numbers, for the rows that satisfy the filter, in the inspector.
 - Plots of any column against another, with logarithmic and flipped axes. Crowded points are coloured by their density, unless that is turned off with the button of the markers, which also has their size, colour and opacity. With a filter, **All points** shows the points it leaves out too, in grey behind the others.
 - Positions from any open table, or from another file, can be marked over an image as a **catalogue**. Clicking a mark selects its row in the table, and the other way round; double-clicking it goes to that row. What is in the row is shown next to the pointer, or in the status bar if that is turned off; for the selected row it is always there.
+- **Position…** in the same menu, or a right click on the image, marks single positions with a cross and a label: given in ICRS, whatever the system of the image is, by the name of an object, or in pixels. They can be edited later. There may be several, together with a catalogue, and those on the sky are in all the images of the window.
 
 Tables of alerts have more for the selected row:
 
@@ -175,7 +176,7 @@ Tables of alerts have more for the selected row:
 - **TESS** lists what MAST has for a star: light curves of SPOC, QLP and other pipelines, target pixel files, and cutouts of the full images made by TESScut, of the size chosen. For each sector there are its dates, the exposure, and the camera and the CCD that the star was on. Those selected are opened in one window, to be plotted together. MAST may take a minute or two to find the light curves; the cutouts are listed at once.
 - **TAP** is for queries in ADQL to the archives (GAVO, Gaia, HEASARC, MAST, ESO and others, or any address). It lists their tables and columns, and makes a query for the region to start with.
 
-FView uses the network only in this window, and for the catalogues of the calibration.
+FView uses the network only in this window, for the catalogues of the calibration, and to find an object by its name when its position is to be marked.
 
 <img src="Screenshots/online.png" width="360" alt="The window for getting catalogues, images and tables for the region of M51">
 

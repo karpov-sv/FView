@@ -21,6 +21,7 @@ struct ImageCanvasView: NSViewRepresentable {
         canvas.combine(isSelected ? viewer.combined.map { ($0, $1, viewer.layout(of: $1)) } : [], joint: viewer.jointStretch)
         canvas.update(overview: model.overview, cuts: model.cuts, display: model.display, showsPanner: viewer.showsPanner && !viewer.isBlinking && (isSelected || !isTiled))
         canvas.update(lines: model.markers(viewer.lineMarks))
+        canvas.update(positions: viewer.positions.all.compactMap { mark in mark.point(in: model).map { (mark.id, $0, mark.label) } })
         // Under the name of the image
         canvas.update(showsGrid: viewer.showsGrid, showsCompass: viewer.showsCompass, covered: isTiled ? 30 : 0)
         canvas.update(marks: viewer.catalogue?.marks(on: model), selected: viewer.catalogue?.selection.rows ?? [])
@@ -130,6 +131,11 @@ final class ImageCanvas: MTKView {
     private var spectralLines: [(pixel: CGFloat, end: CGFloat?, marker: PlotData.Marker)] = []
     private let lineOverlay = LineOverlay()
     private let skyOverlay = SkyOverlay()
+    /// Those marked by hand, that are in the image.
+    private var positions: [(id: UUID, at: CGPoint, label: String)] = []
+    private let positionOverlay = PositionOverlay()
+    /// Where the right button was pressed, while it may still be a click.
+    private var pressedRight: CGPoint?
     private var showsGrid = false, showsCompass = false
     private let lineLayer = CAShapeLayer(), markLayer = CAShapeLayer(), pixelLayer = CAShapeLayer(), targetLayer = CAShapeLayer(), skyLayer = CAShapeLayer()
     /// Those that the light curve is of, and whether those dragged over are added to them.
@@ -208,7 +214,7 @@ final class ImageCanvas: MTKView {
             layer?.addSublayer(sublayer)
         }
         (skyLayer.fillColor, skyLayer.lineWidth, skyLayer.shadowOpacity) = (NSColor.systemBlue.withAlphaComponent(0.3).cgColor, 0.5, 0)
-        for overlay in [skyOverlay, lineOverlay] {
+        for overlay in [skyOverlay, lineOverlay, positionOverlay] {
             overlay.autoresizingMask = [.width, .height]
             addSubview(overlay)
         }
@@ -353,6 +359,19 @@ final class ImageCanvas: MTKView {
         lineOverlay.update(spectralLines.map { pixel, end, marker in
             .init(position: place(pixel), end: end.map(place), label: marker.label, isDimmed: marker.isDimmed)
         }, over: CGRect(x: low.x, y: low.y, width: high.x - low.x, height: high.y - low.y), isHorizontal: isHorizontal)
+    }
+
+    func update(positions new: [(id: UUID, at: CGPoint, label: String)]) {
+        guard new.map(\.id) != positions.map(\.id) || !zip(new, positions).allSatisfy({ $0.at == $1.at && $0.label == $1.label }) else { return }
+        positions = new
+        placePositions()
+    }
+
+    private func placePositions() { positionOverlay.update(positions.map { (viewPoint($0.at), $0.label) }) }
+
+    /// Moves to a point of the image if it is out of sight.
+    func reveal(_ point: CGPoint) {
+        if !bounds.insetBy(dx: 10, dy: 10).contains(viewPoint(point)) { move(to: point) }
     }
 
     func update(pixels new: [Bool], sky: [Bool], target: CGPoint?) {
@@ -847,6 +866,7 @@ final class ImageCanvas: MTKView {
         placeCuts()
         placeLines()
         placeSky()
+        placePositions()
         needsDisplay = true
     }
 
@@ -1011,11 +1031,46 @@ final class ImageCanvas: MTKView {
 
     override func rightMouseDown(with event: NSEvent) {
         select()
+        pressedRight = location(event)
         super.rightMouseDown(with: event)
     }
 
+    /// The menu waits for the button to be released, as dragging with it changes the cuts.
+    override func rightMouseUp(with event: NSEvent) {
+        guard let at = pressedRight else { return super.rightMouseUp(with: event) }
+        pressedRight = nil
+        if !isOverPanner(event), isInside(imagePoint(at)) { NSMenu.popUpContextMenu(menu(at: at), with: event, for: self) }
+    }
+
+    private func menu(at point: CGPoint) -> NSMenu {
+        let menu = NSMenu()
+        func add(_ title: String, _ action: Selector, _ object: Any? = nil) {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+            (item.target, item.representedObject) = (self, object)
+            menu.addItem(item)
+        }
+        func distance(_ at: CGPoint) -> CGFloat { hypot(viewPoint(at).x - point.x, viewPoint(at).y - point.y) }
+        if let near = positions.min(by: { distance($0.at) < distance($1.at) }), distance(near.at) < 14 {
+            add("Edit Mark \(near.label)…", #selector(editPosition(_:)), near.id)
+            add("Remove Mark \(near.label)", #selector(removePosition(_:)), near.id)
+            menu.addItem(.separator())
+        }
+        add("Mark This Position", #selector(markPosition(_:)), NSValue(point: imagePoint(point)))
+        add("Mark Position…", #selector(askPosition(_:)))
+        return menu
+    }
+
+    @objc private func removePosition(_ item: NSMenuItem) { if let id = item.representedObject as? UUID { viewer.positions.remove(id) } }
+    @objc private func editPosition(_ item: NSMenuItem) { viewer.positions.ask(for: viewer.positions.all.first { $0.id == item.representedObject as? UUID }) }
+    @objc private func markPosition(_ item: NSMenuItem) { if let at = item.representedObject as? NSValue { viewer.positions.add(at.pointValue, of: model) } }
+    @objc private func askPosition(_ item: NSMenuItem) { viewer.positions.ask() }
+
     /// Sideways for the brightness, up and down for the contrast, as in ds9.
     override func rightMouseDragged(with event: NSEvent) {
+        if let start = pressedRight {
+            guard hypot(location(event).x - start.x, location(event).y - start.y) > 3 else { return }
+            pressedRight = nil
+        }
         let width = cuts.high - cuts.low
         let middle = (cuts.low + cuts.high) / 2 + event.deltaX / max(bounds.width, 1) * width
         let half = width / 2 * exp(event.deltaY / 200)
@@ -1089,6 +1144,7 @@ final class ImageCanvas: MTKView {
         NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
         skyOverlay.draw(in: context)
         lineOverlay.draw(in: context)
+        positionOverlay.draw(in: context)
         NSGraphicsContext.restoreGraphicsState()
         for layer in [pixelLayer, targetLayer, lineLayer] {
             guard let path = layer.path, let colour = layer.strokeColor else { continue }

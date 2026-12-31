@@ -35,6 +35,7 @@
 		29F3F03DF7E2F8C7EA8F30FE /* ImageLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0438FC73B2DC277C638CEDBE /* ImageLayout.swift */; };
 		2C132DC6EB373EFD8DC29DB5 /* Document.swift in Sources */ = {isa = PBXBuildFile; fileRef = 65C69310730F5314AF9935FF /* Document.swift */; };
 		308F9087ECC7B71CE69FAE50 /* eval_f.c in Sources */ = {isa = PBXBuildFile; fileRef = A78003E52800BA74D956AFA3 /* eval_f.c */; };
+		30D144276EB3774BDA243849 /* Positions.swift in Sources */ = {isa = PBXBuildFile; fileRef = A02943399CC63E1A95CA3509 /* Positions.swift */; };
 		32699AC24AB3673FFE9962D2 /* OnlineTables.swift in Sources */ = {isa = PBXBuildFile; fileRef = B204715107B175D405CE9C90 /* OnlineTables.swift */; };
 		328331CC39ECB1AF47B5775B /* PeriodFit.swift in Sources */ = {isa = PBXBuildFile; fileRef = 689049955EA17B42110D3865 /* PeriodFit.swift */; };
 		32889DFFA38D7A438BDEC954 /* getcoluj.c in Sources */ = {isa = PBXBuildFile; fileRef = 4D82DF6B688BD0AD2D8F21ED /* getcoluj.c */; };
@@ -352,6 +353,7 @@
 		9B9024BDB03D2981715D18C3 /* PlotView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlotView.swift; sourceTree = "<group>"; };
 		9BFBD2931956F727A0DEDED3 /* Detection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Detection.swift; sourceTree = "<group>"; };
 		9EDB7396E8B79F8133173C70 /* Blinking.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Blinking.swift; sourceTree = "<group>"; };
+		A02943399CC63E1A95CA3509 /* Positions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Positions.swift; sourceTree = "<group>"; };
 		A1240FD7FF57BC165250175C /* Combined.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Combined.swift; sourceTree = "<group>"; };
 		A236E7DE5595C5B907FFA650 /* Period.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Period.swift; sourceTree = "<group>"; };
 		A2DD126ADB4E1A13D167A112 /* FITSFile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FITSFile.swift; sourceTree = "<group>"; };
@@ -624,6 +626,7 @@
 				CCB6A5F7479619BF570C998A /* PixelAperture.swift */,
 				9B9024BDB03D2981715D18C3 /* PlotView.swift */,
 				EBFE19EB1A5DFDDBBA5B97D8 /* PlotWindow.swift */,
+				A02943399CC63E1A95CA3509 /* Positions.swift */,
 				12186B6B094369DD6CF14274 /* PSFView.swift */,
 				F5D77E68514BCAF6514E607C /* SavePanel.swift */,
 				8A02B5302A6E0D083F61369E /* SettingsWindow.swift */,
@@ -1005,6 +1008,7 @@
 				030BC3A3ACEE45B3DB513366 /* PixelAperture.swift in Sources */,
 				8EF78BFA95EB54C6EBA439D9 /* PlotView.swift in Sources */,
 				96FBE19720A6D534433D622F /* PlotWindow.swift in Sources */,
+				30D144276EB3774BDA243849 /* Positions.swift in Sources */,
 				C6DA991D0EFA80E6EAC6715E /* SavePanel.swift in Sources */,
 				1387F20CF149B138AA25765B /* SettingsWindow.swift in Sources */,
 				47006FDC2F2BA2D9CBC36FCD /* SkyOverlay.swift in Sources */,

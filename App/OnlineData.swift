@@ -139,23 +139,28 @@ final class OnlineData {
     /// Does nothing if there is a position already.
     func resolve() async throws {
         guard isNamed else { return }
-        let name = position.trimmingCharacters(in: .whitespaces), services = (Self.workingNames.map { [$0] } ?? []) + NameService.allCases.filter { $0 != Self.workingNames }
+        let (answer, service) = try await Self.lookUp(position.trimmingCharacters(in: .whitespaces)) { status = $0 }
+        position = SkyRegion(ra: answer.ra, dec: answer.dec, radius: 0).positionText
+        object = (position, [answer.name, answer.type].compactMap { $0 }.joined(separator: ", ") + " (\(service.title))")
+        status = ""
+    }
+
+    /// Finds an object by its name, asking one service after another.
+    static func lookUp(_ name: String, tell: (String) -> Void) async throws -> (object: NameService.Object, service: NameService) {
+        let services = (workingNames.map { [$0] } ?? []) + NameService.allCases.filter { $0 != workingNames }
         var unknown: [String] = [], failures: [String] = []
         for service in services {
-            status = "Asking \(service.title) for \(name)…"
+            tell("Asking \(service.title) for \(name)…")
             do {
                 // The first one is often down, and there are others
-                let answer = try service.read(try await Self.get(service.url(name), timeout: service == .sesame ? 5 : 20))
-                Self.workingNames = Self.workingNames ?? service
+                let answer = try service.read(try await get(service.url(name), timeout: service == .sesame ? 5 : 20))
+                workingNames = workingNames ?? service
                 guard let answer else {
                     unknown.append(service.title)
                     continue
                 }
-                Self.workingNames = service
-                position = SkyRegion(ra: answer.ra, dec: answer.dec, radius: 0).positionText
-                object = (position, [answer.name, answer.type].compactMap { $0 }.joined(separator: ", ") + " (\(service.title))")
-                status = ""
-                return
+                workingNames = service
+                return (answer, service)
             } catch {
                 try Task.checkCancellation()
                 failures.append("\(service.title): \(error.localizedDescription)")

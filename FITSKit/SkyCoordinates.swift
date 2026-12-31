@@ -16,6 +16,8 @@ public struct SkyCoordinates: Sendable {
     public let equatorial: Bool
     /// Whether they are of the old equinox, more than half a degree away from those of today.
     public let isB1950: Bool
+    /// What turns directions of ICRS to those of its system, by rows. Nil if they are the same.
+    private let turn: [Double]?
     /// Of the reference point: longitude and latitude, in degrees, and then its pixels.
     let center: [Double]
     let pixel: [Double]
@@ -52,6 +54,7 @@ public struct SkyCoordinates: Sendable {
         equatorial = types[first - 1].hasPrefix("RA")
         let system = (header.string("RADESYS") ?? header.string("RADECSYS") ?? "").uppercased()
         isB1950 = equatorial && (system.hasPrefix("FK4") || system.isEmpty && (header.double("EQUINOX") ?? header.double("EPOCH") ?? 2000) < 1984)
+        turn = isB1950 ? Self.toB1950 : equatorial ? nil : types[first - 1].hasPrefix("G") ? Self.toGalactic : Self.toEcliptic
         center = [longitude, latitude]
         pixel = [x, y]
 
@@ -120,6 +123,35 @@ public struct SkyCoordinates: Sendable {
     private func replaced(_ x: Double, _ y: Double) -> (Double, Double) {
         let r = hypot(x, y)
         return (Self.sum(xi, x, y, r), Self.sum(eta, x, y, r))
+    }
+
+    private static let toGalactic = [-0.0548755604162154, -0.8734370902348850, -0.4838350155487132, 0.4941094278755837, -0.4448296299600112, 0.7469822444972189,
+                                     -0.8676661490190047, -0.1980763734312015, 0.4559837761750669]
+    /// Without the terms of the aberration, which are below half an arcsecond.
+    private static let toB1950 = [0.9999256782, 0.0111820610, 0.0048579479, -0.0111820611, 0.9999374784, -0.0000271474, -0.0048579477, -0.0000271765, 0.9999881997]
+    private static let toEcliptic = [1, 0, 0, 0, 0.9174820621, 0.3977771559, 0, -0.3977771559, 0.9174820621]
+
+    private static func turned(_ longitude: Double, _ latitude: Double, by m: [Double], isBack: Bool) -> (Double, Double) {
+        let degree = Double.pi / 180, l = longitude * degree, b = latitude * degree
+        let from: [Double] = [cos(b) * cos(l), cos(b) * sin(l), sin(b)]
+        var to = [0.0, 0.0, 0.0]
+        for i in 0..<3 {
+            for k in 0..<3 { to[i] += (isBack ? m[k * 3 + i] : m[i * 3 + k]) * from[k] }
+        }
+        let angle = atan2(to[1], to[0]) / degree
+        return (angle < 0 ? angle + 360 : angle, atan2(to[2], hypot(to[0], to[1])) / degree)
+    }
+
+    /// The pixel, counted from 1, of a position in ICRS, whatever system the image is in. Nil if it is out of the image.
+    public func pixel(ra: Double, dec: Double, width: Int, height: Int) -> (x: Double, y: Double)? {
+        let at = turn.map { Self.turned(ra, dec, by: $0, isBack: false) } ?? (ra, dec)
+        return pixel(longitude: at.0, latitude: at.1, width: width, height: height)
+    }
+
+    /// The position in ICRS of a pixel counted from 1.
+    public func equatorialPosition(x: Double, y: Double) -> (ra: Double, dec: Double)? {
+        guard let at = position(x: x, y: y) else { return nil }
+        return turn.map { Self.turned(at.longitude, at.latitude, by: $0, isBack: true) } ?? (at.longitude, at.latitude)
     }
 
     /// Whether the positions of both mean the same.
