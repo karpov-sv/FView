@@ -94,6 +94,9 @@ final class ImageModel {
         }
     }
 
+    /// Whether the planes are shown one after another, all with the same cuts for the changes to be seen.
+    @ObservationIgnored var isPlaying = false
+
     /// What to have a profile of.
     var cut: Cut? {
         didSet {
@@ -177,6 +180,11 @@ final class ImageModel {
         guard !isLoading else { return }
         isLoading = true
         loading = Task {
+            if let pixels = options.pixels {
+                await pixels.prepare()
+                // The one in the middle may have nothing
+                if options.plane == nil, let frames = pixels.frames { plane = frames.best }
+            }
             var done: (plane: Int, corrections: Corrections, stars: UUID?)?
             while done?.plane != plane || done?.corrections != corrections.effective || done?.stars != hiddenStars?.id {
                 let stars = hiddenStars, wanted = (plane: plane, corrections: corrections.effective, stars: stars?.id)
@@ -227,7 +235,7 @@ final class ImageModel {
         let current = known ?? cuts, region = interval != nil && before.isLocal ? visible : nil
         let isSame = corrections == shown && overview?.planeIndex == plane, old = (correction: correction, plain: plainCorrection), hasSameStars = stars?.id == shownStars, psf = options.psf?.psf
         // To be compared with what it was
-        let keepsCuts = isSame && !hasSameStars
+        let keepsCuts = isSame && !hasSameStars || isPlaying && overview != nil && corrections == shown
         do {
             let (image, correction, plain, limits, histogram) = try await reader.read { [hdu] file in
                 let plain = isSame ? old.plain : try file.correction(corrections, of: hdu, plane: plane)

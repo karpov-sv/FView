@@ -8,6 +8,8 @@ typealias Bytes = UnsafeBufferPointer<UInt8>
 struct NewTable {
     var name: String
     var columns: [NewColumn]
+    /// Of the header, besides those of the columns.
+    var cards: [FITSCard] = []
     /// What was not as expected.
     var problem: String?
 }
@@ -264,6 +266,7 @@ func makeFITS(_ tables: [NewTable]) throws -> UnsafeMutablePointer<fitsfile>? {
             if let null = layouts[i].null { ffpkyj(fptr, "TNULL\(i + 1)", null, nil, &status) }
             if let comment = column.comment, !comment.isEmpty { ffpkys(fptr, "TCOMM\(i + 1)", plain(comment), nil, &status) }
         }
+        for card in table.cards { ffprec(fptr, card.raw, &status) }
         let heapSizes = table.columns.map(\.heapSize), heapSize = heapSizes.reduce(0, +)
         ffmkyj(fptr, "PCOUNT", Int64(heapSize), nil, &status)
         ffrdef(fptr, &status)

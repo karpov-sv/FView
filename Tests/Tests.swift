@@ -2596,6 +2596,127 @@ final class Tests: XCTestCase {
         XCTAssertEqual((1...7).map { FITSFile.flagLevels(of: file.hdus[$0], primary: file.hdus[0]).count }, [3, 3, 3, 0, 0, 2, 3])
     }
 
+    /// Pixels around a star in the cells of a table: 6 by 5 of them, 40 times, over a background that changes.
+    func testPixelFile() throws {
+        let times = (0..<40).map { 1500 + Double($0) / 48 }, flags = (0..<40).map { $0 == 3 ? 4.0 : 0 }
+        func light(_ x: Int, _ y: Int, _ row: Int) -> Double {
+            let level = Double(10 + row) + Double((x * 7 + y * 3) % 5) * 0.1
+            // The star, and a brighter neighbour with a gap between them
+            return level + (row == 20 ? 2 : 1) * ([[2, 2]: 100.0, [2, 3]: 40, [3, 2]: 30, [1, 2]: 20][[x, y]] ?? 0) + ([[5, 4]: 300.0, [5, 3]: 50][[x, y]] ?? 0)
+        }
+        let flux = (0..<40).flatMap { row in (0..<5).flatMap { y in (0..<6).map { x in row == 7 ? .nan : light(x, y, row) } } }
+        let url = try write { file, status in
+            self.image(file, [0], [], [], &status)
+            self.table(file, [("TIME", "D", "BJD - 2457000, days", times), ("FLUX", "30E", "e-/s", flux), ("FLUX_ERR", "30E", "e-/s", flux.map { _ in 2 }), ("QUALITY", "J", "", flags)], rows: 40, name: "PIXELS", &status)
+            for card in ["TDIM2   = '(6,5)'", "1CTYP2  = 'RA---TAN'", "2CTYP2  = 'DEC--TAN'", "1CRPX2  = 3.0", "2CRPX2  = 3.0", "1CRVL2  = 150.0", "2CRVL2  = 20.0", "1CUNI2  = 'deg'", "2CUNI2  = 'deg'", "1CDLT2  = -0.006", "2CDLT2  = 0.006",
+                         "1CRPX3  = 99.0", "1CRV2P  = 99", "TELESCOP= 'TESS'", "SECTOR  = 12", "RADESYS = 'ICRS'", "RA_OBJ  = 150.0", "DEC_OBJ = 20.0"] { ffprec(file, card, &status) }
+            self.table(file, [("TIME", "D", "d", times), ("FLUX", "30E", "", flux)], rows: 40, name: "LISTS", &status)
+        }
+        let file = try FITSFile(url: url)
+        XCTAssertNil(PixelFile(file.hdus[2], primary: file.hdus[0]))
+        let pixels = try XCTUnwrap(PixelFile(file.hdus[1], primary: file.hdus[0]))
+        XCTAssertEqual([pixels.width, pixels.height, pixels.count], [6, 5, 40])
+        XCTAssertFalse(pixels.isBackgroundSubtracted)
+        XCTAssertEqual(pixels.image.header.double("CRPIX1"), 3)
+        XCTAssertNil(pixels.image.header.string("TDIM2"))
+        let sky = try XCTUnwrap(SkyCoordinates(pixels.image.header)?.position(x: 3, y: 3))
+        XCTAssertEqual(pixels.target.x, 2.5, accuracy: 1e-6)
+        XCTAssertTrue(pixels.isTargetKnown)
+        // Next to a brighter star, it is still of its own one if the position is known
+        let pair: [Double] = [0, 0, 0, 0, 0, 0,  0, 9, 9, 30, 9, 0,  0, 40, 20, 100, 30, 0,  0, 9, 5, 30, 9, 0,  0, 0, 1, 0, 0, 0]
+        let own = PixelFile.aperture(pair, width: 6, height: 5, around: (1.6, 2.5), reach: 0.75), other = PixelFile.aperture(pair, width: 6, height: 5, around: (2.4, 2.5), reach: 1.6)
+        XCTAssertTrue(own[13] && !own[15])
+        XCTAssertTrue(other[15] && !other[13])
+        XCTAssertEqual(sky.longitude, 150, accuracy: 1e-9)
+
+        // As any other image
+        XCTAssertEqual(try file.readPlane(pixels.image, maxSize: 100, plane: 9).pixels.map(Double.init), (0..<30).map { light($0 % 6, $0 / 6, 9) }.map { Double(Float($0)) })
+        XCTAssertEqual(try file.readTile(pixels.image, plane: 9, x: 2, y: 1, width: 3, height: 2, binning: 1), [(2, 1), (3, 1), (4, 1), (2, 2), (3, 2), (4, 2)].map { Float(light($0.0, $0.1, 9)) })
+        XCTAssertEqual(try file.readPixel(pixels.image, plane: 20, x: 2, y: 3), Double(Float(light(2, 3, 20))))
+        XCTAssertEqual(file.graphKind(of: file.hdus[0]), nil)
+        // And the usual ones are read as before after it
+        XCTAssertEqual(try file.readColumn(pixels.time, of: file.hdus[1], count: 2), Array(times.prefix(2)))
+
+        let frames = try file.readFrames(pixels)
+        XCTAssertEqual(frames.isBad.indices.filter { frames.isBad[$0] }, [3])
+        XCTAssertEqual(frames.best, 20)
+        XCTAssertNil(frames.pipeline)
+        // Without the neighbour
+        XCTAssertEqual(frames.automatic.indices.filter { frames.automatic[$0] }, [13, 14, 15, 20])
+        let curve = try file.readCurve(pixels, frames, pixels: frames.automatic, subtractsBackground: true)
+        XCTAssertEqual(curve.flux[5], 190, accuracy: 1)
+        XCTAssertEqual(curve.flux[30], 190, accuracy: 1)
+        XCTAssertEqual(curve.flux[20], 380, accuracy: 1)
+        XCTAssertTrue(curve.flux[7].isNaN)
+        XCTAssertEqual(curve.errors?[5], 4)
+        XCTAssertEqual(try file.readCurve(pixels, frames, pixels: frames.automatic, subtractsBackground: false).flux[30], 190 + 4 * 40, accuracy: 2)
+        XCTAssertThrowsError(try file.readCurve(pixels, frames, pixels: frames.automatic.map { _ in false }, subtractsBackground: true))
+
+        let made = try curve.table(name: "curve"), plot = try XCTUnwrap(made.plot(for: made.hdus[1]))
+        XCTAssertTrue(plot.isLightCurve)
+        XCTAssertEqual(plot.flagLevel, .severe)
+        XCTAssertEqual(plot.series.map(\.x.count), [1, 38])
+        XCTAssertEqual(plot.telescope, "TESS")
+        XCTAssertEqual(plot.dates?.text(1500), "2019-01-16 12:00:00")
+    }
+
+    func testMAST() throws {
+        let url = MAST.search(ra: 84.2912, dec: -80.4691)
+        XCTAssertTrue(try XCTUnwrap(url.absoluteString.removingPercentEncoding).contains("\"position\":\"84.291200, -80.469100, 0.005833\""))
+        func answer(_ text: String) -> Data { Data(text.utf8) }
+        func row(_ pipeline: String, _ sector: Int, _ star: String, _ distance: Double, _ name: String) -> String {
+            "{\"provenance_name\":\"\(pipeline)\",\"sequence_number\":\(sector),\"target_name\":\"\(star)\",\"distance\":\(distance),\"t_exptime\":120,\"dataURL\":\"mast:A/\(name)\"}"
+        }
+        XCTAssertNil(try MAST.products(answer("{\"status\":\"EXECUTING\"}")))
+        XCTAssertThrowsError(try MAST.products(answer("")))
+        XCTAssertThrowsError(try MAST.products(answer("{\"status\":\"ERROR\",\"msg\":\"bad\"}")))
+        let rows = [row("QLP", 13, "77", 0, "q13.fits"), row("SPOC", 27, "77", 0, "b_lc.fits"), row("SPOC", 1, "77", 0, "a_lc.fits"), row("SPOC", 1, "5", 9.5, "c_lc.fits"), row("SPOC", 1, "77", 0, "a_lc.fits"), row("OLD", 1, "x", 0, "a.txt"), row("SPOC", 27, "77", 0, "b_fast-lc.fits"), row("SPOC", 65, "77", 0, "tess2018-s0001-s0065-77_dvt.fits"), "{\"provenance_name\":null}"]
+        let products = try XCTUnwrap(try MAST.products(answer("{\"status\":\"COMPLETE\",\"data\":[\(rows.joined(separator: ","))]}")))
+        XCTAssertEqual(products.count, 10)
+        let cutouts = try MAST.cutouts(answer("{\"results\":[{\"sector\":\"0046\"},{\"sector\":\"0022\"},{\"sector\":\"0046\"}]}"))
+        XCTAssertEqual(cutouts.map(\.sector), [22, 46])
+        XCTAssertThrowsError(try MAST.cutouts(answer("no")))
+        let sections = MAST.sections(cutouts + products)
+        XCTAssertEqual(sections.map(\.name), ["SPOC", "QLP", "SPOC, searches for transits", "SPOC, target pixels", "Cutouts of the full images (TESScut)"])
+        XCTAssertEqual(sections[0].products.map(\.name), ["a_lc.fits", "b_fast-lc.fits", "b_lc.fits", "c_lc.fits"])
+        XCTAssertEqual(sections[2].products.map(\.sectors), ["Sectors 1–65"])
+        XCTAssertEqual(sections[3].products.map(\.name), ["a_tp.fits", "b_fast-tp.fits", "b_tp.fits", "c_tp.fits"])
+        XCTAssertEqual(sections[3].products[0].url?.absoluteString, "https://mast.stsci.edu/api/v0.1/Download/file?uri=mast:A/a_tp.fits")
+        XCTAssertEqual(sections[0].products[3].star, "TIC 5")
+        XCTAssertEqual(MAST.cutout(cutouts[0], ra: 180, dec: 10, size: 15).absoluteString, "https://mast.stsci.edu/tesscut/api/v0.1/astrocut?ra=180.000000&dec=10.000000&x=15&y=15&units=px&sector=22")
+
+        // What comes: a file, an archive of them, or an error
+        let plain = try Data(contentsOf: write { self.image($0, [100], self.flux, [], &$1) })
+        func bytes(_ values: [(Int, Int)]) -> Data { Data(values.flatMap { value, count in (0..<count).map { UInt8(truncatingIfNeeded: value >> (8 * $0)) } }) }
+        let packed = try (plain as NSData).compressed(using: .zlib) as Data, name = Data("a/b.fits".utf8)
+        func archive(size: Int) -> Data {
+            var body = Data(), list = Data()
+            for (method, content) in [(0, plain), (8, packed)] {
+                list += bytes([(0x02014b50, 4), (0, 6), (method, 2), (0, 8), (content.count, 4), (method == 0 ? plain.count : size, 4), (name.count, 2), (0, 12), (body.count, 4)]) + name
+                body += bytes([(0x04034b50, 4), (0, 4), (method, 2), (0, 16), (name.count, 2), (0, 2)]) + name + content
+            }
+            return body + list + bytes([(0x06054b50, 4), (0, 6), (2, 2), (list.count, 4), (body.count, 4), (0, 2)])
+        }
+        XCTAssertEqual(try MAST.read(plain, name: "x.fits").map(\.url.lastPathComponent), ["x.fits"])
+        let good = archive(size: plain.count), files = try MAST.read(good, name: "x")
+        XCTAssertEqual(files.map(\.url.lastPathComponent), ["b.fits", "b.fits"])
+        XCTAssertEqual(files[1].plot(for: files[1].hdus[0])?.series[0].y, flux)
+        XCTAssertThrowsError(try MAST.read(archive(size: plain.count + 1), name: "x"))
+        XCTAssertThrowsError(try MAST.read(good.dropLast(30), name: "x"))
+        // Damaged anywhere, it is an error or another file, and not a crash
+        for i in stride(from: 0, to: good.count, by: 97) {
+            var bad = good
+            bad[i] ^= 0xff
+            _ = try? MAST.unzip(bad)
+        }
+        for i in 1...160 {
+            var bad = good
+            bad[good.count - i] = 0xff
+            _ = try? MAST.unzip(bad)
+        }
+        XCTAssertThrowsError(try MAST.read(answer("{\"msg\":\"Missing sector\"}"), name: "x")) { XCTAssertEqual($0.localizedDescription, "Missing sector") }
+    }
+
     func testGapsAndPadding() throws {
         // Undefined points stay to break the line, zeros at the ends do not
         var values = [0, 0, 0] + flux + [0, 0]

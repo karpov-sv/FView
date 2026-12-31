@@ -39,8 +39,24 @@ final class ViewerModel: Identifiable {
     private(set) var isLoading = false
     /// Whether to show the image or the table, when it is a spectrum too.
     var showsData = false {
-        didSet { if showsData { openData() } }
+        didSet {
+            guard showsData else { return }
+            // From the images of a pixel file to its table
+            if image != nil, let selected, !selected.isImage { clear() }
+            openData()
+        }
     }
+    /// Whether the selected table has images in it, which are shown at first.
+    var hasPixels: Bool { selection.map { current.pixelFiles[$0.index] != nil } ?? false }
+
+    /// Back from the table to them.
+    func showPixels() {
+        guard hasPixels, showsData else { return }
+        clear()
+        showsData = false
+        openData()
+    }
+
     /// Counts the changes of the selection, for only the last one to have a say.
     @ObservationIgnored private var request = 0
     /// Plots in windows of their own by HDU, with the models of images they are of, for these to stay when another HDU is selected.
@@ -564,7 +580,7 @@ final class ViewerModel: Identifiable {
             return
         }
         let first = file.hdus.firstIndex(where: \.hasData)
-        guard let first, !file.hdus[first].isImage else {
+        guard let first, file.image(of: file.hdus[first]) == nil else {
             selection = file.reference(first ?? file.listed.first?.index ?? 0)
             return
         }
@@ -579,7 +595,7 @@ final class ViewerModel: Identifiable {
         var found = first
         for hdu in file.hdus[first...] where hdu.hasData {
             let isShown: Bool
-            if hdu.isImage { isShown = true } else { isShown = await file.plot(of: hdu) != nil }
+            if file.image(of: hdu) != nil { isShown = true } else { isShown = await file.plot(of: hdu) != nil }
             if isShown {
                 found = hdu.index
                 break
@@ -627,7 +643,7 @@ final class ViewerModel: Identifiable {
             }
             let plot = await file.plot(of: hdu)
             guard asked == request else { return }
-            if plot == nil, !showsData, hdu.isImage, image != nil || spectrum != nil || table != nil {
+            if plot == nil, !showsData, file.image(of: hdu) != nil, image != nil || spectrum != nil || table != nil {
                 let new = imageModel(of: hdu, selection)
                 await new.wait()
                 guard asked == request else { return }
@@ -700,14 +716,14 @@ final class ViewerModel: Identifiable {
     }
 
     private func imageModel(of hdu: FITSHDU, _ reference: HDUReference) -> ImageModel {
-        detachedImage(of: reference) ?? ImageModel(hdu: hdu, primary: current.hdus.first, reader: current.reader, options: current.options(of: hdu))
+        detachedImage(of: reference) ?? ImageModel(hdu: current.image(of: hdu) ?? hdu, primary: current.hdus.first, reader: current.reader, options: current.options(of: hdu))
     }
 
     private func openData() {
         // Still of what was selected before
         if isLoading { clear() }
         guard image == nil, table == nil, let selection, let hdu = selected, hdu.hasData else { return }
-        if hdu.isImage {
+        if hdu.isImage || hasPixels && !showsData {
             clear(for: imageModel(of: hdu, selection), keepingSpectrum: true)
         } else {
             table = current.table(of: hdu)
@@ -767,12 +783,12 @@ final class ViewerModel: Identifiable {
     /// Those under the image, which share the place there. The ones in windows of their own are not among them.
     func plots(of image: ImageModel) -> [ImagePlot] {
         let calibration = image.options.calibration
-        return (showsProfile(of: image) && !image.isPlotDetached ? [.profile] : []) + (calibration.showsPlot && !calibration.isPlotDetached && calibration.result != nil ? [.calibration] : [])
+        return (image.options.pixels?.showsPlot == true ? [.pixels] : []) + (showsProfile(of: image) && !image.isPlotDetached ? [.profile] : []) + (calibration.showsPlot && !calibration.isPlotDetached && calibration.result != nil ? [.calibration] : [])
     }
 
     /// Whether a plot can be seen now, here or in its window.
     func isSeen(_ plot: ImagePlot, of image: ImageModel) -> Bool {
-        let plots = plots(of: image), isDetached = plot == .profile ? image.isPlotDetached : image.options.calibration.isPlotDetached
+        let plots = plots(of: image), isDetached = plot == .profile ? image.isPlotDetached : plot == .calibration && image.options.calibration.isPlotDetached
         return isDetached || plots.contains(plot) && (plots.count == 1 || frontPlot == plot)
     }
 
@@ -846,7 +862,7 @@ final class ViewerModel: Identifiable {
 }
 
 enum ImagePlot {
-    case profile, calibration
+    case profile, calibration, pixels
 }
 
 extension FITSHDU {

@@ -53,6 +53,8 @@ public struct FITSHDU: Sendable {
     public let index: Int
     public let header: FITSHeader
     public let content: Content
+    /// The column that the planes of an image are in the cells of, in a table that is seen as one. It has the number of the table then.
+    var cells: FITSColumn?
 
     public var name: String? { header.string("EXTNAME") ?? (index == 0 ? "PRIMARY" : nil) }
 
@@ -127,7 +129,9 @@ struct DataSection {
 /// Read-only access to a FITS file. Not thread safe: use an instance from one thread at a time.
 public final class FITSFile {
     /// Not optional for CFITSIO, whatever its manual says: it crashes on undefined values without it.
-    private var anyNull: Int32 = 0
+    var anyNull: Int32 = 0
+    /// Of the HDU selected.
+    private var cells: FITSColumn?
     private(set) var fptr: UnsafeMutablePointer<fitsfile>?
     public let url: URL
     /// Whether it was of another format: the HDUs and their headers are then made up, the first one being empty.
@@ -226,6 +230,17 @@ public final class FITSFile {
 
     func select(_ hdu: FITSHDU) throws {
         try check { ffmahd(fptr, Int32(hdu.index + 1), nil, &$0) }
+        cells = hdu.cells
+    }
+
+    /// Consecutive pixels of the selected image, from the first one, counted from 1. Those from cells are to be within a plane.
+    private func readPixels(_ type: Int32, from first: [Int], axes: [Int], count: Int, null: UnsafeMutableRawPointer, into values: UnsafeMutableRawPointer) throws {
+        if let cells {
+            try check { ffgcv(fptr, type, Int32(cells.index), Int64(first[2]), Int64((first[1] - 1) * axes[0] + first[0]), Int64(count), null, values, &anyNull, &$0) }
+        } else {
+            var first = first.map(Int64.init)
+            try check { ffgpxvll(fptr, type, &first, Int64(count), null, values, &anyNull, &$0) }
+        }
     }
 
     private func readHDU(_ index: Int) throws -> FITSHDU {
@@ -278,10 +293,10 @@ public final class FITSFile {
     /// Consecutive pixels along the first axis, with undefined ones as NaN.
     func readPixels(_ hdu: FITSHDU, start: [Int], count: Int) throws -> [Double] {
         try select(hdu)
-        var first = start.map(Int64.init)
+        guard case .image(let axes, _) = hdu.content else { throw FITSError("Not an image") }
         var null = Double.nan
         var values = [Double](repeating: .nan, count: count)
-        try check { ffgpxvll(fptr, TDOUBLE, &first, Int64(count), &null, &values, &anyNull, &$0) }
+        try readPixels(TDOUBLE, from: start, axes: axes, count: count, null: &null, into: &values)
         return values
     }
 
@@ -383,10 +398,10 @@ public final class FITSFile {
         let nx = axes[0], ny = axes[1]
         let planes = axes.dropFirst(2).reduce(1, *)
         let plane = min(max(wanted ?? planes / 2, 0), planes - 1)
-        var start: [Int64] = [1, 1]
+        var start = [1, 1]
         var rest = plane
         for length in axes.dropFirst(2) {
-            start.append(Int64(rest % length + 1))
+            start.append(rest % length + 1)
             rest /= length
         }
 
@@ -404,12 +419,12 @@ public final class FITSFile {
         for firstBin in stride(from: 0, to: height, by: binsPerRead) {
             let firstRow = firstBin * bin
             let rows = min(rowsUsed * binsPerRead, ny - firstRow)
-            start[1] = Int64(firstRow + 1)
+            start[1] = firstRow + 1
             do {
                 if let correction, correction.smoothing != .none {
                     try readRectangle(axes, plane: plane, x: 0, y: firstRow, width: nx, height: rows, into: &buffer, corrected: correction, readsAround: rowsUsed == bin)
                 } else {
-                    try check { ffgpxvll(fptr, TFLOAT, &start, Int64(nx * rows), &null, &buffer, &anyNull, &$0) }
+                    try readPixels(TFLOAT, from: start, axes: axes, count: nx * rows, null: &null, into: &buffer)
                     if let correction { buffer.withUnsafeMutableBufferPointer { correction.apply(to: $0, x: 0, y: firstRow, width: nx, height: rows) } }
                 }
             } catch {
@@ -519,7 +534,17 @@ public final class FITSFile {
             rest /= length
         }
         var null = T.nan
-        try check { ffgsv(fptr, T.self == Double.self ? TDOUBLE : TFLOAT, &first, &last, &step, &null, &buffer, &anyNull, &$0) }
+        let type = T.self == Double.self ? TDOUBLE : TFLOAT
+        if cells != nil {
+            try buffer.withUnsafeMutableBufferPointer { buffer in
+                for row in 0..<height {
+                    first[1] = y + row + 1
+                    try readPixels(type, from: first, axes: axes, count: width, null: &null, into: buffer.baseAddress! + row * width)
+                }
+            }
+        } else {
+            try check { ffgsv(fptr, type, &first, &last, &step, &null, &buffer, &anyNull, &$0) }
+        }
         if let correction { buffer.withUnsafeMutableBufferPointer { correction.apply(to: $0, x: x, y: y, width: width, height: height) } }
     }
 

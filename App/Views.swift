@@ -114,10 +114,10 @@ struct SidebarView: View {
             VStack(alignment: .leading) {
                 // As the names of the files with more HDUs, for all of them to stand out
                 Text(title).fontWeight(isFile ? .semibold : .regular).lineLimit(1).truncationMode(.middle)
-                Text(hdu.summary).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                Text((file.image(of: hdu) ?? hdu).summary).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
         } icon: {
-            Image(systemName: hdu.symbol)
+            Image(systemName: (file.image(of: hdu) ?? hdu).symbol)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .overlay { FileHandle(file: file, model: model) }
@@ -212,12 +212,12 @@ struct PaneDivider: View {
 /// Between the plots under an image.
 private struct PlotTabs: View {
     @Binding var selection: ImagePlot
+    let plots: [ImagePlot]
     let profile: String
 
     var body: some View {
         Picker("Plot", selection: $selection) {
-            Text(profile).tag(ImagePlot.profile)
-            Text("Calibration").tag(ImagePlot.calibration)
+            ForEach(plots, id: \.self) { Text($0 == .profile ? profile : $0 == .pixels ? "Light Curve" : "Calibration").tag($0) }
         }
         .pickerStyle(.segmented).labelsHidden().controlSize(.small).fixedSize()
         .frame(maxWidth: .infinity).frame(height: 26)
@@ -250,12 +250,13 @@ struct ImagePane: View {
                 PaneDivider(height: $plotHeight, range: 120...600)
                 VStack(spacing: 0) {
                     if plots.count > 1 {
-                        PlotTabs(selection: $viewer.frontPlot, profile: model.cut?.aperture == nil ? "Profile" : "Radial Profile")
+                        PlotTabs(selection: Binding { plots.contains(viewer.frontPlot) ? viewer.frontPlot : first } set: { viewer.frontPlot = $0 }, plots: plots, profile: model.cut?.aperture == nil ? "Profile" : "Radial Profile")
                         Divider()
                     }
                     switch plots.contains(viewer.frontPlot) ? viewer.frontPlot : first {
                     case .profile: ProfilePane(viewer: viewer, model: model).id(model.id)
                     case .calibration: CalibrationPane(viewer: viewer, image: model, model: model.options.calibration).id(model.id)
+                    case .pixels: if let pixels = model.options.pixels { PixelCurvePane(viewer: viewer, image: model, model: pixels).id(model.id) }
                     }
                 }
                 .frame(height: plotHeight)
@@ -315,8 +316,9 @@ struct ImagePane: View {
         return VStack(spacing: 6) {
             HStack {
                 PlotOrDataPicker(viewer: viewer)
-                Picker("Tool", selection: $viewer.tool) {
-                    ForEach(ImageTool.allCases, id: \.self) { Label($0.title, systemImage: $0.symbol).help($0.title) }
+                let hasPixels = model.options.pixels != nil
+                Picker("Tool", selection: Binding { viewer.tool == .pixels && !hasPixels ? .pan : viewer.tool } set: { viewer.tool = $0 }) {
+                    ForEach(ImageTool.allCases.filter { hasPixels || $0 != .pixels }, id: \.self) { Label($0.title, systemImage: $0.symbol).help($0.title) }
                 }
                 .pickerStyle(.segmented)
                 .labelStyle(.iconOnly)
@@ -378,12 +380,7 @@ struct ImagePane: View {
             }
             if let catalogue = viewer.catalogue { CatalogueBar(viewer: viewer, model: catalogue).id(ObjectIdentifier(catalogue)) }
             if model.planeCount > 1 {
-                HStack {
-                    Slider(value: Binding(get: { Double(model.plane) }, set: { model.plane = Int($0.rounded()) }),
-                           in: 0...Double(model.planeCount - 1))
-                    Stepper("Plane \(model.plane + 1) of \(model.planeCount)", value: $model.plane, in: 0...(model.planeCount - 1))
-                        .monospacedDigit()
-                }
+                PlaneBar(viewer: viewer, model: model).id(model.id)
             }
         }
         .controlSize(.small)
@@ -508,6 +505,10 @@ struct InspectorView: View {
                         }
                     }
                     if let image = model.image {
+                        if let pixels = image.options.pixels {
+                            PixelView(viewer: model, image: image, model: pixels).id(ObjectIdentifier(pixels))
+                            Divider()
+                        }
                         if image.cut?.aperture != nil {
                             CircleView(viewer: model, model: image).id(ObjectIdentifier(image))
                             Divider()

@@ -37,7 +37,7 @@ final class OnlineData {
     }
 
     enum Kind: String, CaseIterable {
-        case catalogues = "Catalogues", images = "Images", tables = "TAP"
+        case catalogues = "Catalogues", images = "Images", tess = "TESS", tables = "TAP"
     }
 
     var kind = Kind.catalogues {
@@ -68,6 +68,10 @@ final class OnlineData {
     // MARK: Tables
 
     let queries = QueryModel()
+
+    // MARK: TESS
+
+    let tess = TESSData()
 
     // MARK: Images
 
@@ -321,6 +325,7 @@ private struct OnlineDataView: View {
             switch model.kind {
             case .catalogues: CataloguesView(model: model)
             case .images: ImagesView(model: model)
+            case .tess: TESSView(model: model, tess: model.tess)
             case .tables: QueryView(model: model, queries: model.queries)
             }
         }
@@ -349,13 +354,14 @@ private struct RegionView: View {
                     Text(found).font(.callout).foregroundStyle(.secondary).lineLimit(1).textSelection(.enabled)
                 }
             }
-            GridRow {
+            // Of TESS, it is for a single star
+            if model.kind != .tess { GridRow {
                 Text("Radius")
                 HStack {
                     TextField("Radius", value: $model.radius, format: .number.grouping(.never).precision(.significantDigits(1...5))).textFieldStyle(.roundedBorder).labelsHidden().frame(width: 70)
                     Picker("Unit", selection: $model.unit) { ForEach(OnlineData.Unit.allCases, id: \.self) { Text($0.title).tag($0) } }.labelsHidden().fixedSize()
                 }
-            }
+            } }
         }
     }
 }

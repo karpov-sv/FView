@@ -24,7 +24,8 @@ struct ImageCanvasView: NSViewRepresentable {
         // Under the name of the image
         canvas.update(showsGrid: viewer.showsGrid, showsCompass: viewer.showsCompass, covered: isTiled ? 30 : 0)
         canvas.update(marks: viewer.catalogue?.marks(on: model), selected: viewer.catalogue?.selection.rows ?? [])
-        canvas.update(tool: viewer.tool, line: cut.line, aperture: cut.aperture,
+        canvas.update(pixels: model.options.pixels?.mask ?? [], target: model.options.pixels.flatMap { $0.file.isTargetKnown ? CGPoint(x: $0.file.target.x, y: $0.file.target.y) : nil })
+        canvas.update(tool: viewer.tool == .pixels && model.options.pixels == nil ? .pan : viewer.tool, line: cut.line, aperture: cut.aperture,
                       marked: model.marked.flatMap { model.profile?.point($0)?.position })
     }
 }
@@ -130,7 +131,12 @@ final class ImageCanvas: MTKView {
     private let lineOverlay = LineOverlay()
     private let skyOverlay = SkyOverlay()
     private var showsGrid = false, showsCompass = false
-    private let lineLayer = CAShapeLayer(), markLayer = CAShapeLayer()
+    private let lineLayer = CAShapeLayer(), markLayer = CAShapeLayer(), pixelLayer = CAShapeLayer(), targetLayer = CAShapeLayer()
+    /// Those that the light curve is of, and whether those dragged over are added to them.
+    private var pixels: [Bool] = []
+    /// Where the star of a pixel file is by its coordinates.
+    private var target: CGPoint?
+    private var isAddingPixels: Bool?
 
     private enum LineDrag {
         /// Not a line yet, for a mere click not to replace the old one.
@@ -188,7 +194,7 @@ final class ImageCanvas: MTKView {
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
                                        owner: self))
         wantsLayer = true
-        for (sublayer, colour) in [(lineLayer, NSColor.systemGreen), (markLayer, .systemRed)] {
+        for (sublayer, colour) in [(pixelLayer, NSColor.systemOrange), (targetLayer, .systemCyan), (lineLayer, .systemGreen), (markLayer, .systemRed)] {
             sublayer.strokeColor = colour.cgColor
             sublayer.fillColor = nil
             sublayer.lineWidth = 1.5
@@ -346,6 +352,46 @@ final class ImageCanvas: MTKView {
         }, over: CGRect(x: low.x, y: low.y, width: high.x - low.x, height: high.y - low.y), isHorizontal: isHorizontal)
     }
 
+    func update(pixels new: [Bool], target: CGPoint?) {
+        guard new != pixels || target != self.target else { return }
+        (pixels, self.target) = (new, target)
+        placeCuts()
+    }
+
+    /// Around the pixels chosen, along the sides that they have in common with the others.
+    private var pixelOutline: CGPath {
+        let path = CGMutablePath(), width = model.width
+        guard pixels.count == width * model.height else { return path }
+        func has(_ x: Int, _ y: Int) -> Bool { x >= 0 && y >= 0 && x < width && y < model.height && pixels[y * width + x] }
+        for i in pixels.indices where pixels[i] {
+            let x = i % width, y = i / width
+            for (dx, dy, from, to) in [(-1, 0, (0, 0), (0, 1)), (1, 0, (1, 0), (1, 1)), (0, -1, (0, 0), (1, 0)), (0, 1, (0, 1), (1, 1))] where !has(x + dx, y + dy) {
+                path.addLines(between: trace(CGPoint(x: x + from.0, y: y + from.1), CGPoint(x: x + to.0, y: y + to.1)))
+            }
+        }
+        return path
+    }
+
+    private var targetCross: CGPath {
+        let path = CGMutablePath()
+        guard let target else { return path }
+        let at = viewPoint(target)
+        for (dx, dy) in [(7.0, 0.0), (0.0, 7.0)] {
+            path.move(to: CGPoint(x: at.x - dx, y: at.y - dy))
+            path.addLine(to: CGPoint(x: at.x + dx, y: at.y + dy))
+        }
+        return path
+    }
+
+    /// Adds the pixel under the pointer to those chosen or takes it away, as was done with the first one of the drag.
+    private func paint(_ event: NSEvent) {
+        let at = imagePoint(location(event))
+        guard isInside(at), let its = model.options.pixels, its.mask.count == model.width * model.height else { return }
+        let i = Int(at.y) * model.width + Int(at.x), isAdding = isAddingPixels ?? !its.mask[i]
+        isAddingPixels = isAdding
+        if its.mask[i] != isAdding { its.choose(i, isAdding) }
+    }
+
     func update(tool: ImageTool, line: LineCut?, aperture: Aperture?, marked: CGPoint?) {
         if tool != self.tool {
             self.tool = tool
@@ -491,6 +537,8 @@ final class ImageCanvas: MTKView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         lineLayer.path = path
+        pixelLayer.path = pixelOutline
+        targetLayer.path = targetCross
         markLayer.path = mark
         CATransaction.commit()
         placeTip()
@@ -651,6 +699,7 @@ final class ImageCanvas: MTKView {
             return viewer.showCatalogueTable()
         }
         endClick(event)
+        isAddingPixels = nil
         endZoomDrag()
         endCircleDrag()
         guard lineDrag != nil else { return }
@@ -892,19 +941,20 @@ final class ImageCanvas: MTKView {
         window?.makeFirstResponder(self)
         select()
         if event.clickCount == 2 {
-            if tool != .radial, viewer.catalogue?.hasMark(at: imagePoint(location(event)), within: markReach) == true {
+            if tool != .radial, tool != .pixels, viewer.catalogue?.hasMark(at: imagePoint(location(event)), within: markReach) == true {
                 isOpeningMark = true
                 return
             }
-            zoomToFit()
+            if tool != .pixels { zoomToFit() }
         }
         // With the tool for circles a click makes one
-        pressed = event.clickCount == 1 && tool != .radial ? location(event) : nil
+        pressed = event.clickCount == 1 && tool != .radial && tool != .pixels ? location(event) : nil
         switch tool {
         case .pan: held = layoutPoint(location(event))
         case .zoom: zoomDrag = (location(event), location(event))
         case .line: beginLineDrag(location(event))
         case .radial: beginCircleDrag(event)
+        case .pixels: paint(event)
         }
     }
 
@@ -921,6 +971,11 @@ final class ImageCanvas: MTKView {
         if lineDrag != nil || circleDrag != nil {
             continueLineDrag(event)
             continueCircleDrag(event)
+            point(event)
+            return
+        }
+        if tool == .pixels {
+            paint(event)
             point(event)
             return
         }
@@ -1012,10 +1067,11 @@ final class ImageCanvas: MTKView {
         skyOverlay.draw(in: context)
         lineOverlay.draw(in: context)
         NSGraphicsContext.restoreGraphicsState()
-        if let path = lineLayer.path, let colour = lineLayer.strokeColor {
+        for layer in [pixelLayer, targetLayer, lineLayer] {
+            guard let path = layer.path, let colour = layer.strokeColor else { continue }
             context.setShadow(offset: .zero, blur: 2 * backing, color: NSColor.black.withAlphaComponent(0.8).cgColor)
             context.setStrokeColor(colour)
-            context.setLineWidth(lineLayer.lineWidth)
+            context.setLineWidth(layer.lineWidth)
             context.addPath(path)
             context.strokePath()
         }

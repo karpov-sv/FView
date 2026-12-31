@@ -27,7 +27,12 @@ extension FITSFile {
             var size = [correction.x.count, correction.y.count] + [Int](repeating: 1, count: axes.count - 2)
             try check { ffcrim(out, isDouble ? DOUBLE_IMG : FLOAT_IMG, Int32(size.count), &size, &$0) }
             try select(hdu)
-            try copyRecords(to: out)
+            if hdu.cells == nil { try copyRecords(to: out) } else {
+                for card in hdu.header.cards {
+                    var status: Int32 = 0
+                    if ffprec(out, card.raw, &status) != 0 { ffcmsg() }
+                }
+            }
             try move(out, hdu, axes, plane: plane, x: correction.x, y: correction.y)
             let of = "HDU \(hdu.index)" + (axes.dropFirst(2).reduce(1, *) > 1 ? ", plane \(plane + 1)" : "")
             for note in ["made from \(self.url.lastPathComponent), \(of)"] + correction.notes {

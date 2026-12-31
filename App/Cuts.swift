@@ -3,7 +3,7 @@ import SwiftUI
 
 /// What dragging over the image does.
 enum ImageTool: String, CaseIterable {
-    case pan, zoom, line, radial
+    case pan, zoom, line, radial, pixels
 
     var title: String {
         switch self {
@@ -11,6 +11,7 @@ enum ImageTool: String, CaseIterable {
         case .zoom: return "Zoom"
         case .line: return "Line Cut"
         case .radial: return "Radial Profile"
+        case .pixels: return "Aperture Pixels"
         }
     }
 
@@ -20,6 +21,7 @@ enum ImageTool: String, CaseIterable {
         case .zoom: return "plus.magnifyingglass"
         case .line: return "line.diagonal"
         case .radial: return "scope"
+        case .pixels: return "square.grid.3x3.middle.filled"
         }
     }
 }

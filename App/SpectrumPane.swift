@@ -866,6 +866,14 @@ struct PlotOrDataPicker: View {
             .pickerStyle(.segmented)
             .labelsHidden()
             .fixedSize()
+        } else if viewer.hasPixels {
+            Picker("Show as", selection: Binding { viewer.showsData } set: { if $0 { viewer.showsData = true } else { viewer.showPixels() } }) {
+                Text("Images").tag(false)
+                Text("Table").tag(true)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .fixedSize()
         }
     }
 }

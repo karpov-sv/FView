@@ -22,6 +22,8 @@ final class HDUOptions {
     /// The tables made of it that are among the files.
     @ObservationIgnored var tables: [MadeKind: MadeFile] = [:]
     @ObservationIgnored let calibration = CalibrationModel()
+    /// Of a table with the pixels around a star, that is seen as an image.
+    @ObservationIgnored fileprivate(set) var pixels: PixelModel?
     /// Of a light curve.
     @ObservationIgnored let period = PeriodModel()
     /// Cuts set by hand, by the level that the corrections bring the values to.
@@ -84,6 +86,8 @@ final class OpenFile: Identifiable {
     let reader: FileReader
     /// Those that are likely to be plotted, by HDU.
     let graphs: [Int: FITSFile.GraphKind]
+    /// Tables that are to be seen as images, by HDU.
+    let pixelFiles: [Int: PixelFile]
     /// Read so far, and nil for what cannot be plotted.
     @ObservationIgnored private var plots: [Int: Plot?] = [:]
     /// What light curves are made of, where chosen by hand: the column, and the points to leave out by their flags.
@@ -109,8 +113,12 @@ final class OpenFile: Identifiable {
         let known = try? file.url.resourceValues(forKeys: [.fileSizeKey, .isDirectoryKey])
         size = known?.isDirectory == true ? nil : known?.fileSize
         graphs = Dictionary(uniqueKeysWithValues: file.hdus.compactMap { hdu in file.graphKind(of: hdu).map { (hdu.index, $0) } })
+        pixelFiles = Dictionary(uniqueKeysWithValues: file.hdus.compactMap { hdu in PixelFile(hdu, primary: file.hdus.first).map { (hdu.index, $0) } })
         reader = FileReader(file)
     }
+
+    /// An HDU as an image, if it can be one.
+    func image(of hdu: FITSHDU) -> FITSHDU? { hdu.isImage ? hdu : pixelFiles[hdu.index]?.image }
 
     /// Those to choose from.
     var listed: [FITSHDU] { isConverted ? Array(hdus.dropFirst()) : hdus }
@@ -180,6 +188,7 @@ final class OpenFile: Identifiable {
     func options(of hdu: FITSHDU) -> HDUOptions {
         if let known = options[hdu.index] { return known }
         let new = HDUOptions()
+        new.pixels = pixelFiles[hdu.index].map { PixelModel($0, reader: reader) }
         options[hdu.index] = new
         return new
     }
