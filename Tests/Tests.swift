@@ -2643,14 +2643,25 @@ final class Tests: XCTestCase {
         XCTAssertNil(frames.pipeline)
         // Without the neighbour
         XCTAssertEqual(frames.automatic.indices.filter { frames.automatic[$0] }, [13, 14, 15, 20])
-        let curve = try file.readCurve(pixels, frames, pixels: frames.automatic, subtractsBackground: true)
+        let curve = try file.readCurve(pixels, frames, pixels: frames.automatic, sky: frames.sky, background: .uniform)
         XCTAssertEqual(curve.flux[5], 190, accuracy: 1)
         XCTAssertEqual(curve.flux[30], 190, accuracy: 1)
         XCTAssertEqual(curve.flux[20], 380, accuracy: 1)
         XCTAssertTrue(curve.flux[7].isNaN)
         XCTAssertEqual(curve.errors?[5], 4)
-        XCTAssertEqual(try file.readCurve(pixels, frames, pixels: frames.automatic, subtractsBackground: false).flux[30], 190 + 4 * 40, accuracy: 2)
-        XCTAssertThrowsError(try file.readCurve(pixels, frames, pixels: frames.automatic.map { _ in false }, subtractsBackground: true))
+        XCTAssertEqual(try file.readCurve(pixels, frames, pixels: frames.automatic, sky: frames.sky, background: .none).flux[30], 190 + 4 * 40, accuracy: 2)
+        XCTAssertThrowsError(try file.readCurve(pixels, frames, pixels: frames.automatic.map { _ in false }, sky: frames.sky, background: .uniform))
+        XCTAssertThrowsError(try file.readCurve(pixels, frames, pixels: frames.automatic, sky: frames.automatic, background: .gradient))
+        XCTAssertEqual(try file.readCurve(pixels, frames, pixels: frames.automatic, sky: frames.sky, background: .gradient).flux[30], 190, accuracy: 1)
+        // A plane, with a star and a moving one in it
+        let xs = (0..<100).map { Double($0 % 10) - 2 }, ys = (0..<100).map { Double($0 / 10) - 7 }
+        var slope = zip(xs, ys).map { 5 + 0.5 * $0 - 0.25 * $1 }
+        (slope[42], slope[43], slope[3]) = (900, 200, .nan)
+        XCTAssertEqual(PixelFile.level(slope, xs, ys, isPlane: true), 5, accuracy: 1e-9)
+        XCTAssertGreaterThan(PixelFile.level(slope, xs, ys, isPlane: false), 6)
+        // A line is not enough for it
+        XCTAssertEqual(PixelFile.level(Array(slope[20..<30]), Array(xs[20..<30]), Array(ys[20..<30]), isPlane: true), 7.5, accuracy: 1e-9)
+        XCTAssertTrue(PixelFile.level([.nan], [0], [0], isPlane: true).isNaN)
 
         let made = try curve.table(name: "curve"), plot = try XCTUnwrap(made.plot(for: made.hdus[1]))
         XCTAssertTrue(plot.isLightCurve)

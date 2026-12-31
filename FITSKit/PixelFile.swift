@@ -99,6 +99,41 @@ public struct PixelFile: Sendable {
         return result
     }
 
+    /// The median, or the plane at x = y = 0 without what stands out from it. It is the median too if there are not enough pixels for a plane.
+    static func level(_ values: [Double], _ xs: [Double], _ ys: [Double], isPlane: Bool) -> Double {
+        func median(_ values: [Double]) -> Double {
+            let sorted = values.sorted()
+            return sorted.isEmpty ? .nan : (sorted[(sorted.count - 1) / 2] + sorted[sorted.count / 2]) / 2
+        }
+        let all = values.indices.filter { values[$0].isFinite }, middle = median(all.map { values[$0] })
+        guard isPlane else { return middle }
+        var used = all, result = middle
+        for _ in 0..<3 {
+            guard used.count >= 8 else { break }
+            let n = Double(used.count)
+            var mx = 0.0, my = 0.0, mv = 0.0
+            for i in used { mx += xs[i] / n; my += ys[i] / n; mv += values[i] / n }
+            var xx = 0.0, xy = 0.0, yy = 0.0, xv = 0.0, yv = 0.0
+            for i in used {
+                let x = xs[i] - mx, y = ys[i] - my, v = values[i] - mv
+                xx += x * x; xy += x * y; yy += y * y; xv += x * v; yv += y * v
+            }
+            // Not if they are nearly in a line
+            let determinant = xx * yy - xy * xy
+            guard determinant > 0.01 * pow((xx + yy) / 2, 2), xx + yy > n else { break }
+            let a = (xv * yy - yv * xy) / determinant, b = (yv * xx - xv * xy) / determinant, c = mv - a * mx - b * my
+            result = c
+            let left = all.map { abs(values[$0] - c - a * xs[$0] - b * ys[$0]) }, limit = 3 * 1.4826 * median(left)
+            let kept = zip(all, left).filter { $0.1 <= limit }.map(\.0)
+            if kept == used { break }
+            used = kept
+        }
+        return result
+    }
+
+    /// What is taken off each image: one level, or a plane.
+    public enum Background: String, CaseIterable, Sendable { case none = "None", uniform = "Uniform", gradient = "Gradient" }
+
     /// The times of the images, and what there is to choose the pixels by.
     public struct Frames: Sendable {
         public let times: [Double]
@@ -114,7 +149,7 @@ public struct PixelFile: Sendable {
         public let automatic: [Bool]
         public let pipeline: [Bool]?
         /// The faint pixels, that the background is measured in.
-        let sky: [Int]
+        public let sky: [Bool]
     }
 
     /// The light in some of the pixels.
@@ -138,7 +173,7 @@ public struct PixelFile: Sendable {
             }
             var columns = [column("TIME", timeUnit, "Middle of the exposure", times), column("FLUX", unit, "In the pixels of the aperture", flux)]
             if let errors { columns.append(column("FLUX_ERR", unit, "Error of FLUX", errors)) }
-            if let background { columns.append(column("BACKGROUND", unit, "Median of the faint pixels, for each one", background)) }
+            if let background { columns.append(column("BACKGROUND", unit, "Background taken off FLUX, for each pixel", background)) }
             let quality = NewColumn(name: "QUALITY", comment: "Flags of the mission", kind: .integer)
             for flag in flags { quality.append(flag) }
             return try FITSFile(tables: [NewTable(name: "LIGHTCURVE", columns: columns + [quality], cards: cards)], name: name)
@@ -183,7 +218,6 @@ extension FITSFile {
             return values.isEmpty ? .nan : Double(values[values.count / 2])
         }
         let sorted = typical.filter(\.isFinite).sorted(), middle = sorted.isEmpty ? .nan : sorted[sorted.count / 2]
-        let faint = typical.indices.filter { typical[$0] < middle }, step = max(1, faint.count / 500)
         var pipeline: [Bool]?
         if let hdu = hdus.first(where: { $0.name?.uppercased() == "APERTURE" }), case .image(let axes, _) = hdu.content, axes == [file.width, file.height] {
             let chosen = try readPixels(hdu, start: [1, 1], count: size).map { (Int64(exactly: $0) ?? 0) & 2 != 0 }
@@ -193,20 +227,27 @@ extension FITSFile {
         return PixelFile.Frames(times: times, dates: DateAxis(file.time, file.table.header, times: times, mission: file.mission), timeLabel: file.time.unit.map { "TIME, \($0)" } ?? "TIME",
                                 flags: flags, isBad: isBad, best: sampled.min { abs($0 - middleRow) < abs($1 - middleRow) } ?? middleRow, typical: typical,
                                 automatic: PixelFile.aperture(typical, width: file.width, height: file.height, around: file.target, reach: file.isTargetKnown ? 0.75 : 1.6), pipeline: pipeline,
-                                sky: stride(from: 0, to: faint.count, by: step).map { faint[$0] })
+                                sky: typical.map { $0 < middle })
     }
 
     /// Sums the pixels at each time. Where any of them has no value there is no sum.
-    public func readCurve(_ file: PixelFile, _ frames: PixelFile.Frames, pixels: [Bool], subtractsBackground: Bool) throws -> PixelFile.Curve {
-        let chosen = pixels.indices.filter { pixels[$0] }, sky = frames.sky.filter { !pixels[$0] }
+    /// - Parameter sky: Where the background is measured, without those that are summed.
+    public func readCurve(_ file: PixelFile, _ frames: PixelFile.Frames, pixels: [Bool], sky: [Bool], background method: PixelFile.Background) throws -> PixelFile.Curve {
+        let chosen = pixels.indices.filter { pixels[$0] }
+        var sky = pixels.indices.filter { sky[$0] && !pixels[$0] && frames.typical[$0].isFinite }
         guard !chosen.isEmpty else { throw FITSError("There are no pixels in the aperture") }
-        guard !subtractsBackground || !sky.isEmpty else { throw FITSError("There are no pixels left for the background") }
+        guard method == .none || !sky.isEmpty else { throw FITSError("There are no pixels for the background") }
+        if sky.count > 1000 { sky = stride(from: 0, to: sky.count, by: sky.count / 500).map { [sky] in sky[$0] } }
+        // About the middle of those summed, where the plane is then its first number
+        let width = file.width, x0 = chosen.reduce(0) { $0 + Double($1 % width) } / Double(chosen.count), y0 = chosen.reduce(0) { $0 + Double($1 / width) } / Double(chosen.count)
+        let xs = sky.map { Double($0 % width) - x0 }, ys = sky.map { Double($0 / width) - y0 }, usual = sky.map { frames.typical[$0] }
+        // What the image has always is found once, and only its changes in each one: stars that are in these pixels would distort them otherwise
+        let always = PixelFile.level(usual, xs, ys, isPlane: method == .gradient)
         var flux = [Double](repeating: .nan, count: file.count), background = flux
         try forRows(file.flux, file, 0..<file.count) { row, values in
             var level = 0.0
-            if subtractsBackground {
-                let its = sky.map { values[$0] }.filter(\.isFinite).sorted()
-                level = its.isEmpty ? .nan : (Double(its[(its.count - 1) / 2]) + Double(its[its.count / 2])) / 2
+            if method != .none {
+                level = always + PixelFile.level(sky.indices.map { Double(values[sky[$0]]) - usual[$0] }, xs, ys, isPlane: method == .gradient)
                 background[row] = level
             }
             flux[row] = chosen.reduce(0) { $0 + Double(values[$1]) } - level * Double(chosen.count)
@@ -217,6 +258,6 @@ extension FITSFile {
             try forRows(column, file, 0..<file.count) { row, values in its[row] = chosen.reduce(0) { $0 + Double(values[$1]) * Double(values[$1]) }.squareRoot() }
             errors = its
         }
-        return file.curve(frames, flux: flux, errors: errors, background: subtractsBackground ? background : nil)
+        return file.curve(frames, flux: flux, errors: errors, background: method == .none ? nil : background)
     }
 }

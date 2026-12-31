@@ -11,9 +11,15 @@ final class PixelModel {
     private(set) var mask: [Bool] = [] {
         didSet { if mask != oldValue { update() } }
     }
-    var subtractsBackground: Bool {
-        didSet { if subtractsBackground != oldValue { update() } }
+    /// Where the background is measured. Those in the aperture are left out.
+    private(set) var sky: [Bool] = [] {
+        didSet { if sky != oldValue, background != .none { update() } }
     }
+    var background: PixelFile.Background {
+        didSet { if background != oldValue { update() } }
+    }
+    /// Whether the tool chooses the pixels of the background, and not of the aperture.
+    var choosesSky = false
     private(set) var curve: PixelFile.Curve?
     private(set) var problem: String?
     var showsPlot = true
@@ -29,10 +35,11 @@ final class PixelModel {
 
     init(_ file: PixelFile, reader: FileReader) {
         (self.file, self.reader) = (file, reader)
-        subtractsBackground = !file.isBackgroundSubtracted
+        background = file.isBackgroundSubtracted ? .none : .gradient
     }
 
     var count: Int { mask.lazy.filter { $0 }.count }
+    var skyCount: Int { zip(mask, sky).lazy.filter { !$0 && $1 }.count }
 
     /// Reads the times, and chooses the pixels.
     func prepare() async {
@@ -41,6 +48,7 @@ final class PixelModel {
                 do {
                     let frames = try await reader.read { [file] in try $0.readFrames(file) }
                     self.frames = frames
+                    sky = frames.sky
                     mask = frames.pipeline ?? frames.automatic
                 } catch { problem = error.localizedDescription }
             }
@@ -50,6 +58,8 @@ final class PixelModel {
 
     func choose(_ pixel: Int, _ isIn: Bool) { mask[pixel] = isIn }
     func choose(_ new: [Bool]) { mask = new }
+    func chooseSky(_ pixel: Int, _ isIn: Bool) { sky[pixel] = isIn }
+    func chooseSky(_ new: [Bool]) { sky = new }
 
     /// One reading at a time, those passed by while drawing being skipped.
     private func update() {
@@ -60,9 +70,9 @@ final class PixelModel {
             var done = 0
             while done != changes, let frames {
                 done = changes
-                let mask = mask, subtractsBackground = subtractsBackground
+                let mask = mask, sky = sky, background = background
                 do {
-                    curve = mask.contains(true) ? try await reader.read { [file] in try $0.readCurve(file, frames, pixels: mask, subtractsBackground: subtractsBackground) } : nil
+                    curve = mask.contains(true) ? try await reader.read { [file] in try $0.readCurve(file, frames, pixels: mask, sky: sky, background: background) } : nil
                     problem = nil
                 } catch { (curve, problem) = (nil, error.localizedDescription) }
             }
@@ -184,14 +194,26 @@ struct PixelView: View {
                     }
                     .fixedSize()
                     .disabled(model.frames == nil)
-                    Toggle(isOn: Binding { viewer.tool == .pixels } set: { viewer.tool = $0 ? .pixels : .pan }) { Image(systemName: ImageTool.pixels.symbol) }
-                        .toggleStyle(.button).help("Click pixels of the image to add or remove them, or drag over several").accessibilityLabel(ImageTool.pixels.title)
+                    tool(choosesSky: false)
                 }
                 .help("The pixels that are summed. Automatic ones are around the star, down to 5 % of its peak, without its neighbours. Those from the file are of the pipeline. The cross is where the star is by its coordinates")
-                InspectorRow {
-                    Toggle("Subtract background", isOn: $model.subtractsBackground)
-                } title: { Text("") }
-                .help("Takes off the median of the faint pixels of each image. " + (model.file.isBackgroundSubtracted ? "The pipeline has done that already here" : "In this file it was not done yet"))
+                InspectorRow("Background") {
+                    Picker("Background", selection: $model.background) { ForEach(PixelFile.Background.allCases, id: \.self) { Text($0.rawValue).tag($0) } }.labelsHidden().fixedSize()
+                }
+                .help("What is taken off each image: the same level everywhere, or a plane, for light that is scattered unevenly. " + (model.file.isBackgroundSubtracted ? "The pipeline has done that already here" : "In this file it was not done yet"))
+                if model.background != .none {
+                    InspectorRow("Measured in") {
+                        Menu("\(model.skyCount) pixel\(model.skyCount == 1 ? "" : "s")") {
+                            if let frames = model.frames { Button("Automatic") { model.chooseSky(frames.sky) } }
+                            Divider()
+                            Button("Clear") { model.chooseSky([Bool](repeating: false, count: model.sky.count)) }
+                        }
+                        .fixedSize()
+                        .disabled(model.frames == nil)
+                        tool(choosesSky: true)
+                    }
+                    .help("The pixels that the background is measured in. Automatic ones are the fainter half. They are seen in the image while they are chosen")
+                }
                 InspectorRow {
                     Toggle("Plot", isOn: Binding { model.showsPlot } set: { model.showsPlot = $0; if $0 { viewer.frontPlot = .pixels } })
                     Button("Open Light Curve") { viewer.showLightCurve(of: image) }.disabled(model.curve == nil)
@@ -202,6 +224,15 @@ struct PixelView: View {
         } label: { Text("Light Curve").font(.headline) }
         .padding(8)
         .onChange(of: model.curve?.id, initial: true) { viewer.updateLightCurve(of: image) }
+        .onChange(of: model.background) { if model.background == .none { model.choosesSky = false } }
+    }
+
+    private func tool(choosesSky: Bool) -> some View {
+        Toggle(isOn: Binding { viewer.tool == .pixels && model.choosesSky == choosesSky } set: {
+            model.choosesSky = $0 && choosesSky
+            viewer.tool = $0 ? .pixels : .pan
+        }) { Image(systemName: ImageTool.pixels.symbol) }
+            .toggleStyle(.button).help("Click pixels of the image to add or remove them, or drag over several").accessibilityLabel(choosesSky ? "Background Pixels" : ImageTool.pixels.title)
     }
 }
 
