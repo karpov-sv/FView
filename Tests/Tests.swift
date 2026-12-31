@@ -2632,6 +2632,10 @@ final class Tests: XCTestCase {
         XCTAssertEqual(["Sectors", "Magnitude", "Star", "Transits", "Epoch", "Depth", "Duration"].map { rows[$0] }, ["6, 32–34", "10.056", "6776 K", "5, every 2 d", "1500.50000", "1 %", "2.4 h"])
     }
 
+    func testFreeNames() {
+        XCTAssertEqual(FileNames.free(["a.fits", "b.fits", "A.fits", "a 2.fits", "c", "c"]) { ["b.fits", "b 2.fits"].contains($0) }, ["a.fits", "b 3.fits", "A 2.fits", "a 2 2.fits", "c", "c 2"])
+    }
+
     func testSavingFiles() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("saved-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

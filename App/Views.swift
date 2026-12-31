@@ -76,6 +76,11 @@ struct SidebarView: View {
         Button(model.origin(of: file) == nil ? "Save File…" : "Save Table…") {
             if let window = Document.of(file)?.window?.window, window.attachedSheet == nil { SavePanel.save(file, over: window) }
         }
+        if model.files.count > 1 {
+            Button("Save All Files…") {
+                if let window = Document.of(file)?.window?.window, window.attachedSheet == nil { SavePanel.saveAll(model.files, over: window) }
+            }
+        }
         Button(model.origin(of: file) == nil ? "Close File" : "Close Table") { model.close?(file) }
     }
 

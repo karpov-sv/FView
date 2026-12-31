@@ -152,7 +152,7 @@ Spectra have markers of common lines, shifted by a velocity or a redshift, and o
 - Statistics of the columns of numbers, for the rows that satisfy the filter, in the inspector.
 - Plots of any column against another, with logarithmic and flipped axes. Crowded points are coloured by their density, unless that is turned off with the button of the markers, which also has their size, colour and opacity. With a filter, **All points** shows the points it leaves out too, in grey behind the others.
 - Positions from any open table, or from another file, can be marked over an image as a **catalogue**. Clicking a mark selects its row in the table, and the other way round; double-clicking it goes to that row. What is in the row is shown next to the pointer, or in the status bar if that is turned off; for the selected row it is always there.
-- **Position…** in the same menu, or a right click on the image, marks single positions with a cross and a label: given in ICRS, whatever the system of the image is, by the name of an object, or in pixels. They can be edited later. There may be several, together with a catalogue, and those on the sky are in all the images of the window.
+- **Position…** in the same menu, or a right click on the image, marks single positions with a cross and a label: given in ICRS, whatever the system of the image is, by the name of an object, or in pixels. They can be edited later, or dragged with the hand tool. There may be several, together with a catalogue, and those on the sky are in all the images of the window.
 
 Tables of alerts have more for the selected row:
 
@@ -182,7 +182,7 @@ FView uses the network only in this window, for the catalogues of the calibratio
 
 ## Saving
 
-- **File → Save File…** (⌃⌘S, or a right click on the file in the sidebar) writes the whole file with all its HDUs, whatever is shown. This is also for those that came from the network: light curves, target pixel files and cutouts of TESS are written exactly as they came. Files of other formats and compressed ones become plain FITS files.
+- **File → Save File…** (⌃⌘S, or a right click on the file in the sidebar) writes the whole file with all its HDUs, whatever is shown. This is also for those that came from the network: light curves, target pixel files and cutouts of TESS are written exactly as they came. Files of other formats and compressed ones become plain FITS files. **Save All Files…** writes those of the window into a folder, with numbers added to the names that are taken there: only those not on the disk yet, or all.
 - **File → Save Table…** (⌘S) writes the rows as they are filtered and sorted, or only the selected ones, to FITS or CSV. This also converts tables of the other formats, and whole folders, to FITS. CSV has the lists in the cells as `[1.5, 2.5]`, and leaves out the cutouts.
 - **File → Save Plot…** (⇧⌘S) writes a plot as it is shown to PDF or PNG, or all the values in it to CSV: of a spectrum, a light curve, a profile or columns of a table.
 - **File → Save Image…** (⌥⌘S) writes an image to PNG with its cuts and colours: as in the window, with the marks over it, or whole, pixel for pixel, with undefined ones transparent. Images side by side are saved together, with their names, or only the selected one. An RGB image can be saved whole if all three have the same pixels, and as in the window in any case.

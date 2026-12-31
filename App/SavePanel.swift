@@ -21,10 +21,7 @@ enum SavePanel {
     /// The whole of it, whatever is shown.
     static func save(_ file: OpenFile, over window: NSWindow) {
         let panel = NSSavePanel()
-        var name = file.name
-        for packed in ["gz", "fz", "z", "bz2"] where (name as NSString).pathExtension.lowercased() == packed { name = plain(name) }
-        if !["fits", "fit", "fts"].contains((name as NSString).pathExtension.lowercased()) { name = (file.isConverted ? plain(name) : name) + ".fits" }
-        panel.nameFieldStringValue = name.replacing("/", with: "_")
+        panel.nameFieldStringValue = fileName(file)
         panel.allowedContentTypes = UTType(filenameExtension: "fits").map { [$0] } ?? []
         // As .fit and .fts, which may be of other types
         (panel.allowsOtherFileTypes, panel.isExtensionHidden) = (true, false)
@@ -39,6 +36,50 @@ enum SavePanel {
                 }
             }
         }
+    }
+
+    /// Of a FITS file that it is saved to.
+    private static func fileName(_ file: OpenFile) -> String {
+        var name = file.name
+        for packed in ["gz", "fz", "z", "bz2"] where (name as NSString).pathExtension.lowercased() == packed { name = plain(name) }
+        if !["fits", "fit", "fts"].contains((name as NSString).pathExtension.lowercased()) { name = (file.isConverted ? plain(name) : name) + ".fits" }
+        return name.replacing("/", with: "_")
+    }
+
+    /// All the files of a window, into a folder.
+    static func saveAll(_ files: [OpenFile], over window: NSWindow) {
+        let unsaved = files.filter { Document.of($0)?.fileURL == nil }, options = Options(format: "fits")
+        let panel = NSOpenPanel()
+        (panel.canChooseFiles, panel.canChooseDirectories, panel.canCreateDirectories) = (false, true, true)
+        (panel.prompt, panel.message) = ("Save", "Choose a folder for the files of this window. Nothing there is replaced")
+        // Nothing to choose from if it is the same
+        if !unsaved.isEmpty, unsaved.count < files.count {
+            let accessory = NSHostingView(rootView: SaveOptions(options: options, formats: ["fits"], choice: ("Files:", ["Only those not on the disk yet (\(unsaved.count))", "All (\(files.count))"]), columns: nil))
+            accessory.frame.size = accessory.fittingSize
+            (panel.accessoryView, panel.isAccessoryViewDisclosed) = (accessory, true)
+        } else { options.choice = 1 }
+        panel.beginSheetModal(for: window) { response in
+            guard response == .OK, let folder = panel.url else { return }
+            let chosen = options.choice == 1 ? files : unsaved
+            Task {
+                let failures = await save(chosen, into: folder)
+                guard !failures.isEmpty else { return }
+                let alert = NSAlert()
+                alert.messageText = "\(failures.count) of \(chosen.count) files could not be saved"
+                alert.informativeText = failures.joined(separator: "\n")
+                await alert.beginSheetModal(for: window)
+            }
+        }
+    }
+
+    /// Returns what went wrong, for each file that was not saved.
+    static func save(_ files: [OpenFile], into folder: URL) async -> [String] {
+        let names = FileNames.free(files.map(fileName)) { FileManager.default.fileExists(atPath: folder.appendingPathComponent($0).path) }
+        var failures: [String] = []
+        for (file, name) in zip(files, names) {
+            do { try await file.reader.read { try $0.save(to: folder.appendingPathComponent(name)) } } catch { failures.append("\(name): \(error.localizedDescription)") }
+        }
+        return failures
     }
 
     static func save(_ table: TableModel, name: String, over window: NSWindow) {

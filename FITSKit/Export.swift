@@ -20,6 +20,22 @@ public enum CSV {
     }
 }
 
+/// Names for files that are saved together.
+public enum FileNames {
+    /// With numbers added to those that are there already, or are repeated.
+    public static func free(_ names: [String], isTaken: (String) -> Bool) -> [String] {
+        var used = Set<String>()
+        return names.map { name in
+            let parts = name as NSString, end = parts.pathExtension.isEmpty ? "" : "." + parts.pathExtension
+            var new = name, number = 2
+            // They are the same to the disk whatever the case of the letters is
+            while used.contains(new.lowercased()) || isTaken(new) { (new, number) = ("\(parts.deletingPathExtension) \(number)\(end)", number + 1) }
+            used.insert(new.lowercased())
+            return new
+        }
+    }
+}
+
 extension FITSFile {
     /// Rows, or bytes, to take at a time.
     private static let rowsTaken = 10_000, bytesTaken = 1 << 23

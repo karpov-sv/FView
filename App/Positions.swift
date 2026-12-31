@@ -125,6 +125,15 @@ final class PositionMarks {
         all.append(PositionMark(label: number(), place: at.map { .sky(ra: $0.ra, dec: $0.dec) } ?? .pixels(point), image: image.options))
     }
 
+    /// To another point of an image that it is in, as it is dragged.
+    func move(_ id: UUID, to point: CGPoint, of image: ImageModel) {
+        guard let i = all.firstIndex(where: { $0.id == id }) else { return }
+        if edited == id { stopEditing() }
+        if case .pixels = all[i].place { all[i].place = .pixels(point) } else if let at = image.sky?.equatorialPosition(x: point.x + 0.5, y: point.y + 0.5) {
+            all[i].place = .sky(ra: at.ra, dec: at.dec)
+        }
+    }
+
     /// Brings it in sight, if it is in the image shown.
     func go(to mark: PositionMark, in viewer: ViewerModel) {
         guard let image = viewer.image else { return }

@@ -134,6 +134,8 @@ final class ImageCanvas: MTKView {
     /// Those marked by hand, that are in the image.
     private var positions: [(id: UUID, at: CGPoint, label: String)] = []
     private let positionOverlay = PositionOverlay()
+    /// The one being dragged, from where it and the pointer were.
+    private var positionDrag: (id: UUID, from: CGPoint, start: CGPoint, hasMoved: Bool)?
     /// Where the right button was pressed, while it may still be a click.
     private var pressedRight: CGPoint?
     private var showsGrid = false, showsCompass = false
@@ -287,7 +289,7 @@ final class ImageCanvas: MTKView {
         content = contents[new.id] ?? Content(new, layout: layout)
         content.layout = layout
         contents[new.id] = content
-        (lineDrag, circleDrag, pressed, hoveredMark) = (nil, nil, nil, nil)
+        (lineDrag, circleDrag, pressed, hoveredMark, positionDrag) = (nil, nil, nil, nil, nil)
         (marks, selected, selectedRows, spectralLines) = (nil, nil, [], [])
         isSeeking = false
         if viewer.matching != .off, let view = viewer.groupView { isFitted = view.fitted == new.id || wasFitted && layout.extent == old.extent } else { restoreView() }
@@ -368,6 +370,28 @@ final class ImageCanvas: MTKView {
     }
 
     private func placePositions() { positionOverlay.update(positions.map { (viewPoint($0.at), $0.label) }) }
+
+    private func position(near point: CGPoint) -> (id: UUID, at: CGPoint, label: String)? {
+        func distance(_ at: CGPoint) -> CGFloat { hypot(viewPoint(at).x - point.x, viewPoint(at).y - point.y) }
+        return positions.min { distance($0.at) < distance($1.at) }.flatMap { distance($0.at) < 14 ? $0 : nil }
+    }
+
+    /// Whether there is a mark under the pointer to be dragged, instead of the image.
+    private func beginPositionDrag(_ event: NSEvent) -> Bool {
+        guard event.clickCount == 1, let mark = position(near: location(event)) else { return false }
+        positionDrag = (mark.id, mark.at, imagePoint(location(event)), false)
+        return true
+    }
+
+    private func continuePositionDrag(_ event: NSEvent) {
+        guard let drag = positionDrag else { return }
+        let at = imagePoint(location(event)), new = CGPoint(x: drag.from.x + at.x - drag.start.x, y: drag.from.y + at.y - drag.start.y)
+        if !drag.hasMoved, hypot(at.x - drag.start.x, at.y - drag.start.y) * pixelScale < 3 { return }
+        positionDrag?.hasMoved = true
+        // Not at the very side, as it may be found out of the image when coming back from the sky
+        let inside = CGPoint(x: min(max(new.x, 0.001), CGFloat(model.width) - 0.001), y: min(max(new.y, 0.001), CGFloat(model.height) - 0.001))
+        viewer.positions.move(drag.id, to: inside, of: model)
+    }
 
     /// Moves to a point of the image if it is out of sight.
     func reveal(_ point: CGPoint) {
@@ -741,6 +765,7 @@ final class ImageCanvas: MTKView {
             return viewer.showCatalogueTable()
         }
         endClick(event)
+        positionDrag = nil
         isAddingPixels = nil
         endZoomDrag()
         endCircleDrag()
@@ -993,6 +1018,7 @@ final class ImageCanvas: MTKView {
         // With the tool for circles a click makes one
         pressed = event.clickCount == 1 && tool != .radial && tool != .pixels ? location(event) : nil
         switch tool {
+        case .pan where beginPositionDrag(event): break
         case .pan: held = layoutPoint(location(event))
         case .zoom: zoomDrag = (location(event), location(event))
         case .line: beginLineDrag(location(event))
@@ -1005,6 +1031,11 @@ final class ImageCanvas: MTKView {
     override func mouseDragged(with event: NSEvent) {
         if isOpeningMark { return }
         if let start = pressed, hypot(location(event).x - start.x, location(event).y - start.y) > 3 { pressed = nil }
+        if positionDrag != nil {
+            continuePositionDrag(event)
+            point(event)
+            return
+        }
         if zoomDrag != nil {
             zoomDrag?.end = location(event)
             placeCuts()
@@ -1049,8 +1080,7 @@ final class ImageCanvas: MTKView {
             (item.target, item.representedObject) = (self, object)
             menu.addItem(item)
         }
-        func distance(_ at: CGPoint) -> CGFloat { hypot(viewPoint(at).x - point.x, viewPoint(at).y - point.y) }
-        if let near = positions.min(by: { distance($0.at) < distance($1.at) }), distance(near.at) < 14 {
+        if let near = position(near: point) {
             add("Edit Mark \(near.label)…", #selector(editPosition(_:)), near.id)
             add("Remove Mark \(near.label)", #selector(removePosition(_:)), near.id)
             menu.addItem(.separator())
