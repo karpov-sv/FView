@@ -475,6 +475,7 @@ struct InspectorView: View {
     /// For the controls and the values to begin at the same place in all the sections.
     static let titleWidth = 84.0
     @AppStorage("showsHeader") private var showsHeader = true
+    @AppStorage("showsColumns") private var showsColumns = true
 
     var body: some View {
         GeometryReader { pane in
@@ -530,13 +531,21 @@ struct InspectorView: View {
                             Divider()
                         }
                         ColumnStatisticsView(viewer: model, model: table).id(ObjectIdentifier(table))
+                        // Other formats have nothing else there, and theirs take the place of the header
+                        if !model.current.isConverted {
+                            DisclosureGroup(isExpanded: $showsColumns) {
+                                ColumnsView(hdu: table.hdu, table: table).frame(height: min(CGFloat(table.columns.count) * 24 + 90, 300)).padding(.horizontal, -8)
+                            } label: { Text("Columns").font(.headline) }
+                            .padding(8)
+                            Divider()
+                        }
                     }
                     // With nothing inside, as what is there would not take the height left
                     DisclosureGroup(isExpanded: $showsHeader) {} label: { Text(model.current.isConverted ? "Columns" : "Header").font(.headline) }
                         .padding(8)
                     if showsHeader {
                         Group {
-                            if model.current.isConverted { ColumnsView(hdu: model.selected, open: openHeader) } else { HeaderView(hdu: model.selected, open: openHeader) }
+                            if model.current.isConverted { ColumnsView(hdu: model.selected, table: model.table, open: openHeader) } else { HeaderView(hdu: model.selected, open: openHeader) }
                         }
                         .frame(minHeight: Self.leastHeight)
                     }
@@ -661,6 +670,8 @@ private struct SearchField: View {
 
 struct ColumnsView: View {
     let hdu: FITSHDU?
+    /// To choose there which of them it has. Nil if it is not shown.
+    var table: TableModel?
     var open: (() -> Void)?
     @State private var search = ""
 
@@ -681,8 +692,28 @@ struct ColumnsView: View {
     var body: some View {
         VStack(spacing: 0) {
             SearchField(title: "Search the columns", text: $search, open: open)
+            if let table {
+                let listed = Set(rows.map(\.id))
+                HStack {
+                    Button("Show All") { table.hidden.subtract(listed) }.disabled(table.hidden.isDisjoint(with: listed))
+                    Button("Hide All") { table.hidden.formUnion(listed) }.disabled(listed.isSubset(of: table.hidden))
+                    Spacer()
+                    if !table.hidden.isEmpty { Text("\(table.hidden.count) hidden").font(.callout).foregroundStyle(.secondary) }
+                }
+                .controlSize(.small)
+                .help(search.isEmpty ? "Which columns the table has. Those hidden can still be plotted and used in filters" : "Of the columns found")
+                .padding([.horizontal, .bottom], 8)
+            }
             Table(rows) {
-                TableColumn("Column") { Text($0.name).fontWeight(.medium).foregroundStyle(Color(.headerKeyword)).textSelection(.enabled).help($0.name) }.width(min: 60, ideal: 100)
+                TableColumn("Column") { row in
+                    HStack(spacing: 4) {
+                        if let table {
+                            Toggle(row.name, isOn: Binding(get: { !table.hidden.contains(row.id) }, set: { if $0 { table.hidden.remove(row.id) } else { table.hidden.insert(row.id) } }))
+                                .labelsHidden().toggleStyle(.checkbox).controlSize(.small)
+                        }
+                        Text(row.name).fontWeight(.medium).foregroundStyle(Color(.headerKeyword)).textSelection(.enabled).help(row.name)
+                    }
+                }.width(min: 60, ideal: 100)
                 TableColumn("Type") { Text($0.type).foregroundStyle(.secondary) }.width(min: 40, ideal: 76)
                 TableColumn("Unit") { Text($0.unit).help($0.unit) }.width(min: 30, ideal: 50)
                 TableColumn("Description") { Text($0.comment).foregroundStyle(Color(.headerComment)).help($0.comment) }

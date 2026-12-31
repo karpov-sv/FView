@@ -4091,6 +4091,7 @@ final class Tests: XCTestCase {
                 ffpclk(fptr, 5, Int64(row), 1, Int64(row), &list, &status)
                 ffpcld(fptr, 6, Int64(row), 1, 1, &reals, &status)
             }
+            for i in [2, 4, 5] { ffpkys(fptr, "TCOMM\(i)", "about \(i)", nil, &status) }
             var flags: [CChar] = [1, 0, 1, 0], bits: [CChar] = [1, 0, 0, 0, 0, 0, 0, 0, 0, 1]
             ffpclx(fptr, 9, 1, 1, 10, &bits, &status)
             ffpcll(fptr, 7, 1, 1, 4, &flags, &status)
@@ -4109,6 +4110,30 @@ final class Tests: XCTestCase {
             XCTAssertEqual(try new.readText(saved, columns: saved.content.columns, rows: Array(rows.indices)), try file.readText(hdu, columns: columns, rows: rows))
         }
         XCTAssertThrowsError(try file.save(hdu, rows: nil, to: url, as: .fits))
+        // Without some of the columns, also of those with lists
+        for kept in [[3], [2, 5], [1, 4, 6, 9], [6, 7, 8], [1, 2, 3, 4, 5, 6, 7, 8, 9]] {
+            let copy = directory.appendingPathComponent("columns.fits"), some = columns.filter { kept.contains($0.index) }, rows = [3, 0, 1]
+            try file.save(hdu, rows: rows, columns: Set(kept), to: copy, as: .fits)
+            let new = try FITSFile(url: copy), saved = try XCTUnwrap(new.hdus.last)
+            XCTAssertNil(new.problem)
+            XCTAssertEqual(saved.content.columns.map(\.name), some.map(\.name))
+            XCTAssertEqual(saved.content.columns.map(\.unit), some.map(\.unit))
+            XCTAssertEqual(saved.header.cards.filter { $0.key.hasPrefix("TCOMM") }.count, kept.filter { [2, 4, 5].contains($0) }.count)
+            for (i, column) in some.enumerated() {
+                XCTAssertEqual(try new.readWhole(saved.content.columns[i], of: saved, rows: [0, 1, 2]), try file.readWhole(column, of: hdu, rows: rows))
+                if let comment = hdu.header.string("TCOMM\(column.index)") { XCTAssertEqual(saved.header.string("TCOMM\(i + 1)"), comment) }
+            }
+            // The lists left out take no place
+            let heap = (kept.contains(5) ? 28 : 0) + (kept.contains(6) ? 24 : 0)
+            XCTAssertEqual(saved.header.string("PCOUNT"), "\(heap)")
+            try file.save(hdu, rows: rows, columns: Set(kept), to: copy.appendingPathExtension("csv"), as: .csv)
+            XCTAssertTrue(try String(contentsOf: copy.appendingPathExtension("csv"), encoding: .utf8).hasPrefix(some.map(\.name).joined(separator: ",") + "\n"))
+        }
+        XCTAssertThrowsError(try file.save(hdu, rows: nil, columns: [], to: directory.appendingPathComponent("none.fits"), as: .fits))
+        // Lists as a whole, and the rest as it is shown
+        XCTAssertEqual(try file.readWhole(columns[4], of: hdu, rows: [3, 2]), ["[40, 41, 42, 43]", ""])
+        XCTAssertEqual(try file.readWhole(columns[2], of: hdu, rows: [1]), ["say \"no\""])
+        XCTAssertEqual(try file.readWhole(columns[1], of: hdu, rows: [0]), ["1.1"])
 
         let text = directory.appendingPathComponent("copy.csv")
         try file.save(hdu, rows: nil, to: text, as: .csv)
@@ -4132,6 +4157,7 @@ final class Tests: XCTestCase {
             guard let file = try? FITSFile(url: bad), let hdu = file.hdus.last, case .table(let rows, let columns) = hdu.content else { continue }
             _ = try? file.readText(hdu, columns: columns, rows: Array(0..<min(rows, 4)))
             for format in TableFormat.allCases { try? file.save(hdu, rows: nil, to: directory.appendingPathComponent("bad.\(format)"), as: format) }
+            try? file.save(hdu, rows: nil, columns: [2, 5], to: directory.appendingPathComponent("bad.fits"), as: .fits)
         }
 
         // A table of another format, with texts in lists

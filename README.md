@@ -145,7 +145,9 @@ Spectra have markers of common lines, shifted by a velocity or a redshift, and o
 
 ## Tables
 
-- Any number of rows, read as they are scrolled to. Click a header to sort, and copy the selected rows to paste them in a spreadsheet.
+- Any number of rows, read as they are scrolled to. Click a header to sort.
+- A click selects a row and a cell in it, and the left and right arrows go to its neighbours. ⌘C copies the value of the cell, with the whole of a list, or the rows if several are selected or the number of the row was clicked. A right click has both, and the values of one column in the selected rows.
+- Columns can be hidden, by a right click on them or in the list of columns in the inspector. They can still be used in filters and plots. Rows are copied without them, and saved with or without.
 - Filters in the [syntax of CFITSIO](https://heasarc.gsfc.nasa.gov/docs/software/fitsio/c/c_user/node101.html), such as `MAG < 18 && DEC > 0`. Names with spaces or signs in them go between dollar signs: `$B-V$ > 1`.
 - Statistics of the columns of numbers, for the rows that satisfy the filter, in the inspector.
 - Plots of any column against another, with logarithmic and flipped axes. Crowded points are coloured by their density.

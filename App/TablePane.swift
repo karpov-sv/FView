@@ -46,6 +46,11 @@ final class TableModel {
     /// Where the view was when last seen, with the rows selected then.
     @ObservationIgnored var seen: (corner: NSPoint, rows: IndexSet)?
     private(set) var message = ""
+    /// Numbers of the columns that the table is shown without. Filters and plots still have them.
+    var hidden: Set<Int> = [] { didSet { if let cell, hidden.contains(cell) { self.cell = nil } } }
+    var visible: [FITSColumn] { columns.filter { !hidden.contains($0.index) } }
+    /// The column of the cell chosen, which is in the selected row if there is only one. Nil for the whole row.
+    @ObservationIgnored var cell: Int?
 
     /// Called with the rows that have changed.
     @ObservationIgnored var onChange: ((Range<Int>) -> Void)?
@@ -233,14 +238,32 @@ final class TableModel {
         if plot == nil { onPlotRemoved?() }
     }
 
-    /// Puts rows on the pasteboard, with the names of the columns, separated by tabs.
+    /// The cell chosen, or else the rows.
     func copy(_ selected: IndexSet) {
-        guard !selected.isEmpty else { return }
-        guard selected.count <= Self.rowsCopied else {
-            message = "Too many rows to copy: \(Self.rowsCopied) at most"
-            return
+        if selected.count == 1, let cell, let column = columns.first(where: { $0.index == cell }) { copy(column, of: selected) } else { copyRows(selected) }
+    }
+
+    /// Puts the values of a column on the pasteboard, a line for each row.
+    func copy(_ column: FITSColumn, of selected: IndexSet) {
+        guard !selected.isEmpty, canCopy(selected) else { return }
+        let hdu = hdu, rows = selected.map(fileRow)
+        Task {
+            guard let texts = try? await reader.read({ try $0.readWhole(column, of: hdu, rows: rows) }) else { return message = "The column cannot be read" }
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(texts.joined(separator: "\n"), forType: .string)
+            message = "Copied \(column.name) of " + (rows.count == 1 ? "row \(rows[0] + 1)" : "\(rows.count) rows")
         }
-        let hdu = hdu, columns = columns, rows = selected.map(fileRow)
+    }
+
+    private func canCopy(_ selected: IndexSet) -> Bool {
+        if selected.count > Self.rowsCopied { message = "Too many rows to copy: \(Self.rowsCopied) at most" }
+        return selected.count <= Self.rowsCopied
+    }
+
+    /// Puts rows on the pasteboard, with the names of the columns, separated by tabs.
+    func copyRows(_ selected: IndexSet) {
+        guard !selected.isEmpty, canCopy(selected) else { return }
+        let hdu = hdu, columns = visible, rows = selected.map(fileRow)
         Task {
             guard let texts = try? await reader.read({ try $0.readText(hdu, columns: columns, rows: rows) }) else { return }
             let lines = [columns.map(\.name)] + rows.indices.map { row in texts.map { $0[row] } }
@@ -251,14 +274,14 @@ final class TableModel {
     }
 
     /// Saves the rows as they are shown, or only those selected.
-    func save(to url: URL, as format: TableFormat, isSelectionOnly: Bool) async throws {
+    func save(to url: URL, as format: TableFormat, isSelectionOnly: Bool, isVisibleOnly: Bool) async throws {
         let hdu = hdu, selected = selection.rows
         var rows = order
         if isSelectionOnly { rows = order?.filter { selected.contains($0) } ?? Array(selected) }
-        let all = rows, count = rows?.count ?? rowCount
+        let all = rows, shown = isVisibleOnly ? Set(visible.map(\.index)) : nil, count = rows?.count ?? rowCount
         let note = "Rows saved by FView: " + (isSelectionOnly ? "selected by hand" : filter.isEmpty ? "all" : filter)
         message = "Saving"
-        do { try await reader.read { try $0.save(hdu, rows: all, to: url, as: format, note: note) } } catch {
+        do { try await reader.read { try $0.save(hdu, rows: all, columns: shown, to: url, as: format, note: note) } } catch {
             message = ""
             throw error
         }
@@ -363,12 +386,14 @@ private struct DataTable: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NSScrollView {
         let table = CopyingTableView(), coordinator = context.coordinator
+        table.model = model
+        table.headerView = ColumnHeaderView()
         table.usesAlternatingRowBackgroundColors = true
         table.allowsMultipleSelection = true
         table.columnAutoresizingStyle = .noColumnAutoresizing
         table.style = .plain
         table.rowHeight = 17
-        table.onCopy = { [model] in model.copy($0) }
+        table.onCell = { [weak table, weak coordinator] in if let table { coordinator?.outline(in: table) } }
 
         let unit = ("0" as NSString).size(withAttributes: [.font: Coordinator.font]).width
         func add(_ key: String, _ title: String, characters: Int, isNumber: Bool, isSortable: Bool, help: String) {
@@ -434,7 +459,10 @@ private struct DataTable: NSViewRepresentable {
 
     func updateNSView(_ view: NSScrollView, context: Context) {
         // Reading it here is what makes SwiftUI call this when it changes
-        let rows = model.selection.rows, coordinator = context.coordinator
+        let rows = model.selection.rows, coordinator = context.coordinator, hidden = model.hidden
+        if let table = view.documentView as? NSTableView {
+            coordinator.hide(hidden, in: table)
+        }
         guard rows != coordinator.known, let table = view.documentView as? NSTableView else { return }
         // Once it has its place in the window, and the model may be changed
         DispatchQueue.main.async { [model] in
@@ -468,23 +496,52 @@ private struct DataTable: NSViewRepresentable {
             change()
             known = model.selection.rows
             table.selectRowIndexes(model.shownSelection(), byExtendingSelection: false)
+            outline(in: table)
+        }
+
+        func hide(_ hidden: Set<Int>, in table: NSTableView) {
+            var hasMore = false
+            for column in table.tableColumns {
+                guard let i = Int(column.identifier.rawValue) else { continue }
+                let isHidden = hidden.contains(model.columns[i].index)
+                guard column.isHidden != isHidden else { continue }
+                column.isHidden = isHidden
+                hasMore = hasMore || !isHidden
+            }
+            // The rows may be others since they were seen
+            if hasMore { model.onChange?(0..<model.shownCount) }
+        }
+
+        /// Draws a frame around the cell chosen, and around no other.
+        func outline(in table: NSTableView) {
+            table.enumerateAvailableRowViews { view, row in
+                for (i, column) in table.tableColumns.enumerated() where !column.isHidden {
+                    if let field = view.view(atColumn: i) as? CellField { field.isOutlined = isChosen(column, row) }
+                }
+            }
+        }
+
+        private func isChosen(_ column: NSTableColumn, _ row: Int) -> Bool {
+            guard let cell = model.cell, let i = Int(column.identifier.rawValue), model.columns[i].index == cell else { return false }
+            return model.selection.rows.count == 1 && model.selection.rows.first == model.fileRow(row)
         }
 
         func tableViewSelectionDidChange(_ notification: Notification) {
             guard !isShowing, let table = notification.object as? NSTableView else { return }
             model.select(shown: table.selectedRowIndexes)
             known = model.selection.rows
+            outline(in: table)
         }
 
         func numberOfRows(in tableView: NSTableView) -> Int { model.shownCount }
 
         func tableView(_ table: NSTableView, viewFor column: NSTableColumn?, row: Int) -> NSView? {
             guard let column else { return nil }
-            let field: NSTextField
-            if let old = table.makeView(withIdentifier: column.identifier, owner: nil) as? NSTextField {
+            let field: CellField
+            if let old = table.makeView(withIdentifier: column.identifier, owner: nil) as? CellField {
                 field = old
             } else {
-                field = NSTextField(labelWithString: "")
+                field = CellField(labelWithString: "")
                 field.identifier = column.identifier
                 field.font = Self.font
                 field.lineBreakMode = .byTruncatingTail
@@ -495,6 +552,7 @@ private struct DataTable: NSViewRepresentable {
         }
 
         func fill(_ field: NSTextField, _ column: NSTableColumn, _ row: Int) {
+            (field as? CellField)?.isOutlined = isChosen(column, row)
             if let i = Int(column.identifier.rawValue) {
                 field.stringValue = model.text(column: i, row: row) ?? ""
                 field.textColor = .labelColor
@@ -512,12 +570,116 @@ private struct DataTable: NSViewRepresentable {
     }
 }
 
-private final class CopyingTableView: NSTableView, NSMenuItemValidation {
-    var onCopy: ((IndexSet) -> Void)?
+/// A cell, with a frame around it if it is the one chosen.
+private final class CellField: NSTextField {
+    var isOutlined = false { didSet { if isOutlined != oldValue { needsDisplay = true } } }
 
-    @objc func copy(_ sender: Any?) { onCopy?(selectedRowIndexes) }
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        guard isOutlined else { return }
+        // As the text is, over the colour of the selected row
+        (cell?.backgroundStyle == .emphasized ? NSColor.alternateSelectedControlTextColor : .labelColor).setStroke()
+        let path = NSBezierPath(rect: bounds.insetBy(dx: 0.75, dy: 0.75))
+        path.lineWidth = 1.5
+        path.stroke()
+    }
+}
+
+/// Selects rows as any other table, and has one of the cells chosen in the row selected.
+private final class CopyingTableView: NSTableView, NSMenuItemValidation {
+    weak var model: TableModel?
+    /// Called when another cell is chosen.
+    var onCell: (() -> Void)?
+
+    private func column(_ i: Int) -> FITSColumn? {
+        guard let model, tableColumns.indices.contains(i), let number = Int(tableColumns[i].identifier.rawValue) else { return nil }
+        return model.columns[number]
+    }
+
+    private func choose(_ i: Int) {
+        model?.cell = column(i)?.index
+        onCell?()
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        if row(at: point) >= 0 { choose(column(at: point)) }
+        super.mouseDown(with: event)
+    }
+
+    override func keyDown(with event: NSEvent) {
+        let step = event.specialKey == .leftArrow ? -1 : event.specialKey == .rightArrow ? 1 : 0
+        guard step != 0, selectedRowIndexes.count == 1, event.modifierFlags.isDisjoint(with: [.command, .option, .control, .shift]) else { return super.keyDown(with: event) }
+        // In the order they are in, which may be changed by hand
+        let shown = tableColumns.indices.filter { !tableColumns[$0].isHidden }
+        let now = shown.firstIndex { i in column(i)?.index == model?.cell } ?? 0
+        guard shown.indices.contains(now + step) else { return }
+        choose(shown[now + step])
+        scrollColumnToVisible(shown[now + step])
+    }
+
+    // MARK: Copying
+
+    @objc func copy(_ sender: Any?) { model?.copy(selectedRowIndexes) }
+    @objc private func copyRows(_ sender: Any?) { model?.copyRows(selectedRowIndexes) }
+    @objc private func copyColumn(_ item: NSMenuItem) {
+        if let column = item.representedObject as? FITSColumn { model?.copy(column, of: selectedRowIndexes) }
+    }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         item.action == #selector(copy(_:)) ? !selectedRowIndexes.isEmpty : true
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let point = convert(event.locationInWindow, from: nil), row = row(at: point), i = column(at: point)
+        guard row >= 0 else { return nil }
+        if !selectedRowIndexes.contains(row) { selectRowIndexes([row], byExtendingSelection: false) }
+        let isSingle = selectedRowIndexes.count == 1, menu = NSMenu()
+        if isSingle { choose(i) }
+        if let column = column(i) {
+            let item = NSMenuItem(title: isSingle ? "Copy Value" : "Copy Values of \(column.name)", action: #selector(copyColumn(_:)), keyEquivalent: "")
+            (item.target, item.representedObject) = (self, column)
+            menu.addItem(item)
+        }
+        let item = NSMenuItem(title: isSingle ? "Copy Row" : "Copy \(selectedRowIndexes.count) Rows", action: #selector(copyRows(_:)), keyEquivalent: "")
+        item.target = self
+        menu.addItem(item)
+        if let column = column(i) {
+            menu.addItem(.separator())
+            menu.addItem(hidingItem(column))
+        }
+        return menu
+    }
+
+    // MARK: Hiding columns
+
+    fileprivate func menu(ofColumn i: Int) -> NSMenu? {
+        guard let model else { return nil }
+        let menu = NSMenu()
+        if let column = column(i) { menu.addItem(hidingItem(column)) }
+        if !model.hidden.isEmpty {
+            let item = NSMenuItem(title: "Show All Columns", action: #selector(showColumns(_:)), keyEquivalent: "")
+            item.target = self
+            menu.addItem(item)
+        }
+        return menu.items.isEmpty ? nil : menu
+    }
+
+    private func hidingItem(_ column: FITSColumn) -> NSMenuItem {
+        let item = NSMenuItem(title: "Hide Column \(column.name)", action: #selector(hideColumn(_:)), keyEquivalent: "")
+        (item.target, item.representedObject) = (self, column)
+        return item
+    }
+
+    @objc private func hideColumn(_ item: NSMenuItem) {
+        if let column = item.representedObject as? FITSColumn { model?.hidden.insert(column.index) }
+    }
+
+    @objc private func showColumns(_ sender: Any?) { model?.hidden = [] }
+}
+
+private final class ColumnHeaderView: NSTableHeaderView {
+    override func menu(for event: NSEvent) -> NSMenu? {
+        (tableView as? CopyingTableView)?.menu(ofColumn: column(at: convert(event.locationInWindow, from: nil)))
     }
 }

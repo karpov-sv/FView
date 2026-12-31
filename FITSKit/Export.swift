@@ -26,9 +26,13 @@ extension FITSFile {
 
     /// Saves rows of a table in the order given, or all of them if there is none.
     ///
-    /// - Parameter note: How they were selected, for the history in the header.
-    public func save(_ hdu: FITSHDU, rows: [Int]?, to url: URL, as format: TableFormat, note: String? = nil) throws {
-        guard case .table(let count, let columns) = hdu.content else { throw FITSError("Not a table") }
+    /// - Parameters:
+    ///   - chosen: Numbers of the columns to save. Nil for all.
+    ///   - note: How the rows were selected, for the history in the header.
+    public func save(_ hdu: FITSHDU, rows: [Int]?, columns chosen: Set<Int>? = nil, to url: URL, as format: TableFormat, note: String? = nil) throws {
+        guard case .table(let count, let all) = hdu.content else { throw FITSError("Not a table") }
+        let columns = all.filter { chosen?.contains($0.index) ?? true }
+        guard !columns.isEmpty || all.isEmpty else { throw FITSError("There are no columns to save") }
         try select(hdu)
         // In a damaged file there may be any number of them
         guard let table = fptr?.pointee.Fptr.pointee, count == 0 || table.rowlength > 0 && count <= Int(size / table.rowlength) else {
@@ -37,7 +41,7 @@ extension FITSFile {
         let rows = rows ?? Array(0..<count)
         try replace(url) { new in
             switch format {
-            case .fits: try saveFITS(hdu, columns, rows, to: new, note: note)
+            case .fits: try saveFITS(hdu, columns, of: all.map(\.index), rows, to: new, note: note)
             case .csv: try saveCSV(hdu, columns, rows, to: new)
             }
         }
@@ -89,7 +93,7 @@ extension FITSFile {
     // MARK: FITS
 
     /// Copies the rows as they are in the file, byte by byte, with the header of the table.
-    private func saveFITS(_ hdu: FITSHDU, _ columns: [FITSColumn], _ rows: [Int], to url: URL, note: String?) throws {
+    private func saveFITS(_ hdu: FITSHDU, _ columns: [FITSColumn], of all: [Int], _ rows: [Int], to url: URL, note: String?) throws {
         var out: UnsafeMutablePointer<fitsfile>?
         try check { ffdkinit(&out, url.path, &$0) }
         var isClosed = false
@@ -118,10 +122,23 @@ extension FITSFile {
         }
         try check { ffmkyj(out, "NAXIS2", Int64(rows.count), nil, &$0) }
         try check { ffmkyj(out, "PCOUNT", 0, nil, &$0) }
+        guard let table = fptr?.pointee.Fptr.pointee else { throw FITSError("Not a table") }
+        let isWhole = columns.count == all.count
+        if !isWhole { try removeColumns(all, of: hdu, but: columns, from: out, rows: rows.count) }
         try check { ffrdef(out, &$0) }
 
-        guard let table = fptr?.pointee.Fptr.pointee else { throw FITSError("Not a table") }
         let stride = Int(table.rowlength), heapStart = Int(table.heapstart)
+        /// Where the columns are in the rows, and where they go. Nil if these are the same.
+        let places: [(from: Int, to: Int, count: Int)]? = try isWhole ? nil : {
+            guard let new = out?.pointee.Fptr.pointee, Int(new.tfield) == columns.count else { throw FITSError("The columns cannot be saved") }
+            let starts = (0..<Int(table.tfield)).map { Int(table.tableptr[$0].tbcol) } + [stride], ends = (0..<columns.count).map { Int(new.tableptr[$0].tbcol) } + [Int(new.rowlength)]
+            return try columns.enumerated().map { i, column in
+                let place = (starts[column.index - 1], ends[i], min(starts[column.index] - starts[column.index - 1], ends[i + 1] - ends[i]))
+                guard place.0 >= 0, place.1 >= 0, place.2 >= 0, place.0 + place.2 <= stride else { throw FITSError("The table is damaged") }
+                return place
+            }
+        }()
+        let newStride = isWhole ? stride : Int(out?.pointee.Fptr.pointee.rowlength ?? 0), blank: UInt8 = table.hdutype == ASCII_TBL ? 32 : 0
         /// Those with their values in the heap: where in the row it is told, whether in 64 bits, and how many bits a value takes.
         let listed: [(offset: Int, isLong: Bool, bits: Int)] = try columns.filter(\.isVariableLength).map { column in
             let type = column.format.uppercased().drop { $0.isNumber }.prefix(2)
@@ -165,7 +182,16 @@ extension FITSFile {
                         heapSize += size
                     }
                 }
-                try check { ffptbb(out, Int64(done + 1), 1, Int64(bytes.count), bytes.baseAddress!, &$0) }
+                guard let places else { return try check { ffptbb(out, Int64(done + 1), 1, Int64(bytes.count), bytes.baseAddress!, &$0) } }
+                var packed = [UInt8](repeating: blank, count: part.count * newStride)
+                packed.withUnsafeMutableBytes { packed in
+                    for row in 0..<part.count {
+                        for (from, to, count) in places where count > 0 {
+                            packed.baseAddress!.advanced(by: row * newStride + to).copyMemory(from: raw.baseAddress! + row * stride + from, byteCount: count)
+                        }
+                    }
+                }
+                try check { ffptbb(out, Int64(done + 1), 1, Int64(packed.count), &packed, &$0) }
             }
             done += part.count
         }
@@ -173,7 +199,7 @@ extension FITSFile {
         if heapSize > 0 {
             try check { ffmkyj(out, "PCOUNT", Int64(heapSize), nil, &$0) }
             try check { ffrdef(out, &$0) }
-            var buffer = [UInt8](repeating: 0, count: Self.bytesTaken), filled = 0, written = rows.count * stride
+            var buffer = [UInt8](repeating: 0, count: Self.bytesTaken), filled = 0, written = rows.count * newStride
             func flush() throws {
                 guard filled > 0 else { return }
                 try check { ffpextn(out, Int64(written), Int64(filled), &buffer, &$0) }
@@ -196,6 +222,26 @@ extension FITSFile {
         }
         isClosed = true
         try check { ffclos(out, &$0) }
+    }
+
+    /// Takes them out of the header, before there are any rows, which would have to be moved.
+    private func removeColumns(_ all: [Int], of hdu: FITSHDU, but columns: [FITSColumn], from out: UnsafeMutablePointer<fitsfile>?, rows: Int) throws {
+        try check { ffmkyj(out, "NAXIS2", 0, nil, &$0) }
+        try check { ffrdef(out, &$0) }
+        let kept = Set(columns.map(\.index))
+        for index in all.reversed() where !kept.contains(index) { try check { ffdcol(out, Int32(index), &$0) } }
+        // CFITSIO knows only the keywords of the standard
+        for name in ["TCOMM", "TUCD", "TUTYP", "TDESC"] {
+            var new = 0
+            for index in all {
+                if kept.contains(index) { new += 1 }
+                guard !kept.contains(index) || new != index, hdu.header.cards.contains(where: { $0.key == "\(name)\(index)" }) else { continue }
+                var status: Int32 = 0
+                if kept.contains(index) { ffmnam(out, "\(name)\(index)", "\(name)\(new)", &status) } else { ffdkey(out, "\(name)\(index)", &status) }
+                if status != 0 { ffcmsg() }
+            }
+        }
+        try check { ffmkyj(out, "NAXIS2", Int64(rows), nil, &$0) }
     }
 
     // MARK: CSV
@@ -231,21 +277,29 @@ extension FITSFile {
     }
 
     private func values(_ column: FITSColumn, of hdu: FITSHDU, rows: Range<Int>) throws -> [String] {
+        if column.isScalar, !column.isTextList { return try elements(column, of: hdu, row: rows.lowerBound, count: rows.count, isList: false) }
+        return try rows.map { CSV.quoted(try list(column, of: hdu, row: $0)) }
+    }
+
+    /// All that is in a cell with a list. Empty if there is nothing.
+    private func list(_ column: FITSColumn, of hdu: FITSHDU, row: Int) throws -> String {
         if column.isTextList {
-            return rows.map { row in
-                let texts = readTexts(column, of: hdu, row: row)
-                return texts.isEmpty ? "" : CSV.quoted("[" + texts.map(Self.quotedInList).joined(separator: ", ") + "]")
-            }
+            let texts = readTexts(column, of: hdu, row: row)
+            return texts.isEmpty ? "" : "[" + texts.map(Self.quotedInList).joined(separator: ", ") + "]"
         }
-        if column.isScalar { return try elements(column, of: hdu, row: rows.lowerBound, count: rows.count, isList: false) }
-        return try rows.map { row in
-            let count = try cellLength(column, of: hdu, row: row)
-            if abs(column.typeCode) == TBIT {
-                // They come by eight
-                return String((0..<((count + 7) / 8)).map { elementText(column, row: row, element: $0) }.joined().prefix(count))
-            }
-            return count == 0 ? "" : CSV.quoted("[" + (try elements(column, of: hdu, row: row, count: count, isList: true)).joined(separator: ", ") + "]")
+        let count = try cellLength(column, of: hdu, row: row)
+        if abs(column.typeCode) == TBIT {
+            // They come by eight
+            return String((0..<((count + 7) / 8)).map { elementText(column, row: row, element: $0) }.joined().prefix(count))
         }
+        return count == 0 ? "" : "[" + (try elements(column, of: hdu, row: row, count: count, isList: true)).joined(separator: ", ") + "]"
+    }
+
+    /// Cells of a column to be used elsewhere: as they are shown, but with the whole of the lists.
+    public func readWhole(_ column: FITSColumn, of hdu: FITSHDU, rows: [Int]) throws -> [String] {
+        if !column.isTextList, column.isScalar || column.isText || column.isBinary && isConverted { return try readText(hdu, columns: [column], rows: rows)[0] }
+        try select(hdu)
+        return try rows.map { try list(column, of: hdu, row: $0) }
     }
 
     /// Values one after another: of a list, or of a column with one in each cell.

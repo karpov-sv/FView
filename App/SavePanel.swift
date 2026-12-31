@@ -11,6 +11,8 @@ enum SavePanel {
         var format: String
         /// Which of the choices is taken.
         var choice = 0
+        /// Whether to leave out the hidden columns.
+        var isVisibleOnly = false
         @ObservationIgnored var onFormat: ((String) -> Void)?
 
         init(format: String) { self.format = format }
@@ -41,9 +43,10 @@ enum SavePanel {
 
     static func save(_ table: TableModel, name: String, over window: NSWindow) {
         ask("\(plain(name)) table", formats: TableFormat.allCases.map(\.rawValue), key: "tableFormat",
-            choice: table.selection.rows.isEmpty ? nil : ("Rows:", ["All shown (\(table.shownCount))", "Selected (\(table.selection.rows.count))"]), over: window) { url, options in
+            choice: table.selection.rows.isEmpty ? nil : ("Rows:", ["All shown (\(table.shownCount))", "Selected (\(table.selection.rows.count))"]),
+            columns: table.hidden.isEmpty || table.visible.isEmpty ? nil : (table.columns.count, table.visible.count), over: window) { url, options in
             Task {
-                do { try await table.save(to: url, as: TableFormat(rawValue: options.format) ?? .fits, isSelectionOnly: options.choice == 1) } catch {
+                do { try await table.save(to: url, as: TableFormat(rawValue: options.format) ?? .fits, isSelectionOnly: options.choice == 1, isVisibleOnly: options.isVisibleOnly) } catch {
                     window.presentError(error, modalFor: window, delegate: nil, didPresent: nil, contextInfo: nil)
                 }
             }
@@ -83,7 +86,7 @@ enum SavePanel {
 
     private static func plain(_ name: String) -> String { (name as NSString).deletingPathExtension }
 
-    private static func ask(_ name: String, formats: [String], key: String, choice: (label: String, titles: [String])? = nil, over window: NSWindow,
+    private static func ask(_ name: String, formats: [String], key: String, choice: (label: String, titles: [String])? = nil, columns: (all: Int, visible: Int)? = nil, over window: NSWindow,
                             _ save: @escaping (URL, Options) -> Void) {
         let panel = NSSavePanel(), last = UserDefaults.standard.string(forKey: key) ?? ""
         let options = Options(format: formats.contains(last) ? last : formats[0])
@@ -97,7 +100,7 @@ enum SavePanel {
             panel.allowedContentTypes = UTType(filenameExtension: format).map { [$0] } ?? []
             panel.nameFieldStringValue = "\(name).\(format)"
         }
-        let accessory = NSHostingView(rootView: SaveOptions(options: options, formats: formats, choice: choice))
+        let accessory = NSHostingView(rootView: SaveOptions(options: options, formats: formats, choice: choice, columns: columns))
         accessory.frame.size = accessory.fittingSize
         panel.accessoryView = accessory
         panel.beginSheetModal(for: window) { response in
@@ -110,6 +113,7 @@ private struct SaveOptions: View {
     @Bindable var options: SavePanel.Options
     let formats: [String]
     let choice: (label: String, titles: [String])?
+    let columns: (all: Int, visible: Int)?
 
     var body: some View {
         Form {
@@ -126,6 +130,12 @@ private struct SaveOptions: View {
                 }
                 // There is no choice for the pixels themselves
                 .disabled(formats.contains("png") && options.format == "fits")
+            }
+            if let columns {
+                Picker("Columns:", selection: $options.isVisibleOnly) {
+                    Text("All (\(columns.all))").tag(false)
+                    Text("Visible (\(columns.visible))").tag(true)
+                }
             }
             if formats.contains("png"), formats.contains("fits") {
                 Text("FITS has the values of the pixels after the corrections, without what is cropped").font(.caption).foregroundStyle(.secondary)
