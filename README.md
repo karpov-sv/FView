@@ -155,6 +155,8 @@ Spectra have markers of common lines, shifted by a velocity or a redshift, and o
 - Positions from any open table, or from another file, can be marked over an image as a **catalogue**. Clicking a mark selects its row in the table, and the other way round; double-clicking it goes to that row. What is in the row is shown next to the pointer, or in the status bar if that is turned off; for the selected row it is always there.
 - **Position…** in the same menu, or a right click on the image, marks single positions with a cross and a label: given in ICRS, whatever the system of the image is, by the name of an object, or in pixels. They can be edited later, or dragged with the hand tool. There may be several, together with a catalogue, and those on the sky are in all the images of the window.
 
+<img src="Screenshots/histogram.png" alt="Histogram of the magnitudes of stars of Gaia around M67, with those that move with the cluster in blue over all the others in grey, and one bar selected">
+
 Tables of alerts have more for the selected row:
 
 - The light curve from the lists in its cells, by bands and with errors, forced photometry and upper limits. The forced photometry of ZTF is converted to magnitudes by the zero point of each image.
