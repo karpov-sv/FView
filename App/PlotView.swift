@@ -70,6 +70,8 @@ struct PlotData {
     var isLogarithmicX = false
     /// To have dates at the ticks of the horizontal axis instead of the values.
     var dates: DateAxis?
+    /// To have names at 0, 1 and so on along the horizontal axis instead of the values.
+    var names: [String] = []
     /// Whether to colour the points of the first series by their density, once there are too many to tell apart.
     var showsDensity = false
     var pointSize: CGFloat = 3
@@ -204,6 +206,9 @@ final class PlotView: NSView {
     /// Where the pointer and the axes were when the plot was grabbed.
     private var grabbed: (point: CGPoint, x: PlotAxis, y: PlotAxis)?
 
+    private var widestName: CGFloat = 0
+    private static let longestName: CGFloat = 110
+
     private static let font = NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .regular)
 
     override init(frame: NSRect) {
@@ -224,6 +229,7 @@ final class PlotView: NSView {
     func update(_ new: PlotData, isLogarithmic: Bool) {
         data = new
         heights = nil
+        widestName = new.names.map { ($0 as NSString).size(withAttributes: [.font: Self.font]).width }.max() ?? 0
         self.isLogarithmic = isLogarithmic
         // Still being read, maybe to be the same as before: the zoom is to stay
         guard var full = new.xRange ?? PlotAxis.range(of: new.series.map(\.x), isLogarithmic: new.isLogarithmicX) else {
@@ -303,11 +309,37 @@ final class PlotView: NSView {
     /// The area of the data, leaving place for the labels.
     private var plotArea: CGRect {
         var area = CGRect(x: 70, y: 32, width: max(bounds.width - 84, 1), height: max(bounds.height - 40, 1))
+        if areNamesUpright(area.width) {
+            let more = min(min(widestName, Self.longestName) - 8, area.height / 2)
+            (area.origin.y, area.size.height) = (area.minY + more, area.height - more)
+        }
         guard let map = data.map else { return area }
         // With the scale of the colours next to it
         let aspect = (map.x.upperBound - map.x.lowerBound) / (map.y.upperBound - map.y.lowerBound), width = max(area.width - Self.scaleWidth, 1)
         if area.height * aspect > width { area.size = CGSize(width: width, height: max(width / aspect, 1)) } else { area.size.width = max(area.height * aspect, 1) }
         return area
+    }
+
+    /// Whether the names have no place one next to another.
+    private func areNamesUpright(_ width: CGFloat) -> Bool { !data.names.isEmpty && width / (xAxis.range.upperBound - xAxis.range.lowerBound) < widestName + 8 }
+
+    private func drawNames(_ area: CGRect, _ attributes: [NSAttributedString.Key: Any], _ context: CGContext) {
+        let isUpright = areNamesUpright(area.width), step = area.width / (xAxis.range.upperBound - xAxis.range.lowerBound), every = isUpright ? max(Int((12 / step).rounded(.up)), 1) : 1
+        let style = NSMutableParagraphStyle()
+        (style.alignment, style.lineBreakMode) = (.right, .byTruncatingTail)
+        for (i, name) in data.names.enumerated() where i % every == 0 && xAxis.range.contains(Double(i)) {
+            let x = area.minX + across(Double(i)) * area.width, size = (name as NSString).size(withAttributes: attributes)
+            guard isUpright else {
+                (name as NSString).draw(at: CGPoint(x: x - size.width / 2, y: area.minY - size.height - 2), withAttributes: attributes)
+                continue
+            }
+            let length = area.minY - 20
+            context.saveGState()
+            context.translateBy(x: x - size.height / 2, y: area.minY - 4)
+            context.rotate(by: .pi / 2)
+            (name as NSString).draw(in: CGRect(x: -length, y: -size.height, width: length, height: size.height), withAttributes: attributes.merging([.paragraphStyle: style]) { $1 })
+            context.restoreGState()
+        }
     }
 
     private func place(_ x: Double, _ y: Double) -> CGPoint {
@@ -525,8 +557,13 @@ final class PlotView: NSView {
     var values: String {
         if let bars = data.series.first(where: { $0.style == .bars }) {
             let all = data.series.filter { $0.style == .bars }.sorted { $0.isReadable && !$1.isReadable }
-            return CSV.text([["\(data.xLabel) from", "to"] + all.map { $0.name ?? data.yLabel }]
-                + bars.y.indices.map { i in [CSV.text(bars.edges[i]), CSV.text(bars.edges[i + 1])] + all.map { CSV.text($0.y[i]) } })
+            let hasNames = !data.names.isEmpty
+            var rows: [[String]] = [(hasNames ? [data.xLabel] : ["\(data.xLabel) from", "to"]) + all.map { $0.name ?? data.yLabel }]
+            for i in bars.y.indices {
+                let place: [String] = hasNames ? [data.names[i]] : [CSV.text(bars.edges[i]), CSV.text(bars.edges[i + 1])]
+                rows.append(place + all.map { String(Int($0.y[i])) })
+            }
+            return CSV.text(rows)
         }
         let series = data.series.filter(\.isReadable), isFlagged = series.contains(where: \.isFlagged), hasErrors = series.contains { $0.error != nil }
         let isNamed = series.contains { $0.name?.isEmpty == false } || series.filter { !$0.isFlagged }.count > 1
@@ -938,7 +975,8 @@ final class PlotView: NSView {
         context.setLineWidth(0.5)
         context.setStrokeColor(NSColor.labelColor.withAlphaComponent(showsGrid ? 0.12 : 0.5).cgColor)
         let count = max(2, Int(area.width / 90)), dates = data.isLogarithmicX ? nil : data.dates?.ticks(xAxis.range, count: count)
-        for tick in dates?.ticks ?? xAxis.ticks(count: count) {
+        drawNames(area, attributes, context)
+        for tick in data.names.isEmpty ? dates?.ticks ?? xAxis.ticks(count: count) : [] {
             let x = area.minX + across(tick.value) * area.width
             context.strokeLineSegments(between: [CGPoint(x: x, y: area.minY), CGPoint(x: x, y: showsGrid ? area.maxY : area.minY + 5)])
             let size = (tick.label as NSString).size(withAttributes: attributes)

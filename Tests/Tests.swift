@@ -2707,6 +2707,44 @@ final class Tests: XCTestCase {
         }
     }
 
+    func testTextHistograms() throws {
+        let values = TextValues(["b", "a", "", "b", "c", "a10", "a2", "b", "a"])
+        let usual = values.ranked(rows: nil, byName: false)
+        XCTAssertEqual(usual.names, ["b", "a", "c", "a10", "a2"])
+        XCTAssertEqual(usual.values.map { $0.isNaN ? -1 : $0 }, [0, 1, -1, 0, 2, 3, 4, 0, 1])
+        XCTAssertEqual(values.ranked(rows: nil, byName: true).names, ["a", "a2", "a10", "b", "c"])
+        // Only those that the rows have
+        XCTAssertEqual(values.ranked(rows: [1, 2, 4, 8], byName: false).names, ["a", "c"])
+        XCTAssertNil(TextValues([""]).ranked(rows: nil, byName: false).range)
+        let many = TextValues((0..<200).map { "\($0 < 100 ? 0 : $0)" }).ranked(rows: nil, byName: false)
+        XCTAssertEqual([many.names.count, many.count], [50, 101])
+        let histogram = try XCTUnwrap(ColumnHistogram(many.values, rows: nil, withAll: false, range: many.range, count: many.names.count, isOfIntegers: true, isLogarithmic: false))
+        XCTAssertEqual(histogram.counts, [100] + [Int](repeating: 1, count: 49))
+        XCTAssertEqual(histogram.outside, 51)
+
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".csv")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try "CLASS,T,OK,N\nSTAR,it's,true,1\nRR Lyr,b,false,2\n,\"6\"\"\",true,3\nSTAR,b,true,4\n".write(to: url, atomically: true, encoding: .utf8)
+        let file = try FITSFile(url: url)
+        guard let table = file.hdus.last, case .table(_, let columns) = table.content else { return XCTFail() }
+        func rows(_ i: Int, _ values: [String]) throws -> [Bool] { try file.rows(of: table, matching: try XCTUnwrap(RangeFilter.condition(columns[i], isAnyOf: values))) }
+        XCTAssertEqual(columns.map(\.hasHistogram), [true, true, true, true])
+        XCTAssertEqual(try file.readTextValues(columns[0], of: table).ranked(rows: nil, byName: false).names, ["STAR", "RR Lyr"])
+        XCTAssertEqual(RangeFilter.condition(columns[0], isAnyOf: ["STAR", "RR Lyr"]), "(CLASS == 'STAR' || CLASS == 'RR Lyr')")
+        XCTAssertEqual(try rows(0, ["STAR"]), [true, false, false, true])
+        XCTAssertEqual(try rows(0, ["STAR", "RR Lyr"]), [true, true, false, true])
+        XCTAssertEqual(try rows(1, ["it's"]), [true, false, false, false])
+        XCTAssertEqual(try rows(1, ["6\""]), [false, false, true, false])
+        XCTAssertNil(RangeFilter.condition(columns[1], isAnyOf: ["'\""]))
+        if columns[2].isText == false {
+            XCTAssertEqual(try file.readTextValues(columns[2], of: table).ranked(rows: nil, byName: false).names, ["T", "F"])
+            XCTAssertEqual(try rows(2, ["F"]), [false, true, false, false])
+        }
+        XCTAssertEqual(RangeFilter.adding("N > 1", to: "(A == 'x' || B)", insteadOf: nil), "(A == 'x' || B) && N > 1")
+        XCTAssertEqual(RangeFilter.adding("N > 1", to: "A == '||'", insteadOf: nil), "A == '||' && N > 1")
+        XCTAssertEqual(RangeFilter.adding("N > 1", to: "(A) || B", insteadOf: nil), "((A) || B) && N > 1")
+    }
+
     func testFreeNames() {
         XCTAssertEqual(FileNames.free(["a.fits", "b.fits", "A.fits", "a 2.fits", "c", "c"]) { ["b.fits", "b 2.fits"].contains($0) }, ["a.fits", "b 3.fits", "A 2.fits", "a 2 2.fits", "c", "c 2"])
     }

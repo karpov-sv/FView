@@ -725,7 +725,7 @@ struct ColumnsView: View {
             } rows: {
                 ForEach(rows) { row in
                     TableRow(row).contextMenu {
-                        if let table, let column = table.columns.first(where: { $0.index == row.id }), column.isNumber, !column.isList {
+                        if let table, let column = table.columns.first(where: { $0.index == row.id }), column.hasHistogram {
                             Button("Plot Histogram of \(row.name)") { table.plotHistogram(of: column) }
                         }
                     }

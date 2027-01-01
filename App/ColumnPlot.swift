@@ -47,9 +47,32 @@ final class ColumnPlotModel {
             guard isHistogram != oldValue else { return }
             hovered = nil
             if !isHistogram, tool == .filter { tool = .zoom }
-            if isHistogram, isOfLists, let i = columns.firstIndex(where: { !$0.isList }) { x = i } else { load() }
+            if !isHistogram, category != nil { category = nil }
+            if isHistogram, isOfLists {
+                if let i = columns.firstIndex(where: { !$0.isList }) { x = i } else { category = 0 }
+            } else {
+                load()
+            }
         }
     }
+    /// That the histogram is of instead of `x`, by its number in `textColumns`.
+    var category: Int? {
+        didSet {
+            guard category != oldValue else { return }
+            (binCount, binRange, histogram, ranked, hovered) = (nil, nil, nil, nil, nil)
+            if category != nil { isHistogram = true } else if columns[x].isList { isHistogram = false }
+            load()
+        }
+    }
+    let textColumns: [FITSColumn]
+    var sortsByName = false { didSet { if sortsByName != oldValue { arrange() } } }
+    @ObservationIgnored private var texts: (column: Int, values: TextValues)?
+    /// The values of it, as they are in the histogram.
+    private(set) var ranked: TextValues.Ranked?
+    /// What the histogram is of.
+    private var binned: [Double]? { category == nil ? values[x] : ranked?.values }
+    private var binnedColumn: FITSColumn { category.map { textColumns[$0] } ?? columns[x] }
+    private var hasLogarithmicBins: Bool { isLogarithmicX && category == nil }
     /// Nil to choose it by the values.
     var binCount: Int? { didSet { if binCount != oldValue { arrange() } } }
     /// What the bins are for. Nil for all the values.
@@ -62,7 +85,7 @@ final class ColumnPlotModel {
     var binsSeen: ClosedRange<Double>?
     @ObservationIgnored let histogramZoom = PlotZoom()
     /// Whether it is of the lists in the cells of a row.
-    var isOfLists: Bool { columns[x].isList }
+    var isOfLists: Bool { category == nil && columns[x].isList }
     /// The row that these lists are in.
     var row: Int? { isOfLists ? table?.currentRow : nil }
     /// The detection of the alert itself, among those of the lists.
@@ -104,7 +127,7 @@ final class ColumnPlotModel {
     private(set) var bandProblem: String?
     /// The errors of the values, by the names of the columns.
     private var errorColumn: Int? { isAgainstTime ? columns[y].errors(in: columns).flatMap { found in columns.firstIndex { $0.index == found.index } } : nil }
-    private var isAgainstTime: Bool { columns[x].isTimeOfPoints && x != y && !isHistogram }
+    private var isAgainstTime: Bool { !isHistogram && columns[x].isTimeOfPoints && x != y }
     @ObservationIgnored private let ownPeriod = PeriodModel()
     /// Of the lists in the rows seen, each being another object.
     @ObservationIgnored private var periods: [Int: PeriodModel] = [:]
@@ -143,6 +166,9 @@ final class ColumnPlotModel {
         let columns = table.plottable
         self.columns = columns
         bandColumns = table.columns.filter(\.mayBeBand)
+        let textColumns = table.columns.filter(\.isCategory)
+        self.textColumns = textColumns
+        let text = column.flatMap { column in textColumns.firstIndex { $0.index == column.index } } ?? (columns.isEmpty ? 0 : nil)
         bandColumn = FITSColumn.bandColumn(in: table.columns)?.index
         // A light curve, or the first two that are likely to be measurements
         let numbers = columns.indices.filter { !columns[$0].isList }
@@ -158,14 +184,19 @@ final class ColumnPlotModel {
         let own = column.flatMap { column in columns.firstIndex { $0.index == column.index && !$0.isList } }
         if let own { first = (own, columns[first.y].isList ? own : first.y) }
         (x, y) = first
-        isInverted = columns[first.y].isMagnitude
-        isHistogram = own != nil
+        isInverted = !columns.isEmpty && columns[first.y].isMagnitude
+        category = text
+        isHistogram = own != nil || text != nil
         load()
     }
 
     func showHistogram(of column: FITSColumn) {
+        if let i = textColumns.firstIndex(where: { $0.index == column.index }) {
+            category = i
+            return
+        }
         guard let i = columns.firstIndex(where: { $0.index == column.index && !$0.isList }) else { return }
-        x = i
+        (x, category) = (i, nil)
         isHistogram = true
     }
 
@@ -186,11 +217,20 @@ final class ColumnPlotModel {
         if isOfLists { return loadLists() }
         parts = []
         let asked = generation, hdu = hdu, x = x, y = y, error = errorColumn, band = isAgainstTime ? bandColumns.first { $0.index == bandColumn } : nil
-        let isHistogram = isHistogram
+        let isHistogram = isHistogram, text = category.map { textColumns[$0] }
         Task {
             // It may be asked for something else at once
             guard asked == generation else { return }
             do {
+                if let text {
+                    if texts?.column != text.index {
+                        let new = try await reader.read { try $0.readTextValues(text, of: hdu) }
+                        guard asked == generation else { return }
+                        texts = (text.index, new)
+                    }
+                    problem = nil
+                    return arrange()
+                }
                 let wanted = isHistogram ? [x] : Set([x, y] + (error.map { [$0] } ?? []))
                 values = values.filter { wanted.contains($0.key) }
                 for i in wanted where values[i] == nil {
@@ -287,24 +327,28 @@ final class ColumnPlotModel {
     }
 
     private func arrangeHistogram() {
-        guard let table, let values = values[x] else { return }
+        let texts = category.flatMap { i in self.texts.flatMap { $0.column == textColumns[i].index ? $0.values : nil } }, known = values[x]
+        guard let table, category == nil ? known != nil : texts != nil else { return }
         generation += 1
         let asked = generation, order = table.order, withAll = table.plotsAll && !table.filter.isEmpty, range = binRange, count = binCount
-        let isOfIntegers = !columns[x].isReal, isLogarithmic = isLogarithmicX
+        let isOfIntegers = texts != nil || !columns[x].isReal, isLogarithmic = hasLogarithmicBins, byName = sortsByName
         Task {
-            let new = await Task.detached {
-                ColumnHistogram(values, rows: order, withAll: withAll, range: range, count: count, isOfIntegers: isOfIntegers, isLogarithmic: isLogarithmic)
+            let (new, ranked) = await Task.detached { () -> (ColumnHistogram?, TextValues.Ranked?) in
+                let ranked = texts?.ranked(rows: withAll ? nil : order, byName: byName)
+                return (ColumnHistogram(ranked?.values ?? known ?? [], rows: order, withAll: withAll, range: ranked?.range ?? range, count: ranked?.names.count ?? count,
+                                        isOfIntegers: isOfIntegers, isLogarithmic: isLogarithmic), ranked)
             }.value
             guard asked == generation else { return }
             hovered = nil
             (plot, rows, bands, curve, others) = (nil, nil, [], nil, nil)
-            histogram = new
+            (histogram, self.ranked) = (new, ranked)
         }
     }
 
     private var histogramData: PlotData {
-        var data = PlotData(series: [], xLabel: Self.title(columns[x]), yLabel: "Number of rows")
+        var data = PlotData(series: [], xLabel: Self.title(binnedColumn), yLabel: "Number of rows")
         guard let histogram else { return data }
+        data.names = ranked?.names ?? []
         let edges = histogram.bins.edges, middles = zip(edges, edges.dropFirst()).map { ($0 + $1) / 2 }
         func bars(_ counts: [Int], _ name: String, _ colour: NSColor) -> PlotData.Series { .init(x: middles, y: counts.map(Double.init), style: .bars, edges: edges, colour: colour, name: name) }
         data.series = [bars(histogram.counts, "rows", .controlAccentColor)]
@@ -319,19 +363,19 @@ final class ColumnPlotModel {
             data.series.append(own)
         }
         let low = edges[0], high = edges[edges.count - 1]
-        if isLogarithmicX, low > 0 {
+        if hasLogarithmicBins, low > 0 {
             let margin = pow(high / low, 0.02)
             data.xRange = (low / margin)...(high * margin)
         } else {
             data.xRange = (low - (high - low) * 0.02)...(high + (high - low) * 0.02)
         }
-        (data.isInverted, data.isFlippedX, data.isLogarithmicX) = (isFlippedCount, isFlippedX, isLogarithmicX)
+        (data.isInverted, data.isFlippedX, data.isLogarithmicX) = (isFlippedCount, isFlippedX, hasLogarithmicBins)
         return data
     }
 
     /// How many of the selected rows are in each bin. Nil if there are none.
     private var selected: [Int]? {
-        guard let histogram, let chosen = table?.selection.rows, !chosen.isEmpty, let values = values[x] else { return nil }
+        guard let histogram, let chosen = table?.selection.rows, !chosen.isEmpty, let values = binned else { return nil }
         return histogram.bins.counts(chosen.lazy.filter { $0 < values.count }.map { values[$0] })
     }
 
@@ -342,16 +386,22 @@ final class ColumnPlotModel {
     }
 
     private var histogramReadout: String {
-        guard let histogram else { return values[x] == nil ? "" : isLogarithmicX ? "no values above zero" : "no values" }
+        guard let histogram else { return binned == nil ? "" : hasLogarithmicBins ? "no values above zero" : "no values" }
         let edges = histogram.bins.edges, isOfIntegers = histogram.bins.isOfIntegers
         func rows(_ count: Int) -> String { "\(count) row\(count == 1 ? "" : "s")" }
         if let i = hovered?.index, i < histogram.counts.count {
-            let count = histogram.counts[i], name = columns[x].name
+            let count = histogram.counts[i], name = binnedColumn.name, total = histogram.total + (ranked == nil ? 0 : histogram.outside)
             // What is in it, and not the edges between
             let low = isOfIntegers ? edges[i] + 0.5 : edges[i], high = isOfIntegers ? edges[i + 1] - 0.5 : edges[i + 1]
-            return (isOfIntegers && low == high ? String(format: "%@ = %.0f", name, low) : String(format: isOfIntegers ? "%@ from %.0f to %.0f" : "%@ from %.6g to %.6g", name, low, high))
-                + "   " + rows(count) + (histogram.total > 0 ? String(format: "   %.3g%%", Double(count) / Double(histogram.total) * 100) : "")
+            let text = ranked.map { "\(name) = \($0.names[i])" }
+            return (text ?? (isOfIntegers && low == high ? String(format: "%@ = %.0f", name, low) : String(format: isOfIntegers ? "%@ from %.0f to %.0f" : "%@ from %.6g to %.6g", name, low, high)))
+                + "   " + rows(count) + (total > 0 ? String(format: "   %.3g%%", Double(count) / Double(total) * 100) : "")
                 + (histogram.all.map { "   \($0[i]) without the filter" } ?? "") + (selected.map { "   \($0[i]) selected" } ?? "")
+        }
+        if let ranked {
+            return rows(histogram.total + histogram.outside) + "   \(ranked.count) value\(ranked.count == 1 ? "" : "s")"
+                + (histogram.outside > 0 ? "   \(rows(histogram.outside)) with others than the \(ranked.names.count) most frequent" : "")
+                + (histogram.undefined > 0 ? "   \(histogram.undefined) without a value" : "")
         }
         let bins = histogram.bins.count, width = edges[1] - edges[0]
         return rows(histogram.total) + "   \(bins) bin\(bins == 1 ? "" : "s")" + (isLogarithmicX ? "" : String(format: " of %.4g", width))
@@ -456,7 +506,7 @@ final class ColumnPlotModel {
 
     /// Selects the rows of a bin, or adds them to those selected, or takes them off if they all are.
     private func select(bin i: Int, isExtending: Bool) {
-        guard let histogram, let table, let values = values[x], i < histogram.bins.count else { return }
+        guard let histogram, let table, let values = binned, i < histogram.bins.count else { return }
         let low = histogram.bins.edges[i], high = histogram.bins.edges[i + 1], isLast = i == histogram.bins.count - 1
         func isIn(_ row: Int) -> Bool { values[row] >= low && (values[row] < high || isLast && values[row] == high) }
         var found = IndexSet()
@@ -474,7 +524,13 @@ final class ColumnPlotModel {
 
     /// Adds a range of the histogram to the filter of the table.
     func filter(_ range: ClosedRange<Double>) {
-        if isHistogram, let histogram { table?.filter(columns[x], in: range, isOfIntegers: histogram.bins.isOfIntegers) }
+        if let ranked {
+            guard let last = ranked.names.indices.last else { return }
+            func place(_ value: Double) -> Int { min(max(Int(value), 0), last) }
+            // The one that it is within, if it is that narrow
+            let low = place(range.lowerBound.rounded(.up)), high = place(range.upperBound.rounded(.down)), middle = place(((range.lowerBound + range.upperBound) / 2).rounded())
+            table?.filter(binnedColumn, by: RangeFilter.condition(binnedColumn, isAnyOf: Array(ranked.names[low <= high ? low...high : middle...middle])), otherwise: "A value with quotes of both kinds cannot be in a filter")
+        } else if isHistogram, let histogram { table?.filter(columns[x], in: range, isOfIntegers: histogram.bins.isOfIntegers) }
     }
 
     func select(_ point: PlotPoint) {
@@ -578,10 +634,17 @@ struct ColumnPlotPane: View {
         .labelStyle(.iconOnly)
         .labelsHidden()
         .fixedSize()
-        axis("X", $model.x, isLogarithmic: $model.isLogarithmicX, isFlipped: $model.isFlippedX)
+        axis("X", xChoice, isLogarithmic: $model.isLogarithmicX, isFlipped: $model.isFlippedX, hasLogarithm: model.category == nil)
         if model.isHistogram {
             axis("Y", yChoice, isLogarithmic: $model.isLogarithmicCount, isFlipped: $model.isFlippedCount)
-            BinControls(model: model)
+            if model.category == nil { BinControls(model: model) } else {
+                Picker("Order", selection: $model.sortsByName) {
+                    Text("By Count").tag(false)
+                    Text("By Name").tag(true)
+                }
+                .fixedSize()
+                .help("The order of the bars. When there are too many values, only the \(TextValues.most) most frequent are shown")
+            }
         } else {
             axis("Y", yChoice, isLogarithmic: $model.isLogarithmicY, isFlipped: $model.isInverted)
         }
@@ -590,6 +653,13 @@ struct ColumnPlotPane: View {
     }
 
     private static let histogram = -1
+
+    /// A column of numbers or lists, or one of text, for a histogram only.
+    private var xChoice: Binding<Int> {
+        Binding(get: { model.category.map { Self.histogram - 1 - $0 } ?? model.x }, set: { new in
+            if new < Self.histogram { model.category = Self.histogram - 1 - new } else { (model.x, model.category) = (new, nil) }
+        })
+    }
 
     /// A column, or none for a histogram.
     private var yChoice: Binding<Int> {
@@ -620,10 +690,10 @@ struct ColumnPlotPane: View {
     }
 
     @ViewBuilder
-    private func axis(_ title: String, _ selection: Binding<Int>, isLogarithmic: Binding<Bool>, isFlipped: Binding<Bool>) -> some View {
+    private func axis(_ title: String, _ selection: Binding<Int>, isLogarithmic: Binding<Bool>, isFlipped: Binding<Bool>, hasLogarithm: Bool = true) -> some View {
         Picker(title, selection: selection) {
             let lists = model.columns.indices.filter { model.columns[$0].isList }
-            if title == "Y", lists.count < model.columns.count {
+            if title == "Y", lists.count < model.columns.count || !model.textColumns.isEmpty {
                 Text("Histogram").tag(Self.histogram)
                 Divider()
             }
@@ -631,9 +701,12 @@ struct ColumnPlotPane: View {
             if !lists.isEmpty {
                 Section("Lists of the selected row") { ForEach(lists, id: \.self) { Text(model.columns[$0].name) } }
             }
+            if title == "X", !model.textColumns.isEmpty {
+                Section("Text, as a histogram") { ForEach(model.textColumns.indices, id: \.self) { Text(model.textColumns[$0].name).tag(Self.histogram - 1 - $0) } }
+            }
         }
         .frame(maxWidth: 170)
-        Toggle("Log", isOn: isLogarithmic).toggleStyle(.button).help("Logarithmic \(title) axis").accessibilityLabel("Log \(title)")
+        Toggle("Log", isOn: isLogarithmic).toggleStyle(.button).disabled(!hasLogarithm).help("Logarithmic \(title) axis").accessibilityLabel("Log \(title)")
         Toggle("Flip", isOn: isFlipped).toggleStyle(.button).help("\(title) axis the other way round").accessibilityLabel("Flip \(title)")
     }
 }

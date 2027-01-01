@@ -208,12 +208,16 @@ final class TableModel {
         }
     }
 
-    /// The conditions added by `filter(_:in:)`, by the numbers of the columns.
+    /// The conditions added by `filter(_:by:)`, by the numbers of the columns.
     @ObservationIgnored private var ranges: [Int: String] = [:]
 
     /// Leaves the rows with the values of a column within a range, of those that satisfy the filter. Another range of the same column takes the place of it.
     func filter(_ column: FITSColumn, in range: ClosedRange<Double>, isOfIntegers: Bool) {
-        guard let condition = RangeFilter.condition(column.name, in: range, isOfIntegers: isOfIntegers) else { return message = "There are no whole numbers in this range" }
+        filter(column, by: RangeFilter.condition(column.name, in: range, isOfIntegers: isOfIntegers), otherwise: "There are no whole numbers in this range")
+    }
+
+    func filter(_ column: FITSColumn, by condition: String?, otherwise problem: String) {
+        guard let condition else { return message = problem }
         let new = RangeFilter.adding(condition, to: filter, insteadOf: ranges[column.index])
         ranges[column.index] = condition
         filter(new)
@@ -247,6 +251,7 @@ final class TableModel {
     // MARK: Plot
 
     var plottable: [FITSColumn] { columns.filter { $0.isNumber || $0.isList } }
+    var canPlot: Bool { columns.contains { $0.isNumber || $0.isList || $0.isCategory } }
 
     /// Under the table, or where the plot is now.
     func plotHistogram(of column: FITSColumn) {
@@ -362,7 +367,7 @@ struct TablePane: View {
                 }
                 Toggle("Plot", systemImage: "chart.dots.scatter", isOn: Binding(get: { model.plot != nil }, set: { _ in model.togglePlot() }))
                     .toggleStyle(.button)
-                    .disabled(model.plottable.isEmpty)
+                    .disabled(!model.canPlot)
                     .help("Plot one column against another")
             }
             .controlSize(.small)
@@ -692,7 +697,7 @@ private final class CopyingTableView: NSTableView, NSMenuItemValidation {
     }
 
     private func addHistogram(_ column: FITSColumn, to menu: NSMenu) {
-        guard column.isNumber, !column.isList else { return }
+        guard column.hasHistogram else { return }
         let item = NSMenuItem(title: "Plot Histogram of \(column.name)", action: #selector(plotHistogram(_:)), keyEquivalent: "")
         (item.target, item.representedObject) = (self, column)
         menu.addItem(item)
