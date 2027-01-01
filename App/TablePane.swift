@@ -237,6 +237,11 @@ final class TableModel {
 
     var plottable: [FITSColumn] { columns.filter { $0.isNumber || $0.isList } }
 
+    /// Under the table, or where the plot is now.
+    func plotHistogram(of column: FITSColumn) {
+        if let plot { plot.showHistogram(of: column) } else { plot = ColumnPlotModel(table: self, reader: reader, histogramOf: column) }
+    }
+
     func togglePlot() {
         plot = plot == nil ? ColumnPlotModel(table: self, reader: reader) : nil
         if plot == nil { onPlotRemoved?() }
@@ -650,6 +655,7 @@ private final class CopyingTableView: NSTableView, NSMenuItemValidation {
         menu.addItem(item)
         if let column = column(i) {
             menu.addItem(.separator())
+            addHistogram(column, to: menu)
             menu.addItem(hidingItem(column))
         }
         return menu
@@ -660,13 +666,27 @@ private final class CopyingTableView: NSTableView, NSMenuItemValidation {
     fileprivate func menu(ofColumn i: Int) -> NSMenu? {
         guard let model else { return nil }
         let menu = NSMenu()
-        if let column = column(i) { menu.addItem(hidingItem(column)) }
+        if let column = column(i) {
+            addHistogram(column, to: menu)
+            menu.addItem(hidingItem(column))
+        }
         if !model.hidden.isEmpty {
             let item = NSMenuItem(title: "Show All Columns", action: #selector(showColumns(_:)), keyEquivalent: "")
             item.target = self
             menu.addItem(item)
         }
         return menu.items.isEmpty ? nil : menu
+    }
+
+    private func addHistogram(_ column: FITSColumn, to menu: NSMenu) {
+        guard column.isNumber, !column.isList else { return }
+        let item = NSMenuItem(title: "Plot Histogram of \(column.name)", action: #selector(plotHistogram(_:)), keyEquivalent: "")
+        (item.target, item.representedObject) = (self, column)
+        menu.addItem(item)
+    }
+
+    @objc private func plotHistogram(_ item: NSMenuItem) {
+        if let column = item.representedObject as? FITSColumn { model?.plotHistogram(of: column) }
     }
 
     private func hidingItem(_ column: FITSColumn) -> NSMenuItem {

@@ -2632,6 +2632,54 @@ final class Tests: XCTestCase {
         XCTAssertEqual(["Sectors", "Magnitude", "Star", "Transits", "Epoch", "Depth", "Duration"].map { rows[$0] }, ["6, 32–34", "10.056", "6776 K", "5, every 2 d", "1500.50000", "1 %", "2.4 h"])
     }
 
+    func testColumnHistogram() throws {
+        func histogram(_ values: [Double], rows: [Int]? = nil, withAll: Bool = false, range: ClosedRange<Double>? = nil, count: Int? = nil, integers: Bool = false, log: Bool = false) -> ColumnHistogram? {
+            ColumnHistogram(values, rows: rows, withAll: withAll, range: range, count: count, isOfIntegers: integers, isLogarithmic: log)
+        }
+        // By numpy.histogram, with the bins "auto" and given ones
+        let values = (0..<500).map { i -> Double in Double((i * 7919) % 1000) / 100 + Double((i * i) % 37) / 10 }
+        let usual = try XCTUnwrap(histogram(values + [.nan, .infinity]))
+        XCTAssertEqual(usual.counts, [27, 40, 71, 27, 40, 53, 132, 67, 34, 9])
+        XCTAssertEqual(usual.bins.edges[1], 1.329, accuracy: 1e-12)
+        XCTAssertEqual([usual.total, usual.undefined, usual.outside], [500, 2, 0])
+        XCTAssertEqual(histogram(values, range: 2...9, count: 7)?.counts, [65, 46, 19, 22, 51, 28, 113])
+        XCTAssertEqual(HistogramBins(Array(values[..<12]))?.count, 5)
+        let logarithmic = try XCTUnwrap(histogram(values, count: 8, log: true))
+        XCTAssertEqual(Array(logarithmic.counts[1..<7]), [2, 5, 4, 13, 61, 91])
+        XCTAssertEqual([logarithmic.total, logarithmic.outside], [499, 1])
+
+        // Whole numbers: each has a bin, or as many of them are in each
+        let whole = (0..<1000).map { Double($0 % 10) }
+        let single = try XCTUnwrap(histogram(whole, integers: true))
+        XCTAssertEqual(single.bins.edges, (0...10).map { Double($0) - 0.5 })
+        XCTAssertEqual(single.counts, [Int](repeating: 100, count: 10))
+        XCTAssertEqual(histogram((0..<100).map(Double.init), count: 30, integers: true)?.counts, [Int](repeating: 4, count: 25))
+        XCTAssertEqual(histogram(whole, range: 2.2...5.9, integers: true)?.bins.edges, [2.5, 3.5, 4.5, 5.5])
+        let few = try XCTUnwrap(HistogramBins([1, 2, 3, 1000], count: 30, isOfIntegers: true, isLogarithmic: true))
+        XCTAssertEqual(Array(few.edges.prefix(3)), [0.5, 1.5, 2.5])
+        XCTAssertTrue(few.edges.allSatisfy { $0 - $0.rounded(.down) == 0.5 })
+        // Scaled ones are not such
+        XCTAssertEqual(HistogramBins([0.25, 0.5, 1], isOfIntegers: true)?.isOfIntegers, false)
+
+        // A filter, with the same bins for all of the rows
+        let part = try XCTUnwrap(histogram(whole, rows: [1, 2, 11], withAll: true, integers: true))
+        XCTAssertEqual(part.counts, [0, 2, 1, 0, 0, 0, 0, 0, 0, 0])
+        XCTAssertEqual(part.all, single.counts)
+
+        // Whatever there is
+        XCTAssertNil(histogram([]))
+        XCTAssertNil(histogram([.nan]))
+        XCTAssertNil(histogram([-1, 0], log: true))
+        XCTAssertNil(histogram([1, 2], range: 5...6))
+        XCTAssertEqual(histogram([3, 3, 3])?.counts, [3])
+        XCTAssertEqual(histogram([1e18, 1e18], integers: true)?.counts, [2])
+        XCTAssertEqual(histogram([1, 1.0000000000000002], count: 100)?.total, 2)
+        XCTAssertNil(histogram([-1.7e308, 1.7e308]))
+        let far = try XCTUnwrap(histogram((0..<1000).map { Double($0 % 100) } + [1e12]))
+        XCTAssertLessThanOrEqual(far.bins.count, 300)
+        XCTAssertEqual(far.total, 1001)
+    }
+
     func testFreeNames() {
         XCTAssertEqual(FileNames.free(["a.fits", "b.fits", "A.fits", "a 2.fits", "c", "c"]) { ["b.fits", "b 2.fits"].contains($0) }, ["a.fits", "b 3.fits", "A 2.fits", "a 2 2.fits", "c", "c 2"])
     }

@@ -709,7 +709,7 @@ struct ColumnsView: View {
                 .help(search.isEmpty ? "Which columns the table has. Those hidden can still be plotted and used in filters" : "Of the columns found")
                 .padding([.horizontal, .bottom], 8)
             }
-            Table(rows) {
+            Table(of: Row.self) {
                 TableColumn("Column") { row in
                     HStack(spacing: 4) {
                         if let table {
@@ -722,6 +722,14 @@ struct ColumnsView: View {
                 TableColumn("Type") { Text($0.type).foregroundStyle(.secondary) }.width(min: 40, ideal: 76)
                 TableColumn("Unit") { Text($0.unit).help($0.unit) }.width(min: 30, ideal: 50)
                 TableColumn("Description") { Text($0.comment).foregroundStyle(Color(.headerComment)).help($0.comment) }
+            } rows: {
+                ForEach(rows) { row in
+                    TableRow(row).contextMenu {
+                        if let table, let column = table.columns.first(where: { $0.index == row.id }), column.isNumber, !column.isList {
+                            Button("Plot Histogram of \(row.name)") { table.plotHistogram(of: column) }
+                        }
+                    }
+                }
             }
             .font(.callout.monospaced())
         }

@@ -28,6 +28,8 @@ final class ColumnPlotModel {
             guard x != oldValue else { return }
             // Of other times
             ownPeriod.clear()
+            (binCount, binRange) = (nil, nil)
+            if isOfLists { isHistogram = false }
             // Those that do not go together bring the other one with them, which then loads both
             if columns[x].isAlong(columns[y]) { load() } else { y = partner(of: x) }
         }
@@ -39,6 +41,25 @@ final class ColumnPlotModel {
             if columns[y].isAlong(columns[x]) { load() } else { x = partner(of: y) }
         }
     }
+    /// Whether it is of the values of `x` alone, and not against another column.
+    var isHistogram = false {
+        didSet {
+            guard isHistogram != oldValue else { return }
+            hovered = nil
+            if isHistogram, isOfLists, let i = columns.firstIndex(where: { !$0.isList }) { x = i } else { load() }
+        }
+    }
+    /// Nil to choose it by the values.
+    var binCount: Int? { didSet { if binCount != oldValue { arrange() } } }
+    /// What the bins are for. Nil for all the values.
+    var binRange: ClosedRange<Double>? { didSet { if binRange != oldValue { arrange() } } }
+    private(set) var histogram: ColumnHistogram?
+    /// Of the counts, apart from those of the column.
+    var isLogarithmicCount = false
+    var isFlippedCount = false
+    /// Of the histogram in sight. Nil for all of it.
+    var binsSeen: ClosedRange<Double>?
+    @ObservationIgnored let histogramZoom = PlotZoom()
     /// Whether it is of the lists in the cells of a row.
     var isOfLists: Bool { columns[x].isList }
     /// The row that these lists are in.
@@ -55,7 +76,12 @@ final class ColumnPlotModel {
     private(set) var bands: [String] = []
     var isInverted: Bool
     var isFlippedX = false
-    var isLogarithmicX = false
+    var isLogarithmicX = false {
+        didSet {
+            guard isLogarithmicX != oldValue, isHistogram else { return }
+            if isLogarithmicX, let low = binRange?.lowerBound, low <= 0 { binRange = nil } else { arrange() }
+        }
+    }
     var isLogarithmicY = false
     private(set) var plot: Plot? {
         didSet { flat = nil }
@@ -77,7 +103,7 @@ final class ColumnPlotModel {
     private(set) var bandProblem: String?
     /// The errors of the values, by the names of the columns.
     private var errorColumn: Int? { isAgainstTime ? columns[y].errors(in: columns).flatMap { found in columns.firstIndex { $0.index == found.index } } : nil }
-    private var isAgainstTime: Bool { columns[x].isTimeOfPoints && x != y }
+    private var isAgainstTime: Bool { columns[x].isTimeOfPoints && x != y && !isHistogram }
     @ObservationIgnored private let ownPeriod = PeriodModel()
     /// Of the lists in the rows seen, each being another object.
     @ObservationIgnored private var periods: [Int: PeriodModel] = [:]
@@ -108,7 +134,8 @@ final class ColumnPlotModel {
     private let hdu: FITSHDU
     private let reader: FileReader
 
-    init(table: TableModel, reader: FileReader) {
+    /// - Parameter column: Of the histogram to begin with. Nil for one column against another.
+    init(table: TableModel, reader: FileReader, histogramOf column: FITSColumn? = nil) {
         self.table = table
         hdu = table.hdu
         self.reader = reader
@@ -117,7 +144,8 @@ final class ColumnPlotModel {
         bandColumns = table.columns.filter(\.mayBeBand)
         bandColumn = FITSColumn.bandColumn(in: table.columns)?.index
         // A light curve, or the first two that are likely to be measurements
-        let numbers = columns.indices.filter { !columns[$0].isList }, first: (x: Int, y: Int)
+        let numbers = columns.indices.filter { !columns[$0].isList }
+        var first: (x: Int, y: Int)
         if let curve = FITSColumn.lightCurve(in: columns) {
             first = (columns.firstIndex { $0.index == curve.x.index } ?? 0, columns.firstIndex { $0.index == curve.y.index } ?? 0)
         } else if numbers.isEmpty {
@@ -126,9 +154,18 @@ final class ColumnPlotModel {
             let likely = numbers.filter { columns[$0].isReal } + numbers.filter { !columns[$0].isReal }
             first = (likely[0], likely[min(1, likely.count - 1)])
         }
+        let own = column.flatMap { column in columns.firstIndex { $0.index == column.index && !$0.isList } }
+        if let own { first = (own, columns[first.y].isList ? own : first.y) }
         (x, y) = first
         isInverted = columns[first.y].isMagnitude
+        isHistogram = own != nil
         load()
+    }
+
+    func showHistogram(of column: FITSColumn) {
+        guard let i = columns.firstIndex(where: { $0.index == column.index && !$0.isList }) else { return }
+        x = i
+        isHistogram = true
     }
 
     /// What to plot against a column, when the other one is a value and this is a list, or the other way round.
@@ -148,9 +185,12 @@ final class ColumnPlotModel {
         if isOfLists { return loadLists() }
         parts = []
         let asked = generation, hdu = hdu, x = x, y = y, error = errorColumn, band = isAgainstTime ? bandColumns.first { $0.index == bandColumn } : nil
+        let isHistogram = isHistogram
         Task {
+            // It may be asked for something else at once
+            guard asked == generation else { return }
             do {
-                let wanted = Set([x, y] + (error.map { [$0] } ?? []))
+                let wanted = isHistogram ? [x] : Set([x, y] + (error.map { [$0] } ?? []))
                 values = values.filter { wanted.contains($0.key) }
                 for i in wanted where values[i] == nil {
                     let column = columns[i]
@@ -167,7 +207,7 @@ final class ColumnPlotModel {
             } catch {
                 guard asked == generation else { return }
                 problem = "The column cannot be read"
-                (plot, curve, bands) = (nil, nil, [])
+                (plot, curve, bands, histogram) = (nil, nil, [], nil)
                 return
             }
             arrange()
@@ -212,6 +252,7 @@ final class ColumnPlotModel {
     /// Takes the points of the rows as they are shown now, in the same order.
     func arrange() {
         if isOfLists { return load() }
+        if isHistogram { return arrangeHistogram() }
         // Still being read, and to come here once it is
         guard let table, let xs = values[x], let ys = values[y] else { return }
         // It may be another column by now, with its errors still to be read
@@ -244,6 +285,79 @@ final class ColumnPlotModel {
         }
     }
 
+    private func arrangeHistogram() {
+        guard let table, let values = values[x] else { return }
+        generation += 1
+        let asked = generation, order = table.order, withAll = table.plotsAll && !table.filter.isEmpty, range = binRange, count = binCount
+        let isOfIntegers = !columns[x].isReal, isLogarithmic = isLogarithmicX
+        Task {
+            let new = await Task.detached {
+                ColumnHistogram(values, rows: order, withAll: withAll, range: range, count: count, isOfIntegers: isOfIntegers, isLogarithmic: isLogarithmic)
+            }.value
+            guard asked == generation else { return }
+            hovered = nil
+            (plot, rows, bands, curve, others) = (nil, nil, [], nil, nil)
+            histogram = new
+        }
+    }
+
+    private var histogramData: PlotData {
+        var data = PlotData(series: [], xLabel: Self.title(columns[x]), yLabel: "Number of rows")
+        guard let histogram else { return data }
+        let edges = histogram.bins.edges, middles = zip(edges, edges.dropFirst()).map { ($0 + $1) / 2 }
+        func bars(_ counts: [Int], _ name: String, _ colour: NSColor) -> PlotData.Series { .init(x: middles, y: counts.map(Double.init), style: .bars, edges: edges, colour: colour, name: name) }
+        data.series = [bars(histogram.counts, "rows", .controlAccentColor)]
+        if let all = histogram.all {
+            var behind = bars(all, "all rows", PlotMarkers.others)
+            (behind.isBehind, behind.isReadable) = (true, false)
+            data.series.append(behind)
+        }
+        if let selected {
+            var own = bars(selected, "selected", .systemOrange)
+            (own.isReadable, own.opacity) = (false, 1)
+            data.series.append(own)
+        }
+        let low = edges[0], high = edges[edges.count - 1]
+        if isLogarithmicX, low > 0 {
+            let margin = pow(high / low, 0.02)
+            data.xRange = (low / margin)...(high * margin)
+        } else {
+            data.xRange = (low - (high - low) * 0.02)...(high + (high - low) * 0.02)
+        }
+        (data.isInverted, data.isFlippedX, data.isLogarithmicX) = (isFlippedCount, isFlippedX, isLogarithmicX)
+        return data
+    }
+
+    /// How many of the selected rows are in each bin. Nil if there are none.
+    private var selected: [Int]? {
+        guard let histogram, let chosen = table?.selection.rows, !chosen.isEmpty, let values = values[x] else { return nil }
+        return histogram.bins.counts(chosen.lazy.filter { $0 < values.count }.map { values[$0] })
+    }
+
+    /// Makes the bins anew for what is in sight.
+    func rebin() {
+        guard let binsSeen else { return }
+        binRange = binsSeen
+    }
+
+    private var histogramReadout: String {
+        guard let histogram else { return values[x] == nil ? "" : isLogarithmicX ? "no values above zero" : "no values" }
+        let edges = histogram.bins.edges, isOfIntegers = histogram.bins.isOfIntegers
+        func rows(_ count: Int) -> String { "\(count) row\(count == 1 ? "" : "s")" }
+        if let i = hovered?.index, i < histogram.counts.count {
+            let count = histogram.counts[i], name = columns[x].name
+            // What is in it, and not the edges between
+            let low = isOfIntegers ? edges[i] + 0.5 : edges[i], high = isOfIntegers ? edges[i + 1] - 0.5 : edges[i + 1]
+            return (isOfIntegers && low == high ? String(format: "%@ = %.0f", name, low) : String(format: isOfIntegers ? "%@ from %.0f to %.0f" : "%@ from %.6g to %.6g", name, low, high))
+                + "   " + rows(count) + (histogram.total > 0 ? String(format: "   %.3g%%", Double(count) / Double(histogram.total) * 100) : "")
+                + (histogram.all.map { "   \($0[i]) without the filter" } ?? "") + (selected.map { "   \($0[i]) selected" } ?? "")
+        }
+        let bins = histogram.bins.count, width = edges[1] - edges[0]
+        return rows(histogram.total) + "   \(bins) bin\(bins == 1 ? "" : "s")" + (isLogarithmicX ? "" : String(format: " of %.4g", width))
+            + (histogram.undefined > 0 ? "   \(histogram.undefined) without a value" : "")
+            + (histogram.outside > 0 ? "   \(histogram.outside) " + (binRange != nil ? "out of the range" : "not above zero") : "")
+    }
+
     private var typicalRange: ClosedRange<Double>?
     /// The plot without these trends.
     @ObservationIgnored private var flat: (plot: Plot, range: ClosedRange<Double>?, by: PeriodModel.Removal)?
@@ -271,6 +385,7 @@ final class ColumnPlotModel {
     private var hasNonPositive = (x: false, y: false)
 
     var data: PlotData {
+        if isHistogram { return histogramData }
         guard var plot else { return PlotData(series: [], xLabel: "", yLabel: "") }
         var typicalRange = typicalRange
         if period.isFlat, let curve { (plot, typicalRange) = flattened(plot, curve) }
@@ -339,7 +454,7 @@ final class ColumnPlotModel {
     }
 
     func select(_ point: PlotPoint) {
-        if !isOfLists, let point = original(point), let row = rows?.row(series: point.series, index: point.index) { table?.onSelect?(row) }
+        if !isOfLists, !isHistogram, let point = original(point), let row = rows?.row(series: point.series, index: point.index) { table?.onSelect?(row) }
     }
 
     private func date(_ time: Double, _ isShown: Bool) -> String { isShown && curve != nil ? dates.map { $0.text(time) + "   " } ?? "" : "" }
@@ -351,6 +466,7 @@ final class ColumnPlotModel {
 
     func readout(showsDates: Bool) -> String {
         if let problem { return problem }
+        if isHistogram { return histogramReadout }
         guard let plot, let table else { return "" }
         let hovered = hovered.flatMap(original)
         if isOfLists {
@@ -409,8 +525,9 @@ struct ColumnPlotPane: View {
             SwitchBar { controls } switches: { switches }
             .controlSize(.small)
             .padding(8)
-            PlotPane(data: model.data.with(viewer.showsDates && !model.isFolded && model.curve != nil ? model.dates : nil), zoom: model.isFolded ? model.period.foldedZoom : model.zoom, isLogarithmic: model.isLogarithmicY, showsGrid: viewer.showsPlotGrid, tool: model.tool,
-                     onClick: { model.select($0) }, onHover: { model.hovered = $0 })
+            PlotPane(data: model.data.with(viewer.showsDates && !model.isFolded && model.curve != nil ? model.dates : nil), zoom: model.isHistogram ? model.histogramZoom : model.isFolded ? model.period.foldedZoom : model.zoom,
+                     isLogarithmic: model.isHistogram ? model.isLogarithmicCount : model.isLogarithmicY, showsGrid: viewer.showsPlotGrid, tool: model.tool,
+                     onClick: { model.select($0) }, onHover: { model.hovered = $0 }, onZoom: { if model.isHistogram, model.binsSeen != $0 { model.binsSeen = $0 } })
             HStack {
                 ColumnReadout(model: model, showsDates: viewer.showsDates)
                 BandLegend(bands: model.bands)
@@ -435,9 +552,28 @@ struct ColumnPlotPane: View {
         .labelsHidden()
         .fixedSize()
         axis("X", $model.x, isLogarithmic: $model.isLogarithmicX, isFlipped: $model.isFlippedX)
-        axis("Y", $model.y, isLogarithmic: $model.isLogarithmicY, isFlipped: $model.isInverted)
+        if model.isHistogram {
+            axis("Y", yChoice, isLogarithmic: $model.isLogarithmicCount, isFlipped: $model.isFlippedCount)
+            BinControls(model: model)
+        } else {
+            axis("Y", yChoice, isLogarithmic: $model.isLogarithmicY, isFlipped: $model.isInverted)
+        }
         if model.hasForced { Toggle("Forced", isOn: $model.showsForced).toggleStyle(.button).help("Forced photometry, as open circles") }
         if model.hasLimits { Toggle("Limits", isOn: $model.showsLimits).toggleStyle(.button).help("Limiting magnitudes where there was no detection, as arrows") }
+    }
+
+    private static let histogram = -1
+
+    /// A column, or none for a histogram.
+    private var yChoice: Binding<Int> {
+        Binding(get: { model.isHistogram ? Self.histogram : model.y }, set: { new in
+            if new == Self.histogram {
+                model.isHistogram = true
+            } else {
+                model.isHistogram = false
+                model.y = new
+            }
+        })
     }
 
     @ViewBuilder
@@ -448,11 +584,11 @@ struct ColumnPlotPane: View {
         }
         if model.curve != nil, model.dates != nil { DatesToggle(viewer: viewer).disabled(model.isFolded) }
         if model.canPlotAll, let table = model.table {
-            Toggle("All points", isOn: Binding(get: { table.plotsAll }, set: { table.plotsAll = $0 }))
-                .help("Show the points that the filter leaves out too, in grey behind the others")
+            Toggle(model.isHistogram ? "All rows" : "All points", isOn: Binding(get: { table.plotsAll }, set: { table.plotsAll = $0 }))
+                .help(model.isHistogram ? "Show the histogram of all rows too, in grey behind that of the filtered ones" : "Show the points that the filter leaves out too, in grey behind the others")
         }
         Toggle("Grid", isOn: $viewer.showsPlotGrid)
-        if let table = model.table { MarkersButton(table: table, plot: model) }
+        if let table = model.table, !model.isHistogram { MarkersButton(table: table, plot: model) }
         PlotWindowButton(isDetached: isDetached, action: toggleWindow)
     }
 
@@ -460,6 +596,10 @@ struct ColumnPlotPane: View {
     private func axis(_ title: String, _ selection: Binding<Int>, isLogarithmic: Binding<Bool>, isFlipped: Binding<Bool>) -> some View {
         Picker(title, selection: selection) {
             let lists = model.columns.indices.filter { model.columns[$0].isList }
+            if title == "Y", lists.count < model.columns.count {
+                Text("Histogram").tag(Self.histogram)
+                Divider()
+            }
             ForEach(model.columns.indices.filter { !model.columns[$0].isList }, id: \.self) { Text(model.columns[$0].name) }
             if !lists.isEmpty {
                 Section("Lists of the selected row") { ForEach(lists, id: \.self) { Text(model.columns[$0].name) } }
@@ -468,6 +608,27 @@ struct ColumnPlotPane: View {
         .frame(maxWidth: 170)
         Toggle("Log", isOn: isLogarithmic).toggleStyle(.button).help("Logarithmic \(title) axis").accessibilityLabel("Log \(title)")
         Toggle("Flip", isOn: isFlipped).toggleStyle(.button).help("\(title) axis the other way round").accessibilityLabel("Flip \(title)")
+    }
+}
+
+private struct BinControls: View {
+    @Bindable var model: ColumnPlotModel
+
+    private var count: Binding<Int> {
+        Binding(get: { model.binCount ?? model.histogram?.bins.count ?? 1 }, set: { model.binCount = min(max($0, 1), HistogramBins.most) })
+    }
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Text("Bins")
+            TextField("Bins", value: count, format: .number.grouping(.never)).textFieldStyle(.roundedBorder).multilineTextAlignment(.trailing).frame(width: 44).labelsHidden()
+            Stepper("Bins") { count.wrappedValue += max(count.wrappedValue / 10, 1) } onDecrement: { count.wrappedValue -= max(count.wrappedValue / 10, 1) }.labelsHidden()
+        }
+        .fixedSize()
+        .help("How many bins there are. Those of whole numbers may be fewer, for each to have as many numbers")
+        if model.binCount != nil { Button("Auto") { model.binCount = nil }.help("Choose the number of bins by the values") }
+        Button("Rebin") { model.rebin() }.disabled(model.binsSeen == nil).help("Make the bins anew for the range in sight")
+        if model.binRange != nil { Button("All Values") { model.binRange = nil }.help("Make the bins for all the values again") }
     }
 }
 

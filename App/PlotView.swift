@@ -4,7 +4,7 @@ import SwiftUI
 
 /// Data to plot, whatever they are.
 struct PlotData {
-    enum Style { case line, steps, points }
+    enum Style { case line, steps, points, bars }
 
     struct Series {
         /// In increasing order, unless the style is points.
@@ -12,6 +12,8 @@ struct PlotData {
         /// Not a number where undefined.
         var y: [Double]
         var style = Style.line
+        /// Of bars, which stand on zero: one more than there are of them, in increasing order.
+        var edges: [Double] = []
         /// Shown as a band around the line, or as a bar of each point.
         var error: [Double]?
         /// Of points: filled, open, arrows down from a limit, whatever way the axis goes, or a large ring around one that is selected.
@@ -139,12 +141,15 @@ struct PlotPane: NSViewRepresentable {
     let onHover: (PlotPoint?) -> Void
     /// Takes the horizontal range in sight, nil for all of it, unless only a part of the height is in sight too.
     var onRange: ((ClosedRange<Double>?) -> Void)?
+    /// The same, whatever the height is.
+    var onZoom: ((ClosedRange<Double>?) -> Void)?
 
     func makeNSView(context: Context) -> PlotView { PlotView() }
 
     func updateNSView(_ view: PlotView, context: Context) {
         view.onHover = onHover
         view.onRange = onRange
+        view.onZoom = onZoom
         view.onSelect = onSelect
         view.onClick = onClick
         view.tool = tool
@@ -158,6 +163,7 @@ struct PlotPane: NSViewRepresentable {
 final class PlotView: NSView {
     var onHover: ((PlotPoint?) -> Void)?
     var onRange: ((ClosedRange<Double>?) -> Void)?
+    var onZoom: ((ClosedRange<Double>?) -> Void)?
     var onSelect: ((ClosedRange<Double>) -> Void)?
     var onClick: ((PlotPoint) -> Void)?
     var tool = PlotTool.zoom
@@ -247,9 +253,11 @@ final class PlotView: NSView {
         needsDisplay = true
         placeCursor()
         // SwiftUI may be updating now, when its state is not to be changed
-        if onRange != nil {
+        if onRange != nil || onZoom != nil {
             DispatchQueue.main.async { [weak self] in
-                if let self, zoomY == nil { onRange?(zoomX) }
+                guard let self else { return }
+                onZoom?(zoomX)
+                if zoomY == nil { onRange?(zoomX) }
             }
         }
     }
@@ -257,6 +265,12 @@ final class PlotView: NSView {
     /// The vertical one, for the points in a horizontal range.
     private func automaticAxis(over x: ClosedRange<Double>, usual: ClosedRange<Double>?) -> PlotAxis {
         if !isLogarithmic, let usual { return PlotAxis(usual) }
+        let bars = data.series.filter { $0.style == .bars }
+        if !bars.isEmpty {
+            var most = 1.0
+            for one in bars { for i in one.y.indices where one.edges[i] < x.upperBound && one.edges[i + 1] > x.lowerBound { most = max(most, one.y[i]) } }
+            return isLogarithmic ? PlotAxis(0.5...most * 1.5, isLogarithmic: true) : PlotAxis(0...most * 1.05)
+        }
         var trusted = data.series.filter { !$0.isFlagged }
         // Bad points are better than none
         if !PlotAxis.hasPoints(trusted.map { ($0.x, $0.y) }, over: x) { trusted = data.series }
@@ -326,7 +340,10 @@ final class PlotView: NSView {
         let readable = data.series.indices.filter { data.series[$0].isReadable }
         for number in readable {
             let series = data.series[number]
-            if series.style == .points {
+            if series.style == .bars {
+                let value = value(across: (point.x - plotArea.minX) / plotArea.width)
+                if let i = series.y.indices.first(where: { series.edges[$0] <= value && value < series.edges[$0 + 1] }) { (best, least) = (PlotPoint(series: number, index: i), 0) }
+            } else if series.style == .points {
                 for i in series.x.indices {
                     let at = place(series.x[i], series.y[i]), distance = hypot(at.x - point.x, at.y - point.y)
                     if distance < least { (best, least) = (PlotPoint(series: number, index: i), distance) }
@@ -501,6 +518,11 @@ final class PlotView: NSView {
 
     /// All the points as a table of text, whatever the zoom is, without the curves fitted to them.
     var values: String {
+        if let bars = data.series.first(where: { $0.style == .bars }) {
+            let all = data.series.filter { $0.style == .bars }.sorted { $0.isReadable && !$1.isReadable }
+            return CSV.text([["\(data.xLabel) from", "to"] + all.map { $0.name ?? data.yLabel }]
+                + bars.y.indices.map { i in [CSV.text(bars.edges[i]), CSV.text(bars.edges[i + 1])] + all.map { CSV.text($0.y[i]) } })
+        }
         let series = data.series.filter(\.isReadable), isFlagged = series.contains(where: \.isFlagged), hasErrors = series.contains { $0.error != nil }
         let isNamed = series.contains { $0.name?.isEmpty == false } || series.filter { !$0.isFlagged }.count > 1
         let hasKinds = series.contains { $0.symbol != .disc }
@@ -697,7 +719,31 @@ final class PlotView: NSView {
         first.draw(at: CGPoint(x: end - 68 - first.size().width, y: 2))
     }
 
+    private func drawHistogram(_ series: PlotData.Series, _ colour: NSColor, _ area: CGRect, _ context: CGContext) {
+        // Zero has no place on a logarithmic axis
+        let zero = height(0), bottom = area.minY + (zero.isFinite ? zero : data.isInverted ? 1 : 0) * area.height
+        // For those next to each other to have nothing between them
+        func side(_ edge: Double) -> CGFloat {
+            let part = across(edge)
+            return area.minX + ((part.isFinite ? min(max(part, -1), 2) : data.isFlippedX ? 2 : -1) * area.width * 2).rounded() / 2
+        }
+        context.setFillColor(colour.withAlphaComponent(series.opacity ?? 0.6).cgColor)
+        context.setStrokeColor(colour.cgColor)
+        context.setLineWidth(0.5)
+        for (i, value) in series.y.enumerated() where value > 0 {
+            let a = side(series.edges[i]), b = side(series.edges[i + 1])
+            guard max(a, b) >= area.minX, min(a, b) <= area.maxX else { continue }
+            let length = area.minY + height(value) * area.height - bottom
+            // A few rows are to be seen next to millions of them, and those selected best of all
+            let seen = max(abs(length), series.isReadable || series.isBehind ? 1 : 3) * (data.isInverted ? -1 : 1)
+            let bar = CGRect(x: min(a, b), y: bottom, width: max(abs(b - a), 0.5), height: seen).standardized
+            context.fill(bar)
+            if bar.width >= 4 { context.stroke(bar) }
+        }
+    }
+
     private func draw(_ series: PlotData.Series, _ colour: NSColor, _ area: CGRect, _ context: CGContext) {
+        if series.style == .bars { return drawHistogram(series, colour, area, context) }
         let points = zip(series.x, series.y).map { CGPoint(x: area.minX + across($0) * area.width, y: area.minY + height($1) * area.height) }
         if series.style == .points {
             if let error = series.error { drawBars(series, error, colour, area, context) }
