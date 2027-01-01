@@ -2680,6 +2680,33 @@ final class Tests: XCTestCase {
         XCTAssertEqual(far.total, 1001)
     }
 
+    func testRangeFilters() throws {
+        func real(_ range: ClosedRange<Double>, _ name: String = "MAG") -> String? { RangeFilter.condition(name, in: range, isOfIntegers: false) }
+        XCTAssertEqual(real(17.512345...18.498765), "MAG >= 17.512 && MAG <= 18.499")
+        XCTAssertEqual(real(-123456.7...98765.4), "MAG >= -123000 && MAG <= 98800")
+        XCTAssertEqual(real(0.0123456...98765.4), "MAG >= 0.0123 && MAG <= 98800")
+        XCTAssertEqual(real(0...0.5), "MAG >= 0.0 && MAG <= 0.500")
+        XCTAssertEqual(real(1...2, "B-V"), "$B-V$ >= 1.00 && $B-V$ <= 2.00")
+        XCTAssertEqual(RangeFilter.condition("N", in: 2.3...5.9, isOfIntegers: true), "N >= 3 && N <= 5")
+        XCTAssertEqual(RangeFilter.condition("N", in: 2.3...3.9, isOfIntegers: true), "N == 3")
+        XCTAssertNil(RangeFilter.condition("N", in: 2.3...2.9, isOfIntegers: true))
+        XCTAssertEqual(RangeFilter.adding("A > 1", to: "", insteadOf: nil), "A > 1")
+        XCTAssertEqual(RangeFilter.adding("A > 1", to: "B > 2 || C", insteadOf: nil), "(B > 2 || C) && A > 1")
+        XCTAssertEqual(RangeFilter.adding("A > 3", to: "B > 2 && A > 1 && C", insteadOf: "A > 1"), "B > 2 && A > 3 && C")
+        XCTAssertEqual(RangeFilter.adding("A > 3", to: "A > 15", insteadOf: "A > 1"), "A > 15 && A > 3")
+        XCTAssertEqual(RangeFilter.adding("A > 3", to: "BA > 1", insteadOf: "A > 1"), "BA > 1 && A > 3")
+
+        // All of it is understood by CFITSIO
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".csv")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try "B-V,T,a.b,N\n0.5,1.5,-3.5,1\n1.5,2.5,1e6,2\n2.5,3.5,2e6,3\n".write(to: url, atomically: true, encoding: .utf8)
+        let file = try FITSFile(url: url), table = try XCTUnwrap(file.hdus.first { if case .table = $0.content { return true } else { return false } })
+        for (name, range) in [("B-V", 1.0...2), ("T", 2...3), ("a.b", 0...1.5e6), ("N", 1.5...2.5)] as [(String, ClosedRange<Double>)] {
+            let condition = try XCTUnwrap(RangeFilter.condition(name, in: range, isOfIntegers: name == "N"))
+            XCTAssertEqual(try file.rows(of: table, matching: condition), [false, true, false], condition)
+        }
+    }
+
     func testFreeNames() {
         XCTAssertEqual(FileNames.free(["a.fits", "b.fits", "A.fits", "a 2.fits", "c", "c"]) { ["b.fits", "b 2.fits"].contains($0) }, ["a.fits", "b 3.fits", "A 2.fits", "a 2 2.fits", "c", "c 2"])
     }

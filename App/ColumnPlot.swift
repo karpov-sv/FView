@@ -46,6 +46,7 @@ final class ColumnPlotModel {
         didSet {
             guard isHistogram != oldValue else { return }
             hovered = nil
+            if !isHistogram, tool == .filter { tool = .zoom }
             if isHistogram, isOfLists, let i = columns.firstIndex(where: { !$0.isList }) { x = i } else { load() }
         }
     }
@@ -453,7 +454,31 @@ final class ColumnPlotModel {
         return point.index < count * (isFolded ? PeriodModel.copies : 1) ? PlotPoint(series: point.series, index: point.index % count) : nil
     }
 
+    /// Selects the rows of a bin, or adds them to those selected, or takes them off if they all are.
+    private func select(bin i: Int, isExtending: Bool) {
+        guard let histogram, let table, let values = values[x], i < histogram.bins.count else { return }
+        let low = histogram.bins.edges[i], high = histogram.bins.edges[i + 1], isLast = i == histogram.bins.count - 1
+        func isIn(_ row: Int) -> Bool { values[row] >= low && (values[row] < high || isLast && values[row] == high) }
+        var found = IndexSet()
+        if let order = table.order {
+            // In the order of the file, as otherwise each would have to look for its place
+            var isFound = [Bool](repeating: false, count: values.count)
+            for row in order where isIn(row) { isFound[row] = true }
+            for row in isFound.indices where isFound[row] { found.insert(row) }
+        } else {
+            for row in values.indices where isIn(row) { found.insert(row) }
+        }
+        let now = table.selection.rows
+        table.selection.rows = !isExtending ? found : found.isSubset(of: now) ? now.subtracting(found) : now.union(found)
+    }
+
+    /// Adds a range of the histogram to the filter of the table.
+    func filter(_ range: ClosedRange<Double>) {
+        if isHistogram, let histogram { table?.filter(columns[x], in: range, isOfIntegers: histogram.bins.isOfIntegers) }
+    }
+
     func select(_ point: PlotPoint) {
+        if isHistogram { return select(bin: point.index, isExtending: !NSEvent.modifierFlags.isDisjoint(with: [.shift, .command])) }
         if !isOfLists, !isHistogram, let point = original(point), let row = rows?.row(series: point.series, index: point.index) { table?.onSelect?(row) }
     }
 
@@ -527,7 +552,7 @@ struct ColumnPlotPane: View {
             .padding(8)
             PlotPane(data: model.data.with(viewer.showsDates && !model.isFolded && model.curve != nil ? model.dates : nil), zoom: model.isHistogram ? model.histogramZoom : model.isFolded ? model.period.foldedZoom : model.zoom,
                      isLogarithmic: model.isHistogram ? model.isLogarithmicCount : model.isLogarithmicY, showsGrid: viewer.showsPlotGrid, tool: model.tool,
-                     onClick: { model.select($0) }, onHover: { model.hovered = $0 }, onZoom: { if model.isHistogram, model.binsSeen != $0 { model.binsSeen = $0 } })
+                     onSelect: { model.filter($0) }, onClick: { model.select($0) }, onHover: { model.hovered = $0 }, onZoom: { if model.isHistogram, model.binsSeen != $0 { model.binsSeen = $0 } })
             HStack {
                 ColumnReadout(model: model, showsDates: viewer.showsDates)
                 BandLegend(bands: model.bands)
@@ -545,7 +570,9 @@ struct ColumnPlotPane: View {
     @ViewBuilder
     private var controls: some View {
         Picker("Tool", selection: $model.tool) {
-            ForEach([PlotTool.pan, .zoom], id: \.self) { Label($0.title, systemImage: $0.symbol).help($0.title) }
+            ForEach([PlotTool.pan, .zoom] + (model.isHistogram ? [.filter] : []), id: \.self) {
+                Label($0.title, systemImage: $0.symbol).help($0 == .filter ? "Drag over a range to add it to the filter of the table" : $0.title)
+            }
         }
         .pickerStyle(.segmented)
         .labelStyle(.iconOnly)

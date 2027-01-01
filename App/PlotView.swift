@@ -84,13 +84,17 @@ struct PlotData {
 
 /// What dragging over a plot does.
 enum PlotTool: String, CaseIterable {
-    case pan, zoom, fit
+    case pan, zoom, fit, filter
+
+    /// Whether it takes a range, whatever the height is.
+    var takesRange: Bool { self == .fit || self == .filter }
 
     var title: String {
         switch self {
         case .pan: return "Pan"
         case .zoom: return "Zoom"
         case .fit: return "Fit a Line"
+        case .filter: return "Filter by a Range"
         }
     }
 
@@ -99,6 +103,7 @@ enum PlotTool: String, CaseIterable {
         case .pan: return "hand.draw"
         case .zoom: return "plus.magnifyingglass"
         case .fit: return "waveform.path.ecg"
+        case .filter: return "line.3.horizontal.decrease"
         }
     }
 }
@@ -133,7 +138,7 @@ struct PlotPane: NSViewRepresentable {
     var isLogarithmic = false
     var showsGrid = true
     var tool = PlotTool.zoom
-    /// Takes the range selected for a fit.
+    /// Takes the range selected for a fit or a filter.
     var onSelect: ((ClosedRange<Double>) -> Void)?
     /// Takes the point clicked.
     var onClick: ((PlotPoint) -> Void)?
@@ -482,8 +487,8 @@ final class PlotView: NSView {
         let point = location(event)
         if event.clickCount == 1, hypot(point.x - pressed.x, point.y - pressed.y) < 3, let onClick, let nearest = nearest(to: point) {
             let series = data.series[nearest.series], at = place(series.x[nearest.index], series.y[nearest.index])
-            // A curve is under the pointer at any height
-            if hypot(at.x - point.x, series.style == .points ? at.y - point.y : 0) < 10 { onClick(nearest) }
+            // A curve is under the pointer at any height, and so is a bar, over all of its width
+            if series.style == .bars || hypot(at.x - point.x, series.style == .points ? at.y - point.y : 0) < 10 { onClick(nearest) }
             return
         }
         guard let area = selectedArea, area.width > 4 else { return }
@@ -492,7 +497,7 @@ final class PlotView: NSView {
         let x = min(sides[0], sides[1])...max(sides[0], sides[1]), full = PlotAxis(fullX, isLogarithmic: data.isLogarithmicX)
         // Not closer than the points can be told apart
         guard full.position(x.upperBound) - full.position(x.lowerBound) > 1e-6 else { return }
-        if tool == .fit {
+        if tool.takesRange {
             onSelect?(x)
             return
         }
@@ -509,7 +514,7 @@ final class PlotView: NSView {
         guard let selection else { return nil }
         let area = plotArea, a = selection.start, b = selection.end
         var rect = CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(a.x - b.x), height: abs(a.y - b.y))
-        if rect.height < 15 || tool == .fit { (rect.origin.y, rect.size.height) = (area.minY, area.height) }
+        if rect.height < 15 || tool.takesRange { (rect.origin.y, rect.size.height) = (area.minY, area.height) }
         rect = rect.intersection(area)
         return rect.isNull ? nil : rect
     }

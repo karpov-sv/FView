@@ -637,7 +637,7 @@ struct SpectrumPane: View {
                 SwitchBar {
                     PlotOrDataPicker(viewer: viewer)
                     Picker("Tool", selection: $viewer.plotTool) {
-                        ForEach(PlotTool.allCases, id: \.self) { Label($0.title, systemImage: $0.symbol).help($0.title) }
+                        ForEach([PlotTool.pan, .zoom, .fit], id: \.self) { Label($0.title, systemImage: $0.symbol).help($0.title) }
                     }
                     .pickerStyle(.segmented)
                     .labelStyle(.iconOnly)

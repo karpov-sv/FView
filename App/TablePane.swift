@@ -208,6 +208,17 @@ final class TableModel {
         }
     }
 
+    /// The conditions added by `filter(_:in:)`, by the numbers of the columns.
+    @ObservationIgnored private var ranges: [Int: String] = [:]
+
+    /// Leaves the rows with the values of a column within a range, of those that satisfy the filter. Another range of the same column takes the place of it.
+    func filter(_ column: FITSColumn, in range: ClosedRange<Double>, isOfIntegers: Bool) {
+        guard let condition = RangeFilter.condition(column.name, in: range, isOfIntegers: isOfIntegers) else { return message = "There are no whole numbers in this range" }
+        let new = RangeFilter.adding(condition, to: filter, insteadOf: ranges[column.index])
+        ranges[column.index] = condition
+        filter(new)
+    }
+
     private func rearrange() {
         if let passing { order = (sorted ?? Array(0..<rowCount)).filter { passing[$0] } } else { order = sorted }
         shownCount = order?.count ?? rowCount
@@ -333,6 +344,8 @@ struct TablePane: View {
                     .textFieldStyle(.roundedBorder)
                     .font(.callout.monospaced())
                     .onSubmit { model.filter(filter) }
+                    // By the plot
+                    .onChange(of: model.filter) { filter = model.filter }
                     .help(Self.filterHelp)
                 if !filter.isEmpty || !model.filter.isEmpty {
                     Button {
